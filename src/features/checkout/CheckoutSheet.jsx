@@ -9,23 +9,40 @@ import {
   Sheet,
 } from '../../components/ui';
 import { getStoreStatus } from '../../lib/storeHours';
-import { buildOrderMessage, buildWaUrl } from '../../lib/whatsapp';
-import { recordOrderLog, createOrder } from '../../lib/api';
 import { useOptionalCart } from '../cart/CartContext';
 import { calculateCartTotals } from '../cart/cartUtils';
 import {
   DELIVERY_OPTIONS,
   PAYMENT_OPTIONS,
+  computeOrderPricing,
   normalizeDeliveryOption,
   normalizePaymentOption,
-  openWhatsAppUrl,
   readBuyerFromStorage,
   validateCheckoutForm,
   writeBuyerToStorage,
 } from './checkoutUtils';
+import { submitCheckoutOrder } from './checkoutSubmit';
 
-export function CheckoutOrderSummary({ items = [] }) {
-  const { totalItems, totalPrice } = calculateCartTotals(items);
+export function CheckoutOrderSummary({
+  items = [],
+  village = null,
+  deliveryMethod = 'Diantar',
+  deliveryFee: propDeliveryFee,
+  freeDeliveryMin: propFreeDeliveryMin,
+}) {
+  const { totalItems } = calculateCartTotals(items);
+  const pricing = computeOrderPricing({
+    items,
+    deliveryMethod,
+    deliveryFee: propDeliveryFee,
+    freeDeliveryMin: propFreeDeliveryMin,
+    village,
+  });
+  const baseDeliveryFee = Math.max(
+    0,
+    Math.round(Number(propDeliveryFee ?? village?.delivery_fee ?? 0) || 0)
+  );
+  const isWaivedFree = baseDeliveryFee > 0 && pricing.deliveryFee === 0;
 
   return (
     <section
@@ -64,14 +81,39 @@ export function CheckoutOrderSummary({ items = [] }) {
         })}
       </ul>
 
-      <div className="mt-2.5 flex items-baseline justify-between gap-3 border-t border-border pt-2.5">
-        <span className="text-sm font-semibold text-text">
-          Total (<Num value={totalItems} /> item)
-        </span>
-        <Money
-          value={totalPrice}
-          className="ml-auto shrink-0 text-right text-base font-bold text-primary-700"
-        />
+      <div className="mt-2.5 space-y-1.5 border-t border-border pt-2.5">
+        <div className="flex items-baseline justify-between gap-3 text-xs text-text-2">
+          <span>
+            Subtotal (<Num value={totalItems} /> item)
+          </span>
+          <Money
+            value={pricing.itemsTotal}
+            className="ml-auto shrink-0 text-right font-semibold text-text"
+          />
+        </div>
+
+        <div className="flex items-baseline justify-between gap-3 text-xs text-text-2">
+          <span>
+            Ongkir
+            {isWaivedFree ? (
+              <span className="ml-1 font-semibold text-ok-700">(Gratis)</span>
+            ) : null}
+          </span>
+          <Money
+            value={pricing.deliveryFee}
+            className={`ml-auto shrink-0 text-right font-semibold ${
+              isWaivedFree ? 'text-ok-700' : 'text-text'
+            }`}
+          />
+        </div>
+
+        <div className="flex items-baseline justify-between gap-3 border-t border-border pt-2">
+          <span className="text-sm font-semibold text-text">Total Akhir</span>
+          <Money
+            value={pricing.grandTotal}
+            className="ml-auto shrink-0 text-right text-base font-bold text-primary-700"
+          />
+        </div>
       </div>
     </section>
   );
@@ -81,10 +123,29 @@ export function CheckoutClosedNotice({ village, now }) {
   const storeStatus = getStoreStatus(
     village?.opening_hour,
     village?.closing_hour,
-    now
+    now,
+    {
+      isTempClosed: village?.is_temp_closed,
+      tempCloseNote: village?.temp_close_note,
+    }
   );
 
   if (storeStatus.isOpen) return null;
+
+  if (storeStatus.isTempClosed) {
+    return (
+      <div
+        role="status"
+        aria-live="polite"
+        title={storeStatus.tempCloseNote || undefined}
+        className="truncate rounded-lg border border-warn-700/25 bg-warn-50 px-3 py-2 text-xs font-medium text-warn-700"
+      >
+        {storeStatus.tempCloseNote
+          ? `Tutup Sementara: ${storeStatus.tempCloseNote}`
+          : 'Koperasi tutup sementara.'}
+      </div>
+    );
+  }
 
   return (
     <div
@@ -120,7 +181,6 @@ export function CheckoutSheet({
   const paymentLabelId = useId();
 
   const items = propItems ?? cart?.items ?? [];
-  const { totalItems, totalPrice } = calculateCartTotals(items);
 
   const [buyer, setBuyer] = useState(() => {
     if (initialBuyer) {
@@ -191,84 +251,18 @@ export function CheckoutSheet({
     }
 
     setErrors({});
-    const savedPrefs = writeBuyerToStorage(buyer);
-
-    const orderBuyer = {
-      ...savedPrefs,
-      note: String(note ?? '').trim(),
-    };
-
-    const message = buildOrderMessage({
+    const result = submitCheckoutOrder({
       village,
       items,
-      buyer: orderBuyer,
-      now: now ?? new Date(),
+      buyer,
+      note,
+      now,
+      onRecordOrderLog,
+      onCreateOrder,
+      onOpenWa,
     });
 
-    const waUrl = buildWaUrl(village?.whatsapp_number, message);
-
-    // Fire-and-forget order log insert sebelum buka WA (tanpa data pribadi)
-    const logRecorder = onRecordOrderLog || recordOrderLog;
-    try {
-      const recordPromise = logRecorder({
-        villageId: village?.id,
-        items: items.map((it) => ({
-          product_id: it.productId || it.id,
-          qty: Math.max(1, Math.round(Number(it.qty) || 1)),
-          price: Math.max(0, Math.round(Number(it.price) || 0)),
-        })),
-        itemsCount: items.length,
-        total: totalPrice,
-        deliveryMethod: orderBuyer.deliveryMethod,
-        paymentMethod: orderBuyer.paymentMethod,
-      });
-      if (recordPromise && typeof recordPromise.catch === 'function') {
-        recordPromise.catch(() => {});
-      }
-    } catch {
-      // Fire-and-forget: kegagalan log tidak boleh menghalangi pembukaan WhatsApp
-    }
-
-    // Simpan data transaksi pesanan (CRUD orders) secara fire-and-forget
-    const orderCreator = onCreateOrder || createOrder;
-    try {
-      const orderPromise = orderCreator({
-        villageId: village?.id,
-        customerName: orderBuyer.name,
-        customerAddress: orderBuyer.address,
-        customerPhone: orderBuyer.phone || '',
-        deliveryMethod: orderBuyer.deliveryMethod,
-        paymentMethod: orderBuyer.paymentMethod,
-        note: note || '',
-        items: items.map((it) => ({
-          product_id: it.productId || it.id,
-          name: it.name || 'Produk',
-          qty: Math.max(1, Math.round(Number(it.qty) || 1)),
-          price: Math.max(0, Math.round(Number(it.price) || 0)),
-          unit: it.unit || 'pcs',
-        })),
-        itemsCount: items.length,
-        total: totalPrice,
-      });
-      if (orderPromise && typeof orderPromise.catch === 'function') {
-        orderPromise.catch(() => {});
-      }
-    } catch {
-      // Fire-and-forget: kegagalan simpan transaksi tidak boleh menghalangi pembukaan WhatsApp
-    }
-
-    const opener = onOpenWa || openWhatsAppUrl;
-    const openResult = opener(waUrl);
-
-    onSubmitOrder?.({
-      url: waUrl,
-      message,
-      buyer: orderBuyer,
-      items,
-      totalItems,
-      totalPrice,
-      openResult,
-    });
+    onSubmitOrder?.(result);
 
     setConfirmClearOpen(true);
   };
@@ -343,7 +337,11 @@ export function CheckoutSheet({
           </div>
         ) : null}
 
-        <CheckoutOrderSummary items={items} />
+        <CheckoutOrderSummary
+          items={items}
+          village={village}
+          deliveryMethod={buyer.deliveryMethod}
+        />
 
         <form
           id={formId}

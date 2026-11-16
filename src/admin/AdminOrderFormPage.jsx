@@ -27,11 +27,14 @@ import {
 import {
   createOrder,
   updateAdminOrder,
+  transitionOrderStatus,
   getAdminOrderById,
   getAdminProducts,
 } from '../lib/api';
 import { useAuth } from './AuthContext';
 import { BarcodeScannerModal } from './BarcodeScannerModal';
+import { normalizeDeliveryOption } from '../features/checkout/checkoutUtils';
+import { computeOrderItemsCount } from './adminOrderUtils';
 
 export function AdminOrderFormPage({
   mode = 'create',
@@ -82,10 +85,14 @@ export function AdminOrderFormPage({
   // Form states
   const [customerName, setCustomerName] = useState(() => effectiveInitialOrder?.customer_name || '');
   const [customerPhone, setCustomerPhone] = useState(() => effectiveInitialOrder?.customer_phone || '');
-  const [deliveryMethod, setDeliveryMethod] = useState(() => effectiveInitialOrder?.delivery_method || 'Diantar');
+  const [deliveryMethod, setDeliveryMethod] = useState(() =>
+    normalizeDeliveryOption(effectiveInitialOrder?.delivery_method || 'Diantar')
+  );
   const [customerAddress, setCustomerAddress] = useState(() => effectiveInitialOrder?.customer_address || '');
   const [paymentMethod, setPaymentMethod] = useState(() => effectiveInitialOrder?.payment_method || 'COD');
+  const [status, setStatus] = useState(() => effectiveInitialOrder?.status || 'pending');
   const [note, setNote] = useState(() => effectiveInitialOrder?.note || '');
+  const isStockLocked = Boolean(isEditing && order?.stock_deducted);
   const [items, setItems] = useState(() => {
     if (effectiveInitialOrder?.items && Array.isArray(effectiveInitialOrder.items)) {
       return effectiveInitialOrder.items.map((it) => ({
@@ -164,9 +171,10 @@ export function AdminOrderFormPage({
         setOrder(data);
         setCustomerName(data.customer_name || '');
         setCustomerPhone(data.customer_phone || '');
-        setDeliveryMethod(data.delivery_method || 'Diantar');
+        setDeliveryMethod(normalizeDeliveryOption(data.delivery_method || 'Diantar'));
         setCustomerAddress(data.customer_address || '');
         setPaymentMethod(data.payment_method || 'COD');
+        setStatus(data.status || 'pending');
         setNote(data.note || '');
         setItems(
           Array.isArray(data.items)
@@ -243,6 +251,10 @@ export function AdminOrderFormPage({
 
   const handleQuickAddProduct = (prod, qtyToAdd = 1) => {
     if (!prod) return;
+    if (isStockLocked) {
+      triggerFeedback('error', 'Stok transaksi sudah dipotong; daftar item tidak dapat diubah.');
+      return;
+    }
     const safeQty = Math.max(1, Number(qtyToAdd) || 1);
 
     setItems((prev) => {
@@ -302,6 +314,10 @@ export function AdminOrderFormPage({
   };
 
   const handleUpdateItemQty = (index, newQty) => {
+    if (isStockLocked) {
+      triggerFeedback('error', 'Stok transaksi sudah dipotong; daftar item tidak dapat diubah.');
+      return;
+    }
     const safeQty = Math.max(1, Number(newQty) || 1);
     setItems((prev) =>
       prev.map((it, idx) => (idx === index ? { ...it, qty: safeQty } : it))
@@ -309,6 +325,10 @@ export function AdminOrderFormPage({
   };
 
   const handleRemoveItem = (index) => {
+    if (isStockLocked) {
+      triggerFeedback('error', 'Stok transaksi sudah dipotong; daftar item tidak dapat diubah.');
+      return;
+    }
     setItems((prev) => prev.filter((_, idx) => idx !== index));
   };
 
@@ -325,6 +345,7 @@ export function AdminOrderFormPage({
   };
 
   const computedTotal = items.reduce((sum, it) => sum + it.qty * it.price, 0);
+  const computedItemsCount = computeOrderItemsCount(items);
 
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -355,29 +376,45 @@ export function AdminOrderFormPage({
           customerAddress: deliveryMethod === 'Diantar' ? customerAddress.trim() : '',
           deliveryMethod,
           paymentMethod,
+          status,
           note: note.trim(),
           items,
-          itemsCount: items.length,
+          itemsCount: computedItemsCount,
           total: computedTotal,
         });
       } else if (isEditing && orderId) {
-        await updateAdminOrder(
-          orderId,
-          {
-            customer_name: customerName.trim(),
-            customer_phone: customerPhone.trim(),
-            customer_address: deliveryMethod === 'Diantar' ? customerAddress.trim() : '',
-            delivery_method: deliveryMethod,
-            payment_method: paymentMethod,
-            note: note.trim(),
-            items,
-            items_count: items.length,
-            total: computedTotal,
-          },
-          { isDemo, isSuperAdmin: false, villageId }
-        );
+        const patch = {
+          customer_name: customerName.trim(),
+          customer_phone: customerPhone.trim(),
+          customer_address: deliveryMethod === 'Diantar' ? customerAddress.trim() : '',
+          delivery_method: deliveryMethod,
+          payment_method: paymentMethod,
+          note: note.trim(),
+          ...(isStockLocked
+            ? {}
+            : {
+                items,
+                items_count: computedItemsCount,
+                total: computedTotal,
+              }),
+        };
+
+        await updateAdminOrder(orderId, patch, {
+          isDemo,
+          isSuperAdmin: false,
+          villageId,
+        });
+
+        if (status && order?.status && status !== order.status) {
+          await transitionOrderStatus(orderId, status, {
+            isDemo,
+            isSuperAdmin: false,
+            villageId,
+            actorUserId: auth?.user?.id,
+          });
+        }
       } else {
-        await createOrder(
+        const created = await createOrder(
           {
             villageId,
             customerName: customerName.trim(),
@@ -386,13 +423,22 @@ export function AdminOrderFormPage({
             deliveryMethod,
             paymentMethod,
             items,
-            itemsCount: items.length,
+            itemsCount: computedItemsCount,
             total: computedTotal,
             note: note.trim(),
             status: 'pending',
           },
           { isDemo }
         );
+
+        if (status && status !== 'pending' && created?.id) {
+          await transitionOrderStatus(created.id, status, {
+            isDemo,
+            isSuperAdmin: false,
+            villageId,
+            actorUserId: auth?.user?.id,
+          });
+        }
       }
 
       if (onClose) {
@@ -724,6 +770,12 @@ export function AdminOrderFormPage({
                 </span>
               </div>
 
+              {isStockLocked && (
+                <div className="rounded-lg border border-border bg-warn-50 px-3 py-2 text-xs text-warn-700">
+                  Stok transaksi sudah dipotong sehingga daftar item dikunci.
+                </div>
+              )}
+
               {items.length === 0 ? (
                 <div className="py-8 text-center text-xs text-text-3 border border-dashed border-border rounded-xl">
                   Belum ada item pesanan. Ketik nama produk atau scan barcode di atas untuk menambah produk.
@@ -885,7 +937,7 @@ export function AdminOrderFormPage({
                     className="min-h-11 w-full text-xs md:text-sm"
                   >
                     <option value="Diantar">Diantar</option>
-                    <option value="Ambil Sendiri">Ambil Sendiri</option>
+                    <option value="Ambil di Koperasi">Ambil di Koperasi</option>
                   </Select>
                 </div>
                 <div className="space-y-1.5">
@@ -918,6 +970,25 @@ export function AdminOrderFormPage({
                     rows={2}
                     className="w-full rounded-xl border border-border bg-surface px-3 py-2 text-xs md:text-sm text-text focus:border-primary-700 focus:outline-none"
                   />
+                </div>
+              )}
+
+              {isEditing && (
+                <div className="space-y-1.5">
+                  <label htmlFor="order-status" className="text-xs font-semibold text-text">
+                    Status Transaksi
+                  </label>
+                  <Select
+                    id="order-status"
+                    value={status}
+                    onChange={(e) => setStatus(e.target.value)}
+                    className="min-h-11 w-full text-xs md:text-sm"
+                  >
+                    <option value="pending">Menunggu</option>
+                    <option value="processing">Diproses</option>
+                    <option value="completed">Selesai</option>
+                    <option value="cancelled">Dibatalkan</option>
+                  </Select>
                 </div>
               )}
 

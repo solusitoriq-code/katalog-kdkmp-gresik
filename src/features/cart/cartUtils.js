@@ -1,3 +1,4 @@
+import { getAvailableStockLimit } from '../../lib/inventory';
 import { resolveStockStatus } from '../catalog/productUtils';
 
 export const CART_STORAGE_PREFIX = 'cart:';
@@ -92,6 +93,7 @@ export function revalidateCartItems(cartItems = [], catalogProducts = []) {
   const nextItems = [];
   let removedCount = 0;
   let priceChangedCount = 0;
+  let qtyAdjustedCount = 0;
   let metaChanged = false;
 
   for (const item of safeCart) {
@@ -102,9 +104,16 @@ export function revalidateCartItems(cartItems = [], catalogProducts = []) {
     }
 
     const stockKey = resolveStockStatus(catalogProduct.stock_status);
-    if (stockKey === 'habis') {
+    const stockLimit = getAvailableStockLimit(catalogProduct);
+    if (stockKey === 'habis' || stockLimit <= 0) {
       removedCount += 1;
       continue;
+    }
+
+    let nextQty = item.qty;
+    if (Number.isFinite(stockLimit) && nextQty > stockLimit) {
+      nextQty = stockLimit;
+      qtyAdjustedCount += 1;
     }
 
     const latestPrice = Math.max(0, Math.round(Number(catalogProduct.price ?? 0)));
@@ -123,14 +132,19 @@ export function revalidateCartItems(cartItems = [], catalogProducts = []) {
       name: latestName,
       unit: latestUnit,
       price: latestPrice,
-      qty: item.qty,
+      qty: nextQty,
     });
   }
 
-  const changed = removedCount > 0 || priceChangedCount > 0 || metaChanged;
+  const changed =
+    removedCount > 0 || priceChangedCount > 0 || qtyAdjustedCount > 0 || metaChanged;
 
   let notice = null;
-  if (removedCount > 0 && priceChangedCount > 0) {
+  if (qtyAdjustedCount > 0 && removedCount === 0 && priceChangedCount === 0) {
+    notice = 'Keranjang diperbarui: jumlah produk disesuaikan dengan stok tersedia.';
+  } else if (qtyAdjustedCount > 0) {
+    notice = 'Keranjang diperbarui: ketersediaan, jumlah stok, dan harga disesuaikan.';
+  } else if (removedCount > 0 && priceChangedCount > 0) {
     notice = 'Keranjang diperbarui: produk habis dihapus dan harga disesuaikan.';
   } else if (removedCount > 0) {
     notice = 'Keranjang diperbarui: produk tidak tersedia dihapus dari keranjang.';
@@ -142,6 +156,7 @@ export function revalidateCartItems(cartItems = [], catalogProducts = []) {
     items: nextItems,
     removedCount,
     priceChangedCount,
+    qtyAdjustedCount,
     changed,
     notice,
   };

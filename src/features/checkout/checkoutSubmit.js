@@ -1,0 +1,108 @@
+import { buildOrderMessage, buildWaUrl } from '../../lib/whatsapp';
+import { recordOrderLog, createOrder } from '../../lib/api';
+import { calculateCartTotals } from '../cart/cartUtils';
+import {
+  computeOrderPricing,
+  openWhatsAppUrl,
+  writeBuyerToStorage,
+} from './checkoutUtils';
+
+export function submitCheckoutOrder({
+  village,
+  items = [],
+  buyer,
+  note = '',
+  now,
+  onRecordOrderLog,
+  onCreateOrder,
+  onOpenWa,
+} = {}) {
+  const { totalItems, totalPrice } = calculateCartTotals(items);
+  const savedPrefs = writeBuyerToStorage(buyer);
+  const pricing = computeOrderPricing({
+    items,
+    itemsTotal: totalPrice,
+    deliveryMethod: savedPrefs.deliveryMethod,
+    village,
+  });
+
+  const orderBuyer = {
+    ...savedPrefs,
+    note: String(note ?? '').trim(),
+  };
+
+  const message = buildOrderMessage({
+    village,
+    items,
+    buyer: orderBuyer,
+    deliveryFee: pricing.deliveryFee,
+    now: now ?? new Date(),
+  });
+
+  const waUrl = buildWaUrl(village?.whatsapp_number, message);
+
+  // Fire-and-forget order log insert sebelum buka WA (tanpa data pribadi)
+  const logRecorder = onRecordOrderLog || recordOrderLog;
+  try {
+    const recordPromise = logRecorder({
+      villageId: village?.id,
+      items: items.map((it) => ({
+        product_id: it.productId || it.id,
+        qty: Math.max(1, Math.round(Number(it.qty) || 1)),
+        price: Math.max(0, Math.round(Number(it.price) || 0)),
+      })),
+      itemsCount: totalItems,
+      total: pricing.grandTotal,
+      deliveryMethod: orderBuyer.deliveryMethod,
+      paymentMethod: orderBuyer.paymentMethod,
+    });
+    if (recordPromise && typeof recordPromise.catch === 'function') {
+      recordPromise.catch(() => {});
+    }
+  } catch {
+    // Fire-and-forget: kegagalan log tidak boleh menghalangi pembukaan WhatsApp
+  }
+
+  // Simpan data transaksi pesanan (CRUD orders) secara fire-and-forget
+  const orderCreator = onCreateOrder || createOrder;
+  try {
+    const orderPromise = orderCreator({
+      villageId: village?.id,
+      customerName: orderBuyer.name,
+      customerAddress: orderBuyer.address,
+      customerPhone: orderBuyer.phone || '',
+      deliveryMethod: orderBuyer.deliveryMethod,
+      paymentMethod: orderBuyer.paymentMethod,
+      note: note || '',
+      items: items.map((it) => ({
+        product_id: it.productId || it.id,
+        name: it.name || 'Produk',
+        qty: Math.max(1, Math.round(Number(it.qty) || 1)),
+        price: Math.max(0, Math.round(Number(it.price) || 0)),
+        unit: it.unit || 'pcs',
+      })),
+      itemsCount: totalItems,
+      total: pricing.grandTotal,
+    });
+    if (orderPromise && typeof orderPromise.catch === 'function') {
+      orderPromise.catch(() => {});
+    }
+  } catch {
+    // Fire-and-forget: kegagalan simpan transaksi tidak boleh menghalangi pembukaan WhatsApp
+  }
+
+  const opener = onOpenWa || openWhatsAppUrl;
+  const openResult = opener(waUrl);
+
+  return {
+    url: waUrl,
+    message,
+    buyer: orderBuyer,
+    items,
+    totalItems,
+    totalPrice: pricing.itemsTotal,
+    deliveryFee: pricing.deliveryFee,
+    grandTotal: pricing.grandTotal,
+    openResult,
+  };
+}

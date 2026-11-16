@@ -49,13 +49,34 @@ export function getJakartaMinutes(now = new Date()) {
   return hour * 60 + minute;
 }
 
-export function getStoreStatus(opening = '07:00', closing = '20:00', now = new Date()) {
+export function getStoreStatus(
+  opening = '07:00',
+  closing = '20:00',
+  now = new Date(),
+  options = {}
+) {
+  const { isTempClosed = false, tempCloseNote = null } = options || {};
   const safeOpening = opening || '07:00';
   const safeClosing = closing || '20:00';
 
   const openMinutes = parseTimeToMinutes(safeOpening, 7 * 60);
   const closeMinutes = parseTimeToMinutes(safeClosing, 20 * 60);
   const currentMinutes = getJakartaMinutes(now);
+
+  const openingTime = formatTime(safeOpening);
+  const closingTime = formatTime(safeClosing);
+
+  if (isTempClosed) {
+    const cleanNote = String(tempCloseNote ?? '').trim() || null;
+    return {
+      isOpen: false,
+      isTempClosed: true,
+      label: 'Tutup Sementara',
+      tempCloseNote: cleanNote,
+      openingTime,
+      closingTime,
+    };
+  }
 
   let isOpen;
   if (openMinutes === closeMinutes) {
@@ -67,16 +88,15 @@ export function getStoreStatus(opening = '07:00', closing = '20:00', now = new D
     isOpen = currentMinutes >= openMinutes || currentMinutes < closeMinutes;
   }
 
-  const openingTime = formatTime(safeOpening);
-  const closingTime = formatTime(safeClosing);
-
   const label = isOpen
     ? `Buka · ${openingTime}–${closingTime}`
     : `Tutup · Buka ${openingTime}`;
 
   return {
     isOpen,
+    isTempClosed: false,
     label,
+    tempCloseNote: null,
     openingTime,
     closingTime,
   };

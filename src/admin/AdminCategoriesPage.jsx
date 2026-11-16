@@ -162,7 +162,7 @@ export function AdminCategoriesPage({
       const targetVillage = isSuperAdmin ? null : activeVillageId;
       const created = await createAdminCategory(
         { villageId: targetVillage, name: clean },
-        { isDemo, actorUserId }
+        { isDemo, actorUserId, isSuperAdmin }
       );
       setCategories((prev) => [...prev, created]);
       setNewName('');
@@ -202,7 +202,7 @@ export function AdminCategoriesPage({
       const updated = await updateAdminCategory(
         categoryId,
         { name: clean },
-        { villageId: targetVillage, isDemo, actorUserId }
+        { villageId: targetVillage, isDemo, actorUserId, isSuperAdmin }
       );
       setCategories((prev) =>
         prev.map((c) => (c.id === categoryId ? updated : c))
@@ -240,6 +240,7 @@ export function AdminCategoriesPage({
         villageId: targetVillage,
         isDemo,
         actorUserId,
+        isSuperAdmin,
       });
       setCategories(updatedList);
     } catch (err) {
@@ -262,6 +263,7 @@ export function AdminCategoriesPage({
         villageId: targetVillage,
         isDemo,
         actorUserId,
+        isSuperAdmin,
       });
       setCategories((prev) =>
         prev
@@ -514,7 +516,7 @@ export function AdminCategoriesPage({
         </div>
 
         <Pagination
-          page={safePage}
+          currentPage={safePage}
           totalPages={totalPages}
           totalItems={categories.length}
           pageSize={PAGE_SIZE}

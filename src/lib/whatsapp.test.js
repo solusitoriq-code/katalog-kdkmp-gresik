@@ -70,5 +70,59 @@ describe('whatsapp.js', () => {
     const url = buildWaUrl('0812-3456-7801', 'Halo KDKMP');
     expect(url).toBe('https://wa.me/6281234567801?text=Halo%20KDKMP');
   });
+
+  it('includes Ongkir and Total Akhir lines when Diantar delivery fee applies', () => {
+    const village = {
+      business_name: 'KDKMP Desa Golokan',
+      delivery_fee: 5000,
+      free_delivery_min: 50000,
+    };
+
+    const withFeeMsg = buildOrderMessage({
+      village,
+      items: [{ name: 'Minyak Goreng 2L', unit: 'pouch', qty: 1, price: 35000 }],
+      buyer: {
+        name: 'Ibu Siti',
+        address: 'RT 03 RW 02',
+        deliveryMethod: 'Diantar',
+        paymentMethod: 'COD',
+      },
+      now: '2026-11-09T09:30:00+07:00',
+    });
+
+    expect(withFeeMsg).toContain('Total Belanja : Rp 35.000');
+    expect(withFeeMsg).toContain('Ongkir        : Rp 5.000');
+    expect(withFeeMsg).toContain('Total Akhir   : Rp 40.000');
+
+    const freeThresholdMsg = buildOrderMessage({
+      village,
+      items: [{ name: 'Beras Pandan 5kg', unit: 'karung', qty: 1, price: 72000 }],
+      buyer: {
+        name: 'Ibu Siti',
+        address: 'RT 03 RW 02',
+        deliveryMethod: 'Diantar',
+        paymentMethod: 'COD',
+      },
+      now: '2026-11-09T09:30:00+07:00',
+    });
+
+    expect(freeThresholdMsg).not.toContain('Ongkir');
+    expect(freeThresholdMsg).not.toContain('Total Akhir');
+    expect(freeThresholdMsg).toContain('Total Belanja : Rp 72.000');
+
+    const pickupMsg = buildOrderMessage({
+      village,
+      items: [{ name: 'Minyak Goreng 2L', unit: 'pouch', qty: 1, price: 35000 }],
+      buyer: {
+        name: 'Pak Budi',
+        deliveryMethod: 'Ambil di Koperasi',
+        paymentMethod: 'Transfer-QRIS',
+      },
+      now: '2026-11-09T09:30:00+07:00',
+    });
+
+    expect(pickupMsg).not.toContain('Ongkir');
+    expect(pickupMsg).not.toContain('Total Akhir');
+  });
 });
 

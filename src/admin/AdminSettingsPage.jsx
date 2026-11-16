@@ -92,6 +92,17 @@ function VillageSettingsEditor({
   const [closingHour, setClosingHour] = useState(() =>
     String(village?.closing_hour ?? '20:00').slice(0, 5)
   );
+  const [isTempClosed, setIsTempClosed] = useState(() =>
+    Boolean(village?.is_temp_closed)
+  );
+  const [tempCloseNote, setTempCloseNote] = useState(
+    () => village?.temp_close_note ?? ''
+  );
+  const [deliveryFeeInput, setDeliveryFeeInput] = useState(() =>
+    village?.delivery_fee !== undefined && village?.delivery_fee !== null
+      ? formatDigitsInput(village.delivery_fee)
+      : '0'
+  );
   const [freeDeliveryMinInput, setFreeDeliveryMinInput] = useState(() =>
     village?.free_delivery_min !== undefined &&
     village?.free_delivery_min !== null
@@ -144,6 +155,7 @@ function VillageSettingsEditor({
       cleanWaDigits = cleanWaDigits.slice(1);
     }
     const normalizedWa = cleanWaDigits ? `62${cleanWaDigits}` : '';
+    const parsedDeliveryFee = parseFormattedInt(deliveryFeeInput) ?? 0;
     const parsedFreeMin = parseFormattedInt(freeDeliveryMinInput) ?? 0;
     return {
       ...village,
@@ -154,6 +166,9 @@ function VillageSettingsEditor({
       logo_url: logoUrl.trim() ? driveImageUrl(logoUrl.trim()) : null,
       opening_hour: openingHour || '07:00',
       closing_hour: closingHour || '20:00',
+      is_temp_closed: isTempClosed,
+      temp_close_note: tempCloseNote.trim() || null,
+      delivery_fee: parsedDeliveryFee,
       free_delivery_min: parsedFreeMin,
       delivery_note: deliveryNote.trim() || null,
     };
@@ -166,6 +181,9 @@ function VillageSettingsEditor({
     logoUrl,
     openingHour,
     closingHour,
+    isTempClosed,
+    tempCloseNote,
+    deliveryFeeInput,
     freeDeliveryMinInput,
     deliveryNote,
   ]);
@@ -338,6 +356,16 @@ function VillageSettingsEditor({
       nextErrors.closing_hour = 'Format jam tutup tidak valid.';
     }
 
+    const cleanTempNote = tempCloseNote.trim();
+    if (cleanTempNote.length > 120) {
+      nextErrors.temp_close_note = 'Catatan tutup sementara maksimal 120 karakter.';
+    }
+
+    const parsedDeliveryFee = parseFormattedInt(deliveryFeeInput) ?? 0;
+    if (parsedDeliveryFee < 0) {
+      nextErrors.delivery_fee = 'Tarif ongkir dasar harus minimal Rp 0.';
+    }
+
     const parsedFreeDelivery = parseFormattedInt(freeDeliveryMinInput) ?? 0;
     if (parsedFreeDelivery < 0) {
       nextErrors.free_delivery_min =
@@ -363,6 +391,9 @@ function VillageSettingsEditor({
           logo_url: logoUrl.trim() ? driveImageUrl(logoUrl.trim()) : null,
           opening_hour: openingHour,
           closing_hour: closingHour,
+          is_temp_closed: isTempClosed,
+          temp_close_note: cleanTempNote || null,
+          delivery_fee: parsedDeliveryFee,
           free_delivery_min: parsedFreeDelivery,
           delivery_note: deliveryNote.trim() || null,
         },
@@ -590,21 +621,82 @@ function VillageSettingsEditor({
             />
           </div>
 
-          <Input
-            label="Minimal Gratis Ongkir (Rp)"
-            type="text"
-            inputMode="numeric"
-            value={freeDeliveryMinInput}
-            onChange={(e) => {
-              setFreeDeliveryMinInput(formatDigitsInput(e.target.value));
-              if (errors.free_delivery_min) {
-                setErrors((prev) => ({ ...prev, free_delivery_min: '' }));
+          <div className="space-y-3 rounded-xl border border-border bg-surface p-3.5">
+            <div className="flex items-center justify-between gap-3">
+              <span className="text-sm font-medium text-text">
+                Tutup Sementara
+              </span>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={isTempClosed}
+                aria-label="Tutup Sementara"
+                onClick={() => setIsTempClosed((prev) => !prev)}
+                className={`inline-flex min-h-11 min-w-16 shrink-0 items-center justify-center rounded-lg border px-3 py-1.5 text-xs font-semibold transition-colors cursor-pointer ${
+                  isTempClosed
+                    ? 'border-primary-700 bg-primary-700 text-white'
+                    : 'border-border bg-surface-3 text-text-2'
+                }`}
+              >
+                {isTempClosed ? 'Aktif' : 'Nonaktif'}
+              </button>
+            </div>
+
+            <Input
+              label="Catatan Tutup Sementara"
+              type="text"
+              maxLength={120}
+              value={tempCloseNote}
+              onChange={(e) => {
+                setTempCloseNote(e.target.value);
+                if (errors.temp_close_note) {
+                  setErrors((prev) => ({ ...prev, temp_close_note: '' }));
+                }
+              }}
+              error={errors.temp_close_note}
+              placeholder="Contoh: Sedang stok opname sampai pukul 14.00"
+              suffix={
+                <span className="text-[11px] font-medium tabular-nums text-text-3">
+                  <Num value={tempCloseNote.length} />/
+                  <Num value={120} />
+                </span>
               }
-            }}
-            error={errors.free_delivery_min}
-            placeholder="0"
-            className="tabular-nums text-right"
-          />
+            />
+          </div>
+
+          <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+            <Input
+              label="Tarif Ongkir Dasar (Rp)"
+              type="text"
+              inputMode="numeric"
+              value={deliveryFeeInput}
+              onChange={(e) => {
+                setDeliveryFeeInput(formatDigitsInput(e.target.value));
+                if (errors.delivery_fee) {
+                  setErrors((prev) => ({ ...prev, delivery_fee: '' }));
+                }
+              }}
+              error={errors.delivery_fee}
+              placeholder="0"
+              className="tabular-nums text-right"
+            />
+
+            <Input
+              label="Minimal Gratis Ongkir (Rp)"
+              type="text"
+              inputMode="numeric"
+              value={freeDeliveryMinInput}
+              onChange={(e) => {
+                setFreeDeliveryMinInput(formatDigitsInput(e.target.value));
+                if (errors.free_delivery_min) {
+                  setErrors((prev) => ({ ...prev, free_delivery_min: '' }));
+                }
+              }}
+              error={errors.free_delivery_min}
+              placeholder="0"
+              className="tabular-nums text-right"
+            />
+          </div>
 
           <div>
             <label

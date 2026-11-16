@@ -222,6 +222,10 @@ export function CartContent({
           <ul className="divide-y divide-border" aria-label="Item keranjang">
             {items.map((item) => {
               const subtotal = item.price * item.qty;
+              const maxQty = cart?.getItemMaxQty
+                ? cart.getItemMaxQty(item.productId)
+                : Infinity;
+              const atStockLimit = Number.isFinite(maxQty) && item.qty >= maxQty;
               return (
                 <li key={item.productId} className="py-3 first:pt-0 last:pb-0">
                   <div className="min-w-0">
@@ -240,6 +244,7 @@ export function CartContent({
                     <QtyStepper
                       qty={item.qty}
                       name={item.name}
+                      incrementDisabled={atStockLimit}
                       onDecrement={() => handleDecrement(item)}
                       onIncrement={() => handleIncrement(item)}
                     />

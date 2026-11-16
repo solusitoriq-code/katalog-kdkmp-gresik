@@ -9,6 +9,7 @@ import {
   X,
   Plus,
   Pencil,
+  Printer,
 } from 'lucide-react';
 import {
   Button,
@@ -25,12 +26,13 @@ import {
 } from '../components/ui';
 import {
   getAdminOrders,
-  updateAdminOrderStatus,
+  transitionOrderStatus,
   deleteAdminOrder,
 } from '../lib/api';
 import { normalizePhone } from '../lib/whatsapp';
 import { useAuth } from './AuthContext';
 import { STATUS_CONFIG, STATUS_TABS } from './adminOrderUtils';
+import { PosReceiptModal } from './PosReceiptModal';
 export { AdminOrderFormPage, AdminOrderFormPage as OrderFormSheet } from './AdminOrderFormPage';
 
 const PAGE_SIZE = 10;
@@ -42,6 +44,7 @@ export function OrderDetailsSheet({
   onStatusChange,
   onDelete,
   onEdit,
+  onPrintReceipt,
   isUpdating = false,
   isDeleting = false,
   isSuperAdmin = false,
@@ -74,13 +77,25 @@ export function OrderDetailsSheet({
       mobileFull
       footer={
         isReadOnly ? (
-          <div className="flex w-full justify-end">
+          <div className="flex w-full items-center justify-end gap-2">
+            {onPrintReceipt && (
+              <Button
+                type="button"
+                variant="secondary"
+                size="sm"
+                onClick={() => onPrintReceipt(order)}
+                className="min-h-11 inline-flex items-center gap-1.5"
+              >
+                <Printer className="h-4 w-4" aria-hidden="true" />
+                <span>Cetak Struk</span>
+              </Button>
+            )}
             <Button
               type="button"
               variant="primary"
               size="sm"
               onClick={onClose}
-              className="w-full sm:w-auto"
+              className="w-full sm:w-auto min-h-11"
             >
               Tutup
             </Button>
@@ -139,14 +154,28 @@ export function OrderDetailsSheet({
                     <span>Hapus</span>
                   </Button>
                 </div>
-                <Button
-                  type="button"
-                  variant="primary"
-                  size="sm"
-                  onClick={onClose}
-                >
-                  Tutup
-                </Button>
+                <div className="flex items-center gap-2">
+                  {onPrintReceipt && (
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      size="sm"
+                      onClick={() => onPrintReceipt(order)}
+                      title="Cetak struk"
+                    >
+                      <Printer className="h-4 w-4 mr-1" aria-hidden="true" />
+                      <span>Struk</span>
+                    </Button>
+                  )}
+                  <Button
+                    type="button"
+                    variant="primary"
+                    size="sm"
+                    onClick={onClose}
+                  >
+                    Tutup
+                  </Button>
+                </div>
               </div>
             )}
           </div>
@@ -157,9 +186,14 @@ export function OrderDetailsSheet({
         {/* Info Ringkas Status & Waktu */}
         <div className="rounded-xl border border-border bg-surface-3/50 p-3.5 space-y-2">
           <div className="flex items-center justify-between gap-2">
-            <span className="font-mono text-xs font-bold text-text">
-              {order.order_number}
-            </span>
+            <div className="flex items-center gap-2 min-w-0">
+              <span className="font-mono text-xs font-bold text-text truncate">
+                {order.order_number}
+              </span>
+              <Badge variant={order.channel === 'pos' ? 'primary' : 'mute'}>
+                {order.channel === 'pos' ? 'POS' : 'WA'}
+              </Badge>
+            </div>
             <Badge variant={currentCfg.badgeVariant}>
               {currentCfg.label}
             </Badge>
@@ -247,12 +281,18 @@ export function OrderDetailsSheet({
                 {items.map((it, idx) => {
                   const qty = Math.max(1, Math.round(Number(it.qty) || 1));
                   const price = Math.max(0, Math.round(Number(it.price) || 0));
-                  const subtotal = qty * price;
+                  const itemDisc = Math.max(0, Math.round(Number(it.discount_amount ?? 0) || 0));
+                  const subtotal = Math.max(0, qty * price - itemDisc);
                   return (
                     <tr key={it.product_id || idx} className="hover:bg-surface-3/30">
                       <td className="py-2.5 px-3 font-medium text-text">
                         {it.name || 'Produk'}
                         {it.unit ? <span className="text-text-3"> /{it.unit}</span> : null}
+                        {itemDisc > 0 ? (
+                          <div className="text-[11px] text-text-3">
+                            Diskon: -<Money value={itemDisc} />
+                          </div>
+                        ) : null}
                       </td>
                       <td className="py-2.5 px-2 text-right font-medium text-text-2 tabular-nums">
                         <Num value={qty} />
@@ -268,6 +308,26 @@ export function OrderDetailsSheet({
                 })}
               </tbody>
               <tfoot className="border-t border-border bg-surface-3/50 font-bold">
+                {Number(order.discount_amount ?? 0) > 0 && (
+                  <tr className="font-normal text-text-2">
+                    <td colSpan={3} className="py-2 px-3">
+                      Diskon
+                    </td>
+                    <td className="py-2 pr-3 text-right tabular-nums">
+                      -<Money value={order.discount_amount} />
+                    </td>
+                  </tr>
+                )}
+                {Number(order.delivery_fee ?? 0) > 0 && (
+                  <tr className="font-normal text-text-2">
+                    <td colSpan={3} className="py-2 px-3">
+                      Ongkir
+                    </td>
+                    <td className="py-2 pr-3 text-right tabular-nums">
+                      <Money value={order.delivery_fee} />
+                    </td>
+                  </tr>
+                )}
                 <tr>
                   <td colSpan={3} className="py-3 px-3 text-text">
                     Total Pembayaran
@@ -276,6 +336,26 @@ export function OrderDetailsSheet({
                     <Money value={order.total} />
                   </td>
                 </tr>
+                {order.cash_tendered !== null && order.cash_tendered !== undefined && (
+                  <>
+                    <tr className="font-normal text-text-2">
+                      <td colSpan={3} className="pb-1.5 px-3">
+                        Tunai Diterima
+                      </td>
+                      <td className="pb-1.5 pr-3 text-right tabular-nums">
+                        <Money value={order.cash_tendered} />
+                      </td>
+                    </tr>
+                    <tr className="font-semibold text-ok-700">
+                      <td colSpan={3} className="pb-2.5 px-3">
+                        Kembalian
+                      </td>
+                      <td className="pb-2.5 pr-3 text-right tabular-nums">
+                        <Money value={order.change_amount ?? 0} />
+                      </td>
+                    </tr>
+                  </>
+                )}
               </tfoot>
             </table>
           </div>
@@ -366,6 +446,7 @@ export function AdminOrdersPage({
   const [isUpdatingStatus, setIsUpdatingStatus] = useState(false);
   const [isDeleting, setIsDeleting] = useState(false);
   const [toastMessage, setToastMessage] = useState('');
+  const [receiptOrder, setReceiptOrder] = useState(null);
 
   const showToast = useCallback((msg) => {
     setToastMessage(msg);
@@ -432,18 +513,21 @@ export function AdminOrdersPage({
 
     setIsUpdatingStatus(true);
     try {
-      await updateAdminOrderStatus(orderId, newStatus, {
+      const updatedOrder = await transitionOrderStatus(orderId, newStatus, {
         isDemo,
         isSuperAdmin: false,
         villageId,
+        actorUserId: auth?.user?.id,
       });
 
+      const mergedPatch = updatedOrder || { status: newStatus };
+
       setOrders((prev) =>
-        prev.map((o) => (o.id === orderId ? { ...o, status: newStatus } : o))
+        prev.map((o) => (o.id === orderId ? { ...o, ...mergedPatch } : o))
       );
 
       if (selectedOrder && selectedOrder.id === orderId) {
-        setSelectedOrder((prev) => (prev ? { ...prev, status: newStatus } : null));
+        setSelectedOrder((prev) => (prev ? { ...prev, ...mergedPatch } : null));
       }
 
       showToast(`Status transaksi diubah menjadi ${STATUS_CONFIG[newStatus]?.label || newStatus}.`);
@@ -880,6 +964,8 @@ export function AdminOrdersPage({
               <Pagination
                 currentPage={page}
                 totalPages={totalPages}
+                totalItems={totalOrders}
+                pageSize={PAGE_SIZE}
                 onPageChange={(p) => setPage(p)}
               />
             </div>
@@ -898,9 +984,17 @@ export function AdminOrdersPage({
           handleCloseDetail();
           navigate(`/admin/transaksi/${ord.id}/edit`);
         }}
+        onPrintReceipt={(ord) => setReceiptOrder(ord)}
         isUpdating={isUpdatingStatus}
         isDeleting={isDeleting}
         isSuperAdmin={isSuperAdmin}
+      />
+
+      <PosReceiptModal
+        open={Boolean(receiptOrder)}
+        onClose={() => setReceiptOrder(null)}
+        order={receiptOrder}
+        village={auth?.activeVillage || null}
       />
     </div>
   );

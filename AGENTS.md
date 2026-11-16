@@ -1,6 +1,6 @@
 # AGENTS.md: Katalog Online KDKMP Gresik
 
-Aturan ini otomatis berlaku di setiap sesi. Prompt sesi ada di [PROMPTS_PENGEMBANGAN.md](PROMPTS_PENGEMBANGAN.md), status di [PROGRESS.md](PROGRESS.md), konsep di [KONSEP_MULTI_DESA.md](KONSEP_MULTI_DESA.md).
+Aturan ini otomatis berlaku di setiap sesi. Fase 1: [PROMPTS_PENGEMBANGAN.md](PROMPTS_PENGEMBANGAN.md) & [PROGRESS.md](PROGRESS.md). Fase 2 (Operasional `F2-*`): [PROMPTS_FASE2.md](PROMPTS_FASE2.md) & [PROGRESS_FASE2.md](PROGRESS_FASE2.md). Konsep: [KONSEP_MULTI_DESA.md](KONSEP_MULTI_DESA.md).
 
 ## 1. Proyek
 
@@ -86,13 +86,13 @@ Semantik status (bukan warna brand):
 
 ## 6. Protokol Sesi
 
-1. Baca `PROGRESS.md` (status, handoff terakhir) sebelum mengubah kode.
-2. Kerjakan hanya scope sesi yang diminta. Temuan di luar scope → catat di PROGRESS.md, jangan dikerjakan.
+1. Baca `PROGRESS.md` (atau `PROGRESS_FASE2.md` untuk sesi `F2-*`) sebelum mengubah kode.
+2. Kerjakan hanya scope sesi yang diminta. Temuan di luar scope → catat di file progress sesi aktif, jangan dikerjakan.
 3. Verifikasi standar sebelum selesai:
    - `npm run build`, `npm run lint`, `npm run test` (jika ada test).
    - R4: `Get-ChildItem src -Recurse -Include *.jsx,*.js,*.css | Select-String -Pattern 'gradient|bg-linear|bg-radial|bg-conic|\bfrom-\w|\bvia-\w'` = 0 hasil.
    - R3: halaman yang diubah dicek di 360, 768, 1280 px.
    - R2: angka baru memakai `<Money>`/`<Num>`/`<DateText>`.
-4. Update `PROGRESS.md`: centang checklist, status di tabel ringkasan, entri Log Handoff, keputusan baru di Log Keputusan.
+4. Update `PROGRESS.md` (atau `PROGRESS_FASE2.md` untuk sesi `F2-*`): centang checklist, status di tabel ringkasan, entri Log Handoff, keputusan baru di Log Keputusan.
 5. Respons akhir: daftar file dibuat/diubah, hasil verifikasi, blocker. Tanpa pembuka/penutup.
 

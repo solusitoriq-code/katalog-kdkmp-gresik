@@ -74,5 +74,42 @@ describe('storeHours.js', () => {
     const status = getStoreStatus('07:00', '20:00', '2026-11-09T01:00:00Z');
     expect(status.isOpen).toBe(true);
   });
+
+  it('forces Tutup Sementara with note when isTempClosed is true', () => {
+    const closedWithNote = getStoreStatus(
+      '07:00',
+      '20:00',
+      '2026-11-09T09:30:00+07:00',
+      { isTempClosed: true, tempCloseNote: '  Stok opname pagi  ' }
+    );
+    expect(closedWithNote.isOpen).toBe(false);
+    expect(closedWithNote.isTempClosed).toBe(true);
+    expect(closedWithNote.label).toBe('Tutup Sementara');
+    expect(closedWithNote.tempCloseNote).toBe('Stok opname pagi');
+    expect(closedWithNote.openingTime).toBe('07.00');
+    expect(closedWithNote.closingTime).toBe('20.00');
+
+    const closedWithoutNote = getStoreStatus(
+      '07:00',
+      '20:00',
+      '2026-11-09T09:30:00+07:00',
+      { isTempClosed: true }
+    );
+    expect(closedWithoutNote.isOpen).toBe(false);
+    expect(closedWithoutNote.isTempClosed).toBe(true);
+    expect(closedWithoutNote.label).toBe('Tutup Sementara');
+    expect(closedWithoutNote.tempCloseNote).toBeNull();
+
+    const normalOpen = getStoreStatus(
+      '07:00',
+      '20:00',
+      '2026-11-09T09:30:00+07:00',
+      { isTempClosed: false, tempCloseNote: 'Catatan lama tidak aktif' }
+    );
+    expect(normalOpen.isOpen).toBe(true);
+    expect(normalOpen.isTempClosed).toBe(false);
+    expect(normalOpen.tempCloseNote).toBeNull();
+    expect(normalOpen.label).toBe('Buka · 07.00–20.00');
+  });
 });
 

@@ -396,7 +396,7 @@ export function AdminUnitsPage({ initialUnits = null, initialPage = 1 }) {
           </div>
 
           <Pagination
-            page={safePage}
+            currentPage={safePage}
             totalPages={totalPages}
             totalItems={units.length}
             pageSize={PAGE_SIZE}

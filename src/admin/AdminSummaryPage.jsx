@@ -1,7 +1,10 @@
 import { useState } from 'react';
+import { Link, useInRouterContext } from 'react-router';
+import { AlertTriangle, ArrowRight } from 'lucide-react';
 import { Badge, EmptyState, Money, Num, Skeleton } from '../components/ui';
-import { getAdminProductSummary, getVillageStats } from '../lib/api';
+import { getAdminProductSummary, getOperationalReport, getVillageStats } from '../lib/api';
 import { useQuery } from '../lib/hooks/useQuery';
+import { getJakartaTodayDateString, shiftIsoDate } from '../lib/inventory';
 import { useAuth } from './AuthContext';
 
 const PERIOD_OPTIONS = [
@@ -263,9 +266,27 @@ export function SuperAdminBreakdown({ byVillage = [], bySubdistrict = [] }) {
   );
 }
 
+function SafeReportLink({ to, className = '', children }) {
+  const inRouter = useInRouterContext();
+  if (inRouter) {
+    return (
+      <Link to={to} className={className}>
+        {children}
+      </Link>
+    );
+  }
+  return (
+    <a href={to} className={className}>
+      {children}
+    </a>
+  );
+}
+
 export function AdminSummaryPage({
   initialSummary = null,
   initialStats = null,
+  initialSalesReport = null,
+  initialInventoryReport = null,
   initialPeriodDays = 7,
 }) {
   const { activeVillageId, session, role } = useAuth();
@@ -274,6 +295,8 @@ export function AdminSummaryPage({
   const actorUserId = session?.user?.id;
 
   const [periodDays, setPeriodDays] = useState(initialPeriodDays);
+  const todayStr = getJakartaTodayDateString();
+  const fromDate = shiftIsoDate(todayStr, -(periodDays - 1));
 
   // 1. Query Ringkasan Produk
   const {
@@ -297,7 +320,7 @@ export function AdminSummaryPage({
     [activeVillageId, isDemo, initialSummary, isSuperAdmin, actorUserId]
   );
 
-  // 2. Query Statistik Checkout WA
+  // 2. Query Statistik Checkout WA (order_logs)
   const {
     data: statsData,
     error: statsError,
@@ -305,7 +328,7 @@ export function AdminSummaryPage({
     refetch: refetchStats,
   } = useQuery(
     async () => {
-      if (initialStats) return initialStats;
+      if (initialStats && periodDays === initialPeriodDays) return initialStats;
       const targetVillage = isSuperAdmin ? null : activeVillageId;
       if (!targetVillage && !isSuperAdmin) {
         return {
@@ -322,15 +345,72 @@ export function AdminSummaryPage({
         isSuperAdmin,
       });
     },
-    [activeVillageId, isDemo, initialStats, isSuperAdmin, periodDays]
+    [activeVillageId, isDemo, initialStats, initialPeriodDays, isSuperAdmin, periodDays]
+  );
+
+  // 3. Query Penjualan Selesai (orders.status = 'completed')
+  const {
+    data: salesReportData,
+    isLoading: isSalesLoading,
+    refetch: refetchSalesReport,
+  } = useQuery(
+    async () => {
+      if (initialSalesReport && periodDays === initialPeriodDays) return initialSalesReport;
+      const targetVillage = isSuperAdmin ? null : activeVillageId;
+      if (!targetVillage && !isSuperAdmin) {
+        return null;
+      }
+      return getOperationalReport(
+        {
+          villageId: targetVillage,
+          from: fromDate,
+          to: todayStr,
+          section: 'sales',
+          isSuperAdmin,
+        },
+        { isDemo, actorUserId }
+      );
+    },
+    [activeVillageId, isDemo, initialSalesReport, initialPeriodDays, isSuperAdmin, periodDays, fromDate, todayStr, actorUserId]
+  );
+
+  // 4. Query Ringkasan Persediaan (Stok Menipis)
+  const {
+    data: inventoryReportData,
+    isLoading: isInventoryLoading,
+    refetch: refetchInventoryReport,
+  } = useQuery(
+    async () => {
+      if (initialInventoryReport) return initialInventoryReport;
+      const targetVillage = isSuperAdmin ? null : activeVillageId;
+      if (!targetVillage && !isSuperAdmin) {
+        return null;
+      }
+      return getOperationalReport(
+        {
+          villageId: targetVillage,
+          from: todayStr,
+          to: todayStr,
+          section: 'inventory',
+          isSuperAdmin,
+        },
+        { isDemo, actorUserId }
+      );
+    },
+    [activeVillageId, isDemo, initialInventoryReport, isSuperAdmin, todayStr, actorUserId]
   );
 
   const summary = initialSummary || productData;
-  const stats = initialStats || statsData;
+  const stats = periodDays === initialPeriodDays ? initialStats || statsData : statsData;
+  const salesReport =
+    periodDays === initialPeriodDays ? initialSalesReport || salesReportData : salesReportData;
+  const inventoryReport = initialInventoryReport || inventoryReportData;
 
   const handleRefetch = () => {
     refetchProducts({ force: true });
     refetchStats({ force: true });
+    refetchSalesReport({ force: true });
+    refetchInventoryReport({ force: true });
   };
 
   const checkoutSummary = stats?.summary || {
@@ -338,6 +418,13 @@ export function AdminSummaryPage({
     total_value: 0,
     average_value: 0,
   };
+  const salesSummary = salesReport?.summary || {
+    order_count: 0,
+    net_sales: 0,
+    average_order_value: 0,
+  };
+  const salesChannels = salesReport?.by_channel || [];
+  const lowStockCount = Number(inventoryReport?.summary?.low_stock_count ?? 0);
 
   return (
     <div className="space-y-6">
@@ -384,43 +471,116 @@ export function AdminSummaryPage({
         />
       ) : null}
 
-      {/* 3 Kartu Metrik Checkout WA */}
-      {isStatsLoading && !stats ? (
-        <div
-          className="grid grid-cols-1 gap-3 sm:grid-cols-3 md:gap-4"
-          aria-busy="true"
-        >
-          <Skeleton className="h-24 w-full rounded-xl" />
-          <Skeleton className="h-24 w-full rounded-xl" />
-          <Skeleton className="h-24 w-full rounded-xl" />
+      {/* Bagian 1: Penjualan Selesai (orders.status = 'completed') */}
+      <section aria-label="Penjualan selesai" className="space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h2 className="text-sm font-bold text-text">Penjualan Selesai</h2>
+          <SafeReportLink
+            to="/admin/laporan?tab=sales"
+            className="inline-flex min-h-11 items-center gap-1.5 rounded-lg border border-border bg-surface px-3 text-xs font-semibold text-primary-700 hover:bg-surface-3 md:min-h-9"
+          >
+            <span>Laporan Lengkap</span>
+            <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+          </SafeReportLink>
         </div>
-      ) : (
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-3 md:gap-4">
-          <div className="flex flex-col justify-between gap-2 rounded-xl border border-border bg-surface p-4">
-            <span className="text-xs font-medium text-text-2">Checkout WA</span>
-            <Num
-              value={checkoutSummary.checkout_count}
-              className="text-2xl font-bold text-text md:text-3xl"
-            />
-          </div>
 
-          <div className="flex flex-col justify-between gap-2 rounded-xl border border-border bg-surface p-4">
-            <span className="text-xs font-medium text-text-2">Nilai</span>
-            <Money
-              value={checkoutSummary.total_value}
-              className="text-2xl font-bold text-primary-700 md:text-3xl"
-            />
+        {isSalesLoading && !salesReport ? (
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-3 md:gap-4" aria-busy="true">
+            <Skeleton className="h-24 w-full rounded-xl" />
+            <Skeleton className="h-24 w-full rounded-xl" />
+            <Skeleton className="h-24 w-full rounded-xl" />
           </div>
+        ) : (
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-3 md:gap-4">
+            <div className="flex flex-col justify-between gap-2 rounded-xl border border-border bg-surface p-4">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-medium text-text-2">Nota Selesai</span>
+                <Badge variant="ok">Selesai</Badge>
+              </div>
+              <Num
+                value={salesSummary.order_count}
+                className="text-2xl font-bold text-text md:text-3xl"
+              />
+              {salesChannels.length > 0 && (
+                <div className="flex flex-wrap gap-x-3 gap-y-1 text-[11px] text-text-3">
+                  {salesChannels.map((ch) => (
+                    <span key={ch.channel}>
+                      {ch.label}: <Num value={ch.order_count} />
+                    </span>
+                  ))}
+                </div>
+              )}
+            </div>
 
-          <div className="flex flex-col justify-between gap-2 rounded-xl border border-border bg-surface p-4">
-            <span className="text-xs font-medium text-text-2">Rata-rata</span>
-            <Money
-              value={checkoutSummary.average_value}
-              className="text-2xl font-bold text-text md:text-3xl"
-            />
+            <div className="flex flex-col justify-between gap-2 rounded-xl border border-border bg-surface p-4">
+              <span className="text-xs font-medium text-text-2">Omzet Bersih</span>
+              <Money
+                value={salesSummary.net_sales}
+                className="text-2xl font-bold text-primary-700 md:text-3xl"
+              />
+              {salesChannels.length > 0 && (
+                <div className="flex flex-wrap gap-x-3 gap-y-1 text-[11px] text-text-3">
+                  {salesChannels.map((ch) => (
+                    <span key={ch.channel}>
+                      {ch.label}: <Money value={ch.net_sales} />
+                    </span>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            <div className="flex flex-col justify-between gap-2 rounded-xl border border-border bg-surface p-4">
+              <span className="text-xs font-medium text-text-2">Rata-rata Nota</span>
+              <Money
+                value={salesSummary.average_order_value}
+                className="text-2xl font-bold text-text md:text-3xl"
+              />
+            </div>
           </div>
-        </div>
-      )}
+        )}
+      </section>
+
+      {/* Bagian 2: Statistik Checkout WA (order_logs) */}
+      <section aria-label="Statistik checkout WA" className="space-y-3">
+        <h2 className="text-sm font-bold text-text">Statistik Checkout WA</h2>
+
+        {isStatsLoading && !stats ? (
+          <div
+            className="grid grid-cols-1 gap-3 sm:grid-cols-3 md:gap-4"
+            aria-busy="true"
+          >
+            <Skeleton className="h-24 w-full rounded-xl" />
+            <Skeleton className="h-24 w-full rounded-xl" />
+            <Skeleton className="h-24 w-full rounded-xl" />
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-3 md:gap-4">
+            <div className="flex flex-col justify-between gap-2 rounded-xl border border-border bg-surface p-4">
+              <span className="text-xs font-medium text-text-2">Checkout WA</span>
+              <Num
+                value={checkoutSummary.checkout_count}
+                className="text-2xl font-bold text-text md:text-3xl"
+              />
+            </div>
+
+            <div className="flex flex-col justify-between gap-2 rounded-xl border border-border bg-surface p-4">
+              <span className="text-xs font-medium text-text-2">Nilai</span>
+              <Money
+                value={checkoutSummary.total_value}
+                className="text-2xl font-bold text-primary-700 md:text-3xl"
+              />
+            </div>
+
+            <div className="flex flex-col justify-between gap-2 rounded-xl border border-border bg-surface p-4">
+              <span className="text-xs font-medium text-text-2">Rata-rata</span>
+              <Money
+                value={checkoutSummary.average_value}
+                className="text-2xl font-bold text-text md:text-3xl"
+              />
+            </div>
+          </div>
+        )}
+      </section>
 
       {/* Grid Grafik Batang & Top 5 Produk */}
       {isStatsLoading && !stats ? (
@@ -452,19 +612,29 @@ export function AdminSummaryPage({
 
       {/* Ringkasan Status Katalog Produk */}
       <div className="space-y-3 pt-2">
-        <h2 className="text-sm font-bold text-text">Katalog Produk</h2>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h2 className="text-sm font-bold text-text">Katalog Produk</h2>
+          <SafeReportLink
+            to="/admin/laporan?tab=inventory"
+            className="inline-flex min-h-11 items-center gap-1.5 rounded-lg border border-border bg-surface px-3 text-xs font-semibold text-primary-700 hover:bg-surface-3 md:min-h-9"
+          >
+            <span>Laporan Persediaan</span>
+            <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+          </SafeReportLink>
+        </div>
         {isProductLoading && !summary ? (
           <div
-            className="grid grid-cols-2 gap-3 md:grid-cols-4 md:gap-4"
+            className="grid grid-cols-2 gap-3 md:grid-cols-4 lg:grid-cols-5 md:gap-4"
             aria-busy="true"
           >
             <Skeleton className="h-24 w-full rounded-xl" />
             <Skeleton className="h-24 w-full rounded-xl" />
             <Skeleton className="h-24 w-full rounded-xl" />
             <Skeleton className="h-24 w-full rounded-xl" />
+            <Skeleton className="col-span-2 h-24 w-full rounded-xl md:col-span-4 lg:col-span-1" />
           </div>
         ) : summary ? (
-          <div className="grid grid-cols-2 gap-3 md:grid-cols-4 md:gap-4">
+          <div className="grid grid-cols-2 gap-3 md:grid-cols-4 lg:grid-cols-5 md:gap-4">
             <div className="flex flex-col justify-between gap-2 rounded-xl border border-border bg-surface p-4">
               <span className="text-xs font-medium text-text-2">
                 Total Produk
@@ -507,6 +677,31 @@ export function AdminSummaryPage({
                 className="text-2xl font-bold text-warn-700 md:text-3xl"
               />
             </div>
+
+            <SafeReportLink
+              to="/admin/laporan?tab=inventory"
+              className="col-span-2 flex min-h-11 flex-col justify-between gap-2 rounded-xl border border-border bg-surface p-4 transition-colors hover:bg-surface-3 md:col-span-4 lg:col-span-1"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-medium text-text-2">Stok Menipis</span>
+                <Badge variant={lowStockCount > 0 ? 'warn' : 'ok'}>
+                  {lowStockCount > 0 ? (
+                    <AlertTriangle className="h-3 w-3" aria-hidden="true" />
+                  ) : null}
+                  <span>{lowStockCount > 0 ? 'Perlu Cek' : 'Aman'}</span>
+                </Badge>
+              </div>
+              {isInventoryLoading && !inventoryReport ? (
+                <Skeleton className="h-8 w-16 rounded" />
+              ) : (
+                <Num
+                  value={lowStockCount}
+                  className={`text-2xl font-bold md:text-3xl ${
+                    lowStockCount > 0 ? 'text-warn-700' : 'text-ok-700'
+                  }`}
+                />
+              )}
+            </SafeReportLink>
           </div>
         ) : null}
       </div>

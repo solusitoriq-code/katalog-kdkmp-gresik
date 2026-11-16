@@ -9,6 +9,7 @@ export {
   readBuyerFromStorage,
   writeBuyerToStorage,
   validateCheckoutForm,
+  computeOrderPricing,
   openWhatsAppUrl,
 } from './checkoutUtils';
 export {
@@ -16,4 +17,5 @@ export {
   CheckoutOrderSummary,
   CheckoutClosedNotice,
 } from './CheckoutSheet';
+export { submitCheckoutOrder } from './checkoutSubmit';
 

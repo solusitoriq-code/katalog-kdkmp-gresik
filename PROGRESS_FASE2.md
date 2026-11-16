@@ -1,0 +1,159 @@
+# PROGRESS FASE 2: Operasional KDKMP Gresik
+
+Aturan: [AGENTS.md](AGENTS.md) · Prompt Fase 2: [PROMPTS_FASE2.md](PROMPTS_FASE2.md) · Histori Fase 1: [PROGRESS.md](PROGRESS.md)
+
+Status: `TODO` · `WIP` · `DONE` · `BLOCKED` · `SKIP`
+
+## Keputusan Desain Terkunci (`PROMPTS_FASE2.md §A`)
+
+- **Stok saat jual**: Blokir jika `stock_qty < qty` (kecuali `track_stock = false` atau `stock_status = 'pre-order'`).
+- **HPP PO**: Moving Average saat terima barang PO.
+- **Shift kasir**: Opsional (transaksi POS tetap jalan tanpa wajib buka shift; tertaut otomatis bila ada shift `'open'`).
+- **Harga & bayar POS**: 1 harga jual + diskon per item/nota, pembayaran `Tunai` dan `Transfer / QRIS`.
+
+## Ringkasan Sesi Fase 2
+
+| ID | Fokus | Bobot | Migrasi | Status | Tanggal selesai |
+|---|---|---|---|---|---|
+| `F2-01` | Bug Fix & Stabilisasi Fase 1 | Sedang | `0012` | DONE | 2026-11-15 |
+| `F2-02` | Fondasi DB Operasional (Toko, Stok, HPP, Ledger) | Berat | `0013` | DONE | 2026-11-15 |
+| `F2-03` | UI Kondisi Koperasi & Manajemen Stok Produk | Berat | — | DONE | 2026-11-15 |
+| `F2-04` | POS Kasir Koperasi, Shift Kasir & Struk Thermal | Berat | `0014` | DONE | 2026-11-15 |
+| `F2-05` | Supplier & Purchase Order (PO / Terima Barang) | Berat | `0015` | DONE | 2026-11-15 |
+| `F2-06` | Stock Opname | Sedang | `0016` | DONE | 2026-11-15 |
+| `F2-07` | Laporan Terpadu, Ringkasan & QA Menyeluruh | Berat | `0017` | DONE | 2026-11-15 |
+
+## Gerbang Aturan Fase 2 (cek di setiap sesi)
+
+- [x] R1 Zero fluff: tanpa sapaan/tagline/kutipan/sub-teks di bawah judul; istilah "KDKMP"/"Koperasi" (0 kata "BUMDes"/"Toko" pada teks UI).
+- [x] R2 Plus Jakarta Sans + `tabular-nums` di semua angka via `<Money>`/`<Num>`/`<DateText>`.
+- [x] R3 Dicek di 360 / 768 / 1280 px, target sentuh mobile ≥ 44 px.
+- [x] R4 Grep gradient = 0, hanya primary `#d7262f` & background `#ffffff`, hex hanya di `src/index.css`.
+- [x] Keamanan & Free Tier: `cost_price` tidak bocor ke publik, mutasi stok via RPC atomik, ekspor/print client-side.
+
+---
+
+## Checklist per Sesi
+
+### F2-01 · Bug Fix & Stabilisasi Fase 1
+- [x] Perbaiki prop `currentPage` di `AdminProductsPage`, `AdminCategoriesPage`, `AdminUnitsPage`, serta `totalItems`/`pageSize` di `AdminOrdersPage`
+- [x] Dukung `villageId = null` (Master Kategori Global `0009`) di `createAdminCategory` & `reorderAdminCategories` (`api.js` & `demoData.js`)
+- [x] Sertakan `barcode` pada `.select(...)` di `updateAdminProduct` (`api.js`)
+- [x] Hilangkan duplikasi insert `order_logs` saat checkout WA publik (`CheckoutSheet.jsx` / `api.js`)
+- [x] Selaraskan `AdminOrderFormPage.jsx` (`'Ambil di Koperasi'`, `itemsCount` = total qty unit, hapus clamp 100 pada `orders`)
+- [x] Migrasi `0012_fix_orders_rls_and_locks.sql` (+ `supabase/README.md`): RLS write `orders` hanya `village_admin` + trigger kunci status terminal
+- [x] Tambah unit test regresi di `admin.test.jsx` & `checkout.test.jsx`
+- [x] `build`, `lint`, `test`, audit R4 lulus
+
+### F2-02 · Fondasi DB Operasional
+- [x] Migrasi `0013_operational_inventory_foundation.sql` (+ `supabase/README.md`)
+- [x] Kolom baru `villages` (`is_temp_closed`, `temp_close_note`, `delivery_fee`) & `products` (`stock_qty`, `min_stock`, `cost_price`, `track_stock`) + backfill aman
+- [x] Trigger sinkronisasi `stock_status` & tabel `stock_movements` + RLS read-only admin
+- [x] Update `get_village_catalog` (tanpa `cost_price`) + RPC `adjust_product_stock` & `get_product_stock_movements`
+- [x] `src/lib/inventory.js` + `inventory.test.js` + update `api.js` & `demoData.js`
+- [x] `build`, `lint`, `test` lulus
+
+### F2-03 · UI Kondisi Koperasi & Manajemen Stok
+- [x] `storeHours.js`: dukung tutup sementara + unit test
+- [x] `AdminSettingsPage.jsx` & `StoreHeader.jsx`: kontrol Tutup Sementara & Tarif Ongkir Dasar
+- [x] `checkoutUtils.js`, `CartContext.jsx`, `CheckoutSheet.jsx`, `whatsapp.js`: ongkir otomatis & batas qty sesuai `stock_qty`
+- [x] `ProductFormSheet.jsx`, `AdminProductsPage.jsx`, `StockCardSheet.jsx`: input HPP, stok, min_stock, filter stok menipis, & Kartu Stok
+- [x] `build`, `lint`, `test`, audit R1–R4, cek 360/768/1280 lulus
+
+### F2-04 · POS Kasir, Shift & Struk Thermal
+- [x] Migrasi `0014_pos_shifts_and_atomic_orders.sql` (`cash_shifts`, `cash_drawer_logs`, kolom POS + `stock_deducted` di `orders`, RPC `create_pos_order`, `transition_order_status` mulai `'processing'`/`'completed'`, RPC shift)
+- [x] `AdminLayout.jsx` & `AdminApp.jsx`: `/admin/pos` + mobile bottom nav `Lainnya` (≥ 44 px)
+- [x] `AdminPosPage.jsx`, `PosReceiptModal.jsx`, `CashShiftSheet.jsx`, update `AdminOrdersPage.jsx` & `AdminOrderFormPage.jsx`
+- [x] Update `api.js`, `demoData.js`, & unit test di `admin.test.jsx`
+- [x] `build`, `lint`, `test`, audit R1–R4, cek kelas responsif 360/768/1280 lulus (visual browser live tidak tersedia di CLI)
+
+### F2-05 · Supplier & Purchase Order
+- [x] Migrasi `0015_suppliers_and_purchase_orders.sql` (`suppliers`, `purchase_orders` dengan `purchase_date`, `purchase_order_items`, RPC terima barang + pembelian langsung tunai + moving average HPP, retur, & bayar)
+- [x] `AdminPurchaseOrdersPage.jsx`, `PurchaseOrderFormPage.jsx` (PO Bertahap & Pembelian Langsung + Tanggal Nota), `PoReceiveSheet.jsx`, `SuppliersSheet.jsx`
+- [x] Daftarkan rute `/admin/pembelian/*` di `AdminApp.jsx` & `AdminLayout.jsx` + pintasan `Catat Pembelian` di `StockCardSheet.jsx` / `AdminProductsPage.jsx`
+- [x] Update `api.js`, `demoData.js`, & unit test di `inventory.test.js` & `admin.test.jsx`
+- [x] `build`, `lint`, `test`, audit R1–R4 lulus; cek kelas responsif 360/768/1280 & SSR lulus (live DB/browser belum tersedia di CLI)
+
+### F2-06 · Stock Opname
+- [x] Migrasi `0016_stock_opname.sql` (`stock_opnames`, `stock_opname_items`, RPC buat/simpan/finalisasi & kunci permanen)
+- [x] `AdminStockOpnamePage.jsx` & `StockOpnameWorkPage.jsx` (`/admin/stock-opname/*`)
+- [x] Daftarkan rute & menu + pintasan `Stock Opname` di `AdminProductsPage.jsx`, update `api.js`, `demoData.js`, & unit test di `admin.test.jsx`
+- [x] `build`, `lint`, `test`, audit R1–R4, cek 360/768/1280 lulus
+
+### F2-07 · Laporan Terpadu & QA Menyeluruh
+- [x] Migrasi `0017_operational_reports_rpc.sql` (RPC agregasi `get_operational_report`)
+- [x] `src/lib/exportCsv.js` (+ `exportCsv.test.js`) & `src/admin/AdminReportsPage.jsx` (`/admin/laporan`)
+- [x] Update `AdminSummaryPage.jsx` (pisahkan Checkout WA vs Penjualan Selesai + Stok Menipis)
+- [x] QA E3 = 0 temuan, budget bundle publik ≤ 200 KB gzip, cek 360/768/1024/1280, `build`, `lint`, `test` lulus
+
+---
+
+## Log Handoff
+
+> Catat setiap sesi selesai dengan format ringkas (maks. ~15 baris/sesi) agar konteks chat berikutnya tetap hemat.
+
+### Persiapan Fase 2 · 2026-11-15
+- Dokumen perencanaan Fase 2 disepakati: `PROMPTS_FASE2.md` dan `PROGRESS_FASE2.md` dibuat terpisah dari histori Fase 1.
+- Baseline sebelum `F2-01`: `npm run test` lulus 13 file / 120 test. Siap memulai `F2-01` di chat baru.
+
+### F2-01 · 2026-11-15
+- Prop `Pagination` diperbaiki ke `currentPage={safePage}` di `AdminProductsPage` (normal + quick price), `AdminCategoriesPage`, `AdminUnitsPage`, dan ditambah `totalItems`/`pageSize` di `AdminOrdersPage`.
+- Master Kategori Global (`village_id = NULL` selaras migrasi `0009`): `createAdminCategory`, `updateAdminCategory`, `reorderAdminCategories`, `moveAdminCategory`, `deleteAdminCategory` di `api.js`, `demoData.js`, & `AdminCategoriesPage.jsx` kini mendukung `villageId = null` untuk Super Admin dan reorder berdasar `id` tanpa filter `.eq('village_id', vid)`.
+- `updateAdminProduct` di `api.js` menyertakan `barcode` dan `villages(id, name, business_name)` pada `.select(...)` agar field `barcode` tidak hilang pasca-edit.
+- Checkout WA (`checkoutSubmit.js` / `CheckoutSheet.jsx` & `createOrder` di `api.js`): panggilan ganda `recordOrderLog` dihapus dari `createOrder`; `orderlog-demo-*` dipisahkan dari seed backfill demo agar 1 checkout publik menulis 1 baris `order_logs` + 1 baris `orders`.
+- `AdminOrderFormPage.jsx` memakai nilai `'Ambil di Koperasi'` + `computeOrderItemsCount` (`sum(qty)` di `adminOrderUtils.js`), clamp 100 dihapus dari `createOrder`/`createDemoOrder` untuk `orders`, serta `0012_fix_orders_rls_and_locks.sql` (+ paritas di `demoData.js` & `supabase/README.md`) membatasi mutasi `orders` ke `is_village_admin(village_id)` dan mengunci status `completed`/`cancelled`.
+
+### F2-02 · 2026-11-15
+- `supabase/migrations/0013_operational_inventory_foundation.sql` (+ `supabase/README.md`): tambah kolom `villages` (`is_temp_closed`, `temp_close_note`, `delivery_fee`) dan `products` (`stock_qty`, `min_stock`, `cost_price`, `track_stock`) dengan backfill aman `track_stock = false` untuk produk eksisting `'ready'`/`'pre-order'`.
+- Trigger `trg_products_sync_stock_status` menyinkronkan `stock_status` (`'ready'`/`'habis'`) untuk produk `track_stock = true` selain `'pre-order'`. Tabel buku besar `stock_movements` + index `(village_id, product_id, created_at DESC)` dibuat dengan RLS `SELECT` terbatas (`is_village_admin(village_id) OR is_super_admin()`) tanpa policy write klien.
+- `v_village_directory` & `get_village_catalog` menampilkan `is_temp_closed`, `temp_close_note`, `delivery_fee` (koperasi) serta `stock_qty`, `track_stock` (produk) tanpa mengekspos `cost_price`; RPC `adjust_product_stock` (`FOR UPDATE` + `manual_adjust`) & `get_product_stock_movements` ditambahkan.
+- `src/lib/inventory.js` menambahkan `computeDeliveryFee`, `computeMarginPercent`, `computeMovingAverageCost`, `isLowStock`, `getAvailableStockLimit`.
+- `src/lib/demoData.js` & `src/lib/api.js` mendukung kolom baru, `adjustProductStock`, `getProductStockMovements`, dan proyeksi katalog publik bebas `cost_price`; `src/lib/inventory.test.js` (18 test) & `src/lib/dataLayer.test.js` (7 test) ditambahkan; `build`, `lint`, `test` (14 file / 146 test), dan cek R4 lulus (migrasi SQL baru diverifikasi statis, belum dijalankan ke instance Supabase live).
+
+### F2-03 · 2026-11-15
+- `src/lib/storeHours.js`, `src/admin/AdminSettingsPage.jsx`, `src/features/catalog/StoreHeader.jsx`, & `src/features/directory/VillageCard.jsx`: mendukung `is_temp_closed` (`Tutup Sementara`), catatan tutup sementara (`temp_close_note` maks 120 karakter, 1 baris di header), dan tarif ongkir dasar (`delivery_fee`).
+- `src/features/checkout/checkoutUtils.js` (`computeOrderPricing`), `src/features/checkout/CheckoutSheet.jsx`, `src/features/checkout/checkoutSubmit.js`, & `src/lib/whatsapp.js` (`buildOrderMessage`): ongkir otomatis (`Ambil di Koperasi` atau `itemsTotal >= free_delivery_min` -> gratis), rincian Subtotal/Ongkir/Total Akhir `<Money>` di ringkasan & struk WA, serta notifikasi 1 baris Tutup Sementara saat checkout.
+- `src/features/cart/cartUtils.js`, `src/features/cart/QtyStepper.jsx`, `src/features/cart/CartContext.jsx`, `src/features/cart/CartContent.jsx`, & `src/features/catalog/ProductCard.jsx`: batas penambahan qty keranjang & revalidasi sesuai `stock_qty` ketika `track_stock = true && stock_status <> 'pre-order'` (Keputusan #1 Opsi A).
+- `src/admin/ProductFormSheet.jsx`, `src/admin/AdminProductsPage.jsx`, & `src/admin/StockCardSheet.jsx`: input `cost_price` (HPP) + pratinjau Margin Laba (`<Money>` & `<Num>`), saklar `track_stock`, `stock_qty`, `min_stock`, filter **Stok Menipis**, badge qty `<Num>`, serta drawer **Kartu Stok** (riwayat `stock_movements` & koreksi non-pembelian via `adjustProductStock`).
+- Penyelarasan lanjutan `F2-04`–`F2-06` di `PROMPTS_FASE2.md`: order WA memotong stok sejak `processing`/`completed` (`stock_deducted`); `F2-05` ditambah `purchase_date` + mode Pembelian Langsung (Tunai) + pintasan dari Kartu Stok/Produk; `F2-06` ditambah pintasan `Stock Opname` di `/admin/produk`.
+- Unit test ditambahkan pada `storeHours.test.js`, `whatsapp.test.js`, `checkout.test.jsx`, dan `admin.test.jsx`; `test` (14 file / 157 test), `lint`, `build`, & audit R1–R4 lulus. Catatan di luar scope: (1) `getVillageCatalog` di `src/lib/api.js` hanya membaca opsi `demo` (belum alias `isDemo` seperti helper admin); (2) cek visual live browser pada 360/768/1280 px tidak dapat tersambung karena Chrome remote debugging port tidak aktif — kesesuaian kelas responsif & target sentuh `min-h-11` diverifikasi statis pada kode.
+
+### F2-04 · 2026-11-15
+- `supabase/migrations/0014_pos_shifts_and_atomic_orders.sql` (+ `supabase/README.md`): tabel `cash_shifts` (indeks unik parsial 1 shift `'open'` per KDKMP) & `cash_drawer_logs` (RLS admin KDKMP baca/tulis, Super Admin baca-saja), kolom baru `orders` (`channel`, `shift_id`, `subtotal`, `discount_amount`, `delivery_fee`, `cash_tendered`, `change_amount`, `payment_status`, `cost_total`, `stock_deducted`), trigger `guard_order_stock_transition`, serta RPC atomik `open_cash_shift`, `add_cash_drawer_log`, `close_cash_shift`, `create_pos_order`, dan `transition_order_status` (potong stok `sale_pos` pada `'processing'`/`'completed'` saat `stock_deducted = false`, pulihkan `sale_cancel` saat dibatalkan).
+- `src/admin/posUtils.js`, `src/lib/demoData.js`, & `src/lib/api.js`: paritas demo penuh + integrasi `supabase.rpc` untuk transaksi POS atomik, validasi stok/uang tunai, tautan shift opsional, snapshot `cost_price`, kalkulasi rekonsiliasi kas laci, dan antrean ditahan (`localStorage`).
+- `src/admin/AdminLayout.jsx` & `src/admin/AdminApp.jsx`: daftarkan rute `/admin/pos` (`VillageAdminGuard`), tata ulang mobile bottom nav menjadi 5 item (termasuk tombol + drawer `Lainnya` berisi `Kategori`, `Pengaturan`, serta slot `Segera` untuk `Pembelian (PO)`, `Stock Opname`, `Laporan` dengan target sentuh `min-h-11`), dan tampilkan semua menu di sidebar `md:`/`lg:`.
+- `src/admin/AdminPosPage.jsx`, `src/components/ui/Sheet.jsx`, `src/admin/PosReceiptModal.jsx`, `src/admin/CashShiftSheet.jsx`, `src/index.css`, `src/admin/AdminOrdersPage.jsx`, & `src/admin/AdminOrderFormPage.jsx`: kasir barcode USB (`Enter`, auto-focus khusus desktop) + kamera `BarcodeScannerModal`, filter `<Select>` kategori + 1 baris strip `overflow-x-auto` (`Semua`, `Unggulan`, `Sembunyikan Habis`), pemisahan `Produk Unggulan` & `Produk Lainnya` bebas duplikasi dengan batas render awal `24` item (`Tampilkan lebih banyak`), perbaikan `EmptyState` (`message`), ref-counter `Sheet.jsx` agar scroll `body` aman, diskon per item & nota, Hold Order `localStorage`, keranjang POS dalam `Sheet` pada mobile `< lg` (`Buka Keranjang`) tanpa nested scroll mobile, bayar Tunai (tombol cepat + kembalian `<Money>`) / QRIS, struk thermal `@media print` `58mm`/`80mm` + kirim WA, kelola shift/laci opsional, serta transisi status transaksi terhubung ke `transitionOrderStatus` + cetak struk dari daftar transaksi.
+- `src/admin/admin.test.jsx`: tambah 5 test suite F2-04 (`posUtils`, `createPosOrder`, `transitionOrderStatus` + shift rekonsiliasi, mock `supabase.rpc`, & render POS/dropdown kategori/mobile Cart Sheet/paginasi 24 item/Struk/Shift/Layout); `test` (14 file / 162 test), `lint`, `build`, dan audit R1–R4 lulus. Catatan: migrasi `0014` belum dijalankan ke instance Supabase live, dan pengecekan 360/768/1280 px diverifikasi via inspeksi kelas & unit test DOM karena browser/`playwright` tidak terpasang di lingkungan CLI.
+
+### F2-05 · 2026-11-15
+- `supabase/migrations/0015_suppliers_and_purchase_orders.sql` (+ `supabase/README.md`): tabel `suppliers` (termasuk kolom boolean `is_po_agrinas DEFAULT false`), `purchase_orders` (`purchase_date`, `supplier_id` nullable, status `'draft'|'ordered'|'partial'|'received'|'cancelled'`, `payment_status`, constraint & trigger `guard_purchase_order_mutations` / `guard_purchase_order_item_mutations`), dan `purchase_order_items` (`qty_returned`), RLS baca/tulis admin KDKMP & baca-saja Super Admin, serta RPC atomik `receive_purchase_order` (anti over-receive, dukung backdate `p_purchase_date`, Moving Average HPP, ledger `po_receive`), `create_direct_purchase` (1-langkah `received` + `paid`), `return_purchase_order_items` (`po_return`), dan `record_po_payment`.
+- `src/lib/inventory.js`, `src/lib/whatsapp.js`, `src/lib/demoData.js`, & `src/lib/api.js`: helper tanggal Jakarta (`getJakartaTodayDateString`), `computePoDueDate`, `computePoPaymentStatus`, `getPoDueStatus`, formatter pesan WA PO `buildPoMessage`, paritas demo lengkap + caller CRUD & `supabase.rpc` (termasuk normalisasi `is_po_agrinas` / alias `isPOAgrinas`) dengan invalidasi cache katalog & admin.
+- `src/admin/AdminPurchaseOrdersPage.jsx`, `src/admin/PurchaseOrderFormPage.jsx`, `src/admin/PoReceiveSheet.jsx`, `src/admin/SuppliersSheet.jsx`, `src/admin/AdminLayout.jsx`, `src/admin/AdminApp.jsx`, `src/admin/StockCardSheet.jsx`, & `src/admin/AdminProductsPage.jsx`: daftar PO + filter status/supplier/KDKMP + badge `PO Agrinas` / `Supplier Lain` + badge jatuh tempo hutang (Super Admin baca-saja), form mode `PO Bertahap` vs `Pembelian Langsung (Tunai)` + `Tanggal Nota / Pembelian` + tambah supplier cepat + scanner barcode/produk + WA supplier, drawer terima barang bertahap (pratinjau Moving Avg `<Money>`), bayar hutang & retur supplier, CRUD supplier dengan filter asal supplier & komponen slide switch `PO Agrinas` (`SlideSwitch`), serta pintasan `Catat Pembelian` dari Produk & Kartu Stok.
+- Unit test & SSR ditambahkan di `src/lib/inventory.test.js` (22 test), `src/lib/dataLayer.test.js` (9 test termasuk mock RPC & `is_po_agrinas` F2-05), dan `src/admin/admin.test.jsx` (72 test total, termasuk 4 test F2-05); `npm run test` (14 file / 172 test), `npm run lint`, `npm run build`, serta audit statis R1–R4 lulus. Catatan verifikasi: migrasi `0015` belum dijalankan ke instance Supabase live, dan tata letak 360/768/1280 px diverifikasi melalui kelas Tailwind responsif & SSR (tanpa live browser/Playwright di CLI).
+
+### F2-06 · 2026-11-15
+- `supabase/migrations/0016_stock_opname.sql` (+ `supabase/README.md`): tabel `stock_opnames` (`opname_number UNIQUE`, `scope_type` `'all'|'category'|'low_stock'|'selected'`, `status` `'draft'|'finalized'|'cancelled'`, ringkasan selisih `total_items`/`total_diff_qty`/`total_diff_value`) & `stock_opname_items` (`system_qty`, `physical_qty`, `diff_qty`, `unit_cost`, `diff_value`, `reason` `'none'|'rusak'|'kedaluwarsa'|'susut'|'hilang'|'salah_input'|'lainnya'`), RLS + trigger `guard_stock_opname_mutations` / `guard_stock_opname_item_mutations` pengunci sesi `finalized`/`cancelled` permanen serta baca-saja Super Admin, dan RPC atomik `create_stock_opname_session`, `save_opname_counts`, `finalize_stock_opname` (`products.stock_qty = physical_qty`, catat `stock_movements` tipe `'opname'`, kunci `'finalized'`).
+- `src/lib/demoData.js` & `src/lib/api.js`: paritas demo penuh (`createDemoStockOpnameSession`, `saveDemoOpnameCounts`, `finalizeDemoStockOpname`, `cancelDemoStockOpnameSession`, `deleteDemoStockOpnameSession`, `resetDemoStockOpnames`) + normalisasi & caller `supabase.rpc` dengan invalidasi cache katalog & admin.
+- `src/admin/AdminStockOpnamePage.jsx`, `src/admin/StockOpnameWorkPage.jsx`, `src/admin/AdminApp.jsx`, `src/admin/AdminLayout.jsx`, & `src/admin/AdminProductsPage.jsx`: rute `/admin/stock-opname` & `/admin/stock-opname/:opnameId`, aktivasi menu sidebar + drawer mobile (`Stock Opname` aktif tanpa menggeser batas 5 item bottom nav) serta baca-saja Super Admin, pintasan `Stock Opname` di header `AdminProductsPage`, modal buat sesi dengan 4 cakupan (`Semua Produk`, `Per Kategori`, `Stok Menipis`, `Pilih Manual`), serta layar hitung fisik mobile-first (360 px) dengan scan barcode USB/kamera langsung sorot + fokus input item, tombol cepat `Sesuai` & `Samakan Sisa = Sistem`, badge selisih (`ok`/`primary`) + nilai `<Money>`, alasan selisih wajib saat `diff_qty !== 0`, dan konfirmasi penguncian **Selesaikan Opname**.
+- `src/admin/admin.test.jsx`: tambah 5 test suite F2-06 (4 cakupan sesi, hitung selisih + validasi + penyesuaian stok & ledger `opname` + kunci permanen `finalized`, isolasi tenant & Super Admin read-only, mock `supabase.rpc`, serta SSR `/admin/stock-opname/*` & pintasan produk); `npm run lint` (0 error, 0 warning), `npm run build`, `npm run test` (14 file / 177 test), serta audit R1–R4 lulus. Catatan verifikasi: migrasi `0016` diverifikasi statis (belum dijalankan pada instance Supabase live) dan responsivitas 360/768/1280 px diverifikasi lewat kelas Tailwind & unit test DOM/SSR tanpa live browser di CLI.
+
+### F2-07 · 2026-11-15
+- `supabase/migrations/0017_operational_reports_rpc.sql` & `supabase/README.md`: tambah RPC agregasi `get_operational_report(p_village, p_from, p_to, p_section)` (`sales`, `profit`, `inventory`, `purchasing`, `opname_and_shifts`, RBAC `is_village_admin`/`is_super_admin`, `p_village IS NULL` khusus `super_admin` dengan rekap per KDKMP & kecamatan) beserta 4 indeks penunjang.
+- `src/lib/exportCsv.js`, `src/lib/exportCsv.test.js`, `src/lib/reportCsv.js`, `src/lib/inventory.js` (`shiftIsoDate`), `src/lib/demoData.js`, `src/lib/api.js`: tambah ekspor CSV UTF-8 BOM murni browser, spesifikasi CSV 5 tab laporan, paritas agregasi & RBAC `getOperationalReport` (demo & RPC live).
+- `src/admin/AdminReportsPage.jsx`, `src/admin/AdminApp.jsx`, `src/admin/AdminLayout.jsx`, `src/index.css`: tambah `/admin/laporan` (5 tab, preset rentang + custom, filter KDKMP read-only Super Admin, Unduh CSV, `@media print` `#admin-report-printable`); aktifkan menu Laporan untuk Manager & Super Admin.
+- `src/admin/AdminSummaryPage.jsx` & `src/admin/AdminPurchaseOrdersPage.jsx`: pisahkan metrik **Penjualan Selesai** (`orders`) vs **Statistik Checkout WA** (`order_logs`) + kartu **Stok Menipis** mengarah ke `/admin/laporan?tab=inventory`; perbaiki prop `Pagination` (`currentPage`) di `/admin/pembelian`.
+- `src/admin/admin.test.jsx`: tambah suite unit/SSR `F2-07` (RBAC, paritas 5 section, CSV, SSR `/admin/laporan`, `AdminSummaryPage`, & paginasi PO).
+- Verifikasi & QA E3: `npm run lint` (0 error, 0 warning), `npm run build`, `npm run test` (15 file / 187 test lulus), audit E3 = 0 temuan (`gradient`=0, hex di luar `src/index.css`=0, `"Toko"`/`"BUMDes"`=0, semua angka pakai `<Money>`/`<Num>`/`<DateText>`), entry bundle publik `index-*.js` + `index-*.css` < 100 kB gzip (≤ 200 kB; catatan observasi: shared chunk `recentVillages-*.js` membawa `api.js` + `demoData.js` + SDK Supabase ~105.8 kB gzip). Catatan keterbatasan CLI: `0017` diverifikasi statis tanpa instance Supabase live; viewport 360/768/1024/1280 & `@media print` diverifikasi via kelas responsif Tailwind, CSS, dan SSR tanpa live browser.
+
+---
+
+## Log Bug Fase 2
+
+| Tanggal | Route | Gejala | Akar masalah | Status |
+|---|---|---|---|---|
+| 2026-11-15 | `/admin/produk`, `/admin/kategori`, `/admin/satuan`, `/admin/transaksi` | Indikator halaman aktif & tombol prev/next tidak sesuai halaman aktif | 3 halaman mengirim prop `page` padahal `Pagination.jsx` memakai `currentPage`; `AdminOrdersPage` tidak mengirim `totalItems`/`pageSize` | DONE (`F2-01`) |
+| 2026-11-15 | `/admin/kategori` | Super Admin gagal membuat & mengurutkan kategori global | `createAdminCategory` & `reorderAdminCategories` di `api.js` menolak `villageId = null` & memfilter `.eq('village_id', vid)` (tidak cocok dengan `NULL` pada migrasi `0009`) | DONE (`F2-01`) |
+| 2026-11-15 | `/admin/produk` | Nilai `barcode` berubah `null` di UI setelah edit produk | `updateAdminProduct` di `api.js` tidak menyertakan `barcode` di `.select(...)` | DONE (`F2-01`) |
+| 2026-11-15 | Checkout WA publik | 1 checkout publik menulis 2 entri `order_logs` | `CheckoutSheet.jsx` dan `createOrder` di `api.js` sama-sama memanggil `recordOrderLog` | DONE (`F2-01`) |
+| 2026-11-15 | `/admin/transaksi/*` & DB `orders` | Nilai `'Ambil Sendiri'` vs `'Ambil di Koperasi'`, `itemsCount` = baris bukan qty, RLS `orders` mengizinkan mutasi `super_admin` & status terminal | `AdminOrderFormPage.jsx` & `0010_orders_crud.sql` belum selaras dengan aturan UI | DONE (`F2-01`) |
+| 2026-11-15 | `/admin/pembelian` | Temuan di luar scope `F2-06`: paginasi daftar PO belum menandai halaman aktif dengan benar | `AdminPurchaseOrdersPage.jsx` mengirim prop `page` padahal `Pagination.jsx` memakai `currentPage` | DONE (`F2-07`) |

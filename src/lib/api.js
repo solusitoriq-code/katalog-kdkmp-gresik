@@ -18,12 +18,17 @@ import {
   findDemoAdminUserById,
   findDemoAuthUserByEmail,
   getDemoAdminByUserId,
-  getDemoAdminCategoriesByVillageId,
-  setDemoAdminCategoriesByVillageId,
   findDemoCategoryById,
+  addDemoGlobalCategory,
+  updateDemoCategoryInStore,
+  reorderDemoCategories,
+  deleteDemoCategoryInStore,
   getDemoAdminProductsByVillageId,
   setDemoAdminProductsByVillageId,
   findDemoProductById,
+  syncDemoProductStockStatus,
+  adjustDemoProductStock,
+  getDemoProductStockMovements,
   putDemoStorageObject,
   deleteDemoStorageObject,
   getDemoStorageObject,
@@ -41,16 +46,49 @@ import {
   getDemoOrders,
   getDemoOrderById,
   createDemoOrder,
-  updateDemoOrderStatus,
+  transitionDemoOrderStatus,
+  createDemoPosOrder,
   updateDemoOrder,
   deleteDemoOrder,
   resetDemoOrders,
+  resetDemoCashShifts,
+  getDemoActiveCashShift,
+  listDemoCashShifts,
+  openDemoCashShift,
+  getDemoCashDrawerLogs,
+  addDemoCashDrawerLog,
+  closeDemoCashShift,
+  resetDemoSuppliersAndPOs,
+  listDemoSuppliers,
+  createDemoSupplier,
+  updateDemoSupplier,
+  deleteDemoSupplier,
+  listDemoPurchaseOrders,
+  getDemoPurchaseOrderById,
+  createDemoPurchaseOrder,
+  updateDemoPurchaseOrder,
+  cancelDemoPurchaseOrder,
+  deleteDemoPurchaseOrder,
+  receiveDemoPurchaseOrder,
+  createDemoDirectPurchase,
+  returnDemoPurchaseOrderItems,
+  recordDemoPoPayment,
+  resetDemoStockOpnames,
+  listDemoStockOpnames,
+  getDemoStockOpnameById,
+  createDemoStockOpnameSession,
+  saveDemoOpnameCounts,
+  finalizeDemoStockOpname,
+  cancelDemoStockOpnameSession,
+  deleteDemoStockOpnameSession,
+  getDemoOperationalReport,
   ORDER_STATUSES,
   SUPER_ADMIN_USER_ID,
 } from './demoData';
 import { isReservedSlug } from '../config/reservedSlugs';
 import { matchesTextFields } from './search';
 import { normalizePhone, isValidPhone } from './whatsapp';
+import { computePoDueDate, getJakartaTodayDateString, shiftIsoDate } from './inventory';
 import {
   PRODUCT_IMAGES_BUCKET,
   IMAGE_CACHE_CONTROL,
@@ -194,6 +232,9 @@ function normalizeAdminVillage(row) {
     closing_hour: String(row.closing_hour ?? '20:00').slice(0, 5),
     free_delivery_min: Number(row.free_delivery_min ?? 0),
     delivery_note: row.delivery_note,
+    is_temp_closed: Boolean(row.is_temp_closed),
+    temp_close_note: row.temp_close_note ?? null,
+    delivery_fee: Number(row.delivery_fee ?? 0),
     is_active: Boolean(row.is_active),
   };
 }
@@ -572,7 +613,7 @@ export async function getAdminProfile(
     const { data: villageRow, error: villageErr } = await supabase
       .from('villages')
       .select(
-        'id, code, subdistrict_id, name, slug, type, business_name, whatsapp_number, address, gmaps_url, logo_url, opening_hour, closing_hour, free_delivery_min, delivery_note, is_active, subdistricts(id, code, name, slug, is_active, sort_order)'
+        'id, code, subdistrict_id, name, slug, type, business_name, whatsapp_number, address, gmaps_url, logo_url, opening_hour, closing_hour, free_delivery_min, delivery_note, is_temp_closed, temp_close_note, delivery_fee, is_active, subdistricts(id, code, name, slug, is_active, sort_order)'
       )
       .eq('id', adminRow.village_id)
       .maybeSingle();
@@ -588,7 +629,7 @@ export async function getAdminProfile(
   const { data: activeVillages, error: villagesErr } = await supabase
     .from('villages')
     .select(
-      'id, code, subdistrict_id, name, slug, type, business_name, whatsapp_number, address, gmaps_url, logo_url, opening_hour, closing_hour, free_delivery_min, delivery_note, is_active, subdistricts(id, code, name, slug, is_active, sort_order)'
+      'id, code, subdistrict_id, name, slug, type, business_name, whatsapp_number, address, gmaps_url, logo_url, opening_hour, closing_hour, free_delivery_min, delivery_note, is_temp_closed, temp_close_note, delivery_fee, is_active, subdistricts(id, code, name, slug, is_active, sort_order)'
     )
     .eq('is_active', true)
     .order('name', { ascending: true });
@@ -745,10 +786,27 @@ function normalizeProductRow(row) {
         : null,
     unit: row.unit || 'pcs',
     stock_status: row.stock_status || 'ready',
+    stock_qty: Number(row.stock_qty ?? 0),
+    min_stock: Number(row.min_stock ?? 5),
+    cost_price: Number(row.cost_price ?? 0),
+    track_stock: row.track_stock === undefined ? true : Boolean(row.track_stock),
     image_url: row.image_url ?? null,
     is_featured: Boolean(row.is_featured),
     sort_order: Number(row.sort_order ?? 0),
     updated_at: row.updated_at || new Date().toISOString(),
+  };
+}
+
+function resolveCategoryActor({ actorUserId, isSuperAdmin = false } = {}) {
+  const resolvedUserId =
+    actorUserId !== undefined
+      ? String(actorUserId ?? '').trim()
+      : String(readDemoSession()?.user?.id ?? '').trim();
+  const admin = resolvedUserId ? getDemoAdminByUserId(resolvedUserId) : null;
+  return {
+    resolvedUserId,
+    admin,
+    effectiveSuperAdmin: Boolean(isSuperAdmin || admin?.role === 'super_admin'),
   };
 }
 
@@ -757,12 +815,10 @@ export async function getAdminCategories(
   { isDemo = false, demo = false, actorUserId, isSuperAdmin = false } = {}
 ) {
   const vid = String(villageId ?? '').trim();
-  const resolvedUserId =
-    actorUserId !== undefined
-      ? String(actorUserId ?? '').trim()
-      : String(readDemoSession()?.user?.id ?? '').trim();
-  const admin = resolvedUserId ? getDemoAdminByUserId(resolvedUserId) : null;
-  const effectiveSuperAdmin = isSuperAdmin || admin?.role === 'super_admin';
+  const { effectiveSuperAdmin } = resolveCategoryActor({
+    actorUserId,
+    isSuperAdmin,
+  });
 
   if (!vid && !effectiveSuperAdmin) return [];
 
@@ -785,12 +841,16 @@ export async function getAdminCategories(
 
 export async function createAdminCategory(
   { villageId, name },
-  { isDemo = false, demo = false, actorUserId } = {}
+  { isDemo = false, demo = false, actorUserId, isSuperAdmin = false } = {}
 ) {
   const vid = String(villageId ?? '').trim();
   const cleanName = String(name ?? '').trim();
+  const { effectiveSuperAdmin } = resolveCategoryActor({
+    actorUserId,
+    isSuperAdmin,
+  });
 
-  if (!vid) {
+  if (!vid && !effectiveSuperAdmin) {
     throw new Error('Koperasi belum dipilih.');
   }
   if (!cleanName) {
@@ -801,8 +861,9 @@ export async function createAdminCategory(
   }
 
   if (demo || isDemo || isDemoMode() || !supabase) {
-    assertDemoVillageAccess(vid, actorUserId);
-    const existing = getDemoAdminCategoriesByVillageId(vid);
+    if (vid) {
+      assertDemoVillageAccess(vid, actorUserId);
+    }
     const allExisting = getAllDemoCategories();
     const duplicate = allExisting.some(
       (c) => c.name.trim().toLowerCase() === cleanName.toLowerCase()
@@ -811,23 +872,28 @@ export async function createAdminCategory(
       throw new Error('Kategori sudah terdaftar.');
     }
 
-    const maxSort = existing.reduce(
+    const maxSort = allExisting.reduce(
       (max, c) => Math.max(max, Number(c.sort_order ?? 0)),
       0
     );
     const created = {
       id: generateUuid(),
-      village_id: vid,
+      village_id: null,
       name: cleanName,
       sort_order: maxSort + 1,
       created_at: new Date().toISOString(),
     };
-    setDemoAdminCategoriesByVillageId(vid, [...existing, created]);
+    addDemoGlobalCategory(created);
     invalidateVillageCatalogCache();
     return { ...created };
   }
 
-  const current = await getAdminCategories(vid);
+  const current = await getAdminCategories(vid || null, {
+    isDemo,
+    demo,
+    actorUserId,
+    isSuperAdmin: effectiveSuperAdmin,
+  });
   const duplicate = current.some(
     (c) => c.name.trim().toLowerCase() === cleanName.toLowerCase()
   );
@@ -843,7 +909,7 @@ export async function createAdminCategory(
   const { data, error } = await supabase
     .from('categories')
     .insert({
-      village_id: vid,
+      village_id: effectiveSuperAdmin ? null : (vid || null),
       name: cleanName,
       sort_order: maxSort + 1,
     })
@@ -864,18 +930,17 @@ export async function createAdminCategory(
 export async function updateAdminCategory(
   categoryId,
   patch,
-  { villageId, isDemo = false, demo = false, actorUserId } = {}
+  { villageId, isDemo = false, demo = false, actorUserId, isSuperAdmin = false } = {}
 ) {
   const cid = String(categoryId ?? '').trim();
   if (!cid) {
     throw new Error('ID kategori wajib diisi.');
   }
 
-  const resolvedUserId =
-    actorUserId !== undefined
-      ? String(actorUserId ?? '').trim()
-      : String(readDemoSession()?.user?.id ?? '').trim();
-  const admin = resolvedUserId ? getDemoAdminByUserId(resolvedUserId) : null;
+  const { admin, effectiveSuperAdmin } = resolveCategoryActor({
+    actorUserId,
+    isSuperAdmin,
+  });
   if (admin && admin.role !== 'super_admin') {
     throw createRlsError(
       'Hanya Super Admin yang dapat mengubah atau menghapus kategori master.'
@@ -887,14 +952,16 @@ export async function updateAdminCategory(
     if (!found) {
       throw createRlsError('Kategori tidak ditemukan atau akses ditolak.');
     }
-    if (villageId && String(villageId).trim() !== found.village_id) {
+    if (villageId && found.village_id && String(villageId).trim() !== found.village_id) {
       throw createRlsError(
         'Akses ditolak: Anda hanya dapat mengelola data KDKMP milik sendiri.'
       );
     }
-    assertDemoVillageAccess(found.village_id, actorUserId);
+    const checkVid = found.village_id || String(villageId ?? '').trim();
+    if (checkVid) {
+      assertDemoVillageAccess(checkVid, actorUserId);
+    }
 
-    const existing = getDemoAdminCategoriesByVillageId(found.village_id);
     const nextName =
       patch?.name !== undefined ? String(patch.name).trim() : found.name;
 
@@ -919,25 +986,13 @@ export async function updateAdminCategory(
         ? Number(patch.sort_order)
         : found.sort_order;
 
-    const updated = {
-      ...found,
+    const updated = updateDemoCategoryInStore(cid, {
       name: nextName,
       sort_order: Number.isFinite(nextSortOrder) ? nextSortOrder : found.sort_order,
-    };
-
-    const nextList = existing.map((c) => (c.id === cid ? updated : c));
-    setDemoAdminCategoriesByVillageId(found.village_id, nextList);
-
-    const prods = getDemoAdminProductsByVillageId(found.village_id);
-    setDemoAdminProductsByVillageId(
-      found.village_id,
-      prods.map((p) =>
-        p.category_id === cid ? { ...p, category_name: nextName } : p
-      )
-    );
+    });
 
     invalidateVillageCatalogCache();
-    return { ...updated };
+    return updated;
   }
 
   const updateFields = {};
@@ -960,7 +1015,7 @@ export async function updateAdminCategory(
     .update(updateFields)
     .eq('id', cid);
 
-  if (villageId) {
+  if (villageId && !effectiveSuperAdmin) {
     query = query.eq('village_id', String(villageId).trim());
   }
 
@@ -982,21 +1037,21 @@ export async function updateAdminCategory(
 export async function reorderAdminCategories(
   villageId,
   orderedCategoryIds,
-  { isDemo = false, demo = false, actorUserId } = {}
+  { isDemo = false, demo = false, actorUserId, isSuperAdmin = false } = {}
 ) {
   const vid = String(villageId ?? '').trim();
-  if (!vid) {
+  const { admin, effectiveSuperAdmin } = resolveCategoryActor({
+    actorUserId,
+    isSuperAdmin,
+  });
+
+  if (!vid && !effectiveSuperAdmin) {
     throw new Error('village_id wajib diisi.');
   }
   const idList = Array.isArray(orderedCategoryIds)
     ? orderedCategoryIds.map((id) => String(id).trim()).filter(Boolean)
     : [];
 
-  const resolvedUserId =
-    actorUserId !== undefined
-      ? String(actorUserId ?? '').trim()
-      : String(readDemoSession()?.user?.id ?? '').trim();
-  const admin = resolvedUserId ? getDemoAdminByUserId(resolvedUserId) : null;
   if (admin && admin.role !== 'super_admin') {
     throw createRlsError(
       'Hanya Super Admin yang dapat mengubah urutan kategori master.'
@@ -1004,50 +1059,50 @@ export async function reorderAdminCategories(
   }
 
   if (demo || isDemo || isDemoMode() || !supabase) {
-    assertDemoVillageAccess(vid, actorUserId);
-    const existing = getDemoAdminCategoriesByVillageId(vid);
-    const byId = new Map(existing.map((c) => [c.id, c]));
+    if (vid) {
+      assertDemoVillageAccess(vid, actorUserId);
+    }
 
     for (const id of idList) {
-      if (!byId.has(id)) {
+      const cat = findDemoCategoryById(id);
+      if (
+        !cat ||
+        (vid && !effectiveSuperAdmin && cat.village_id && cat.village_id !== vid)
+      ) {
         throw createRlsError('Kategori tidak ditemukan pada koperasi ini.');
       }
     }
 
-    const reordered = [];
-    idList.forEach((id, idx) => {
-      const cat = byId.get(id);
-      if (cat) {
-        reordered.push({ ...cat, sort_order: idx + 1 });
-        byId.delete(id);
-      }
-    });
-    for (const remaining of byId.values()) {
-      reordered.push({ ...remaining, sort_order: reordered.length + 1 });
-    }
-
-    setDemoAdminCategoriesByVillageId(vid, reordered);
+    reorderDemoCategories(idList);
     invalidateVillageCatalogCache();
-    return getDemoAdminCategoriesByVillageId(vid);
+    return getAdminCategories(vid || null, {
+      isDemo: true,
+      actorUserId,
+      isSuperAdmin: effectiveSuperAdmin,
+    });
   }
 
   for (let i = 0; i < idList.length; i += 1) {
     const { error } = await supabase
       .from('categories')
       .update({ sort_order: i + 1 })
-      .eq('id', idList[i])
-      .eq('village_id', vid);
+      .eq('id', idList[i]);
     if (error) throw error;
   }
 
   invalidateVillageCatalogCache();
-  return getAdminCategories(vid);
+  return getAdminCategories(vid || null, {
+    isDemo,
+    demo,
+    actorUserId,
+    isSuperAdmin: effectiveSuperAdmin,
+  });
 }
 
 export async function moveAdminCategory(
   categoryId,
   direction,
-  { villageId, isDemo = false, demo = false, actorUserId } = {}
+  { villageId, isDemo = false, demo = false, actorUserId, isSuperAdmin = false } = {}
 ) {
   const cid = String(categoryId ?? '').trim();
   const dir = String(direction ?? '').trim().toLowerCase();
@@ -1055,11 +1110,10 @@ export async function moveAdminCategory(
     throw new Error('Parameter urutan kategori tidak valid.');
   }
 
-  const resolvedUserId =
-    actorUserId !== undefined
-      ? String(actorUserId ?? '').trim()
-      : String(readDemoSession()?.user?.id ?? '').trim();
-  const admin = resolvedUserId ? getDemoAdminByUserId(resolvedUserId) : null;
+  const { admin, effectiveSuperAdmin } = resolveCategoryActor({
+    actorUserId,
+    isSuperAdmin,
+  });
   if (admin && admin.role !== 'super_admin') {
     throw createRlsError(
       'Hanya Super Admin yang dapat mengubah urutan kategori master.'
@@ -1071,10 +1125,11 @@ export async function moveAdminCategory(
     findDemoCategoryById(cid)?.village_id ||
     '';
 
-  const current = await getAdminCategories(targetVid, {
+  const current = await getAdminCategories(targetVid || null, {
     isDemo,
     demo,
     actorUserId,
+    isSuperAdmin: effectiveSuperAdmin,
   });
 
   const idx = current.findIndex((c) => c.id === cid);
@@ -1092,27 +1147,27 @@ export async function moveAdminCategory(
   nextOrder[idx] = nextOrder[swapIdx];
   nextOrder[swapIdx] = temp;
 
-  return reorderAdminCategories(targetVid, nextOrder, {
+  return reorderAdminCategories(targetVid || null, nextOrder, {
     isDemo,
     demo,
     actorUserId,
+    isSuperAdmin: effectiveSuperAdmin,
   });
 }
 
 export async function deleteAdminCategory(
   categoryId,
-  { villageId, isDemo = false, demo = false, actorUserId } = {}
+  { villageId, isDemo = false, demo = false, actorUserId, isSuperAdmin = false } = {}
 ) {
   const cid = String(categoryId ?? '').trim();
   if (!cid) {
     throw new Error('ID kategori wajib diisi.');
   }
 
-  const resolvedUserId =
-    actorUserId !== undefined
-      ? String(actorUserId ?? '').trim()
-      : String(readDemoSession()?.user?.id ?? '').trim();
-  const admin = resolvedUserId ? getDemoAdminByUserId(resolvedUserId) : null;
+  const { admin, effectiveSuperAdmin } = resolveCategoryActor({
+    actorUserId,
+    isSuperAdmin,
+  });
   if (admin && admin.role !== 'super_admin') {
     throw createRlsError(
       'Hanya Super Admin yang dapat mengubah atau menghapus kategori master.'
@@ -1124,35 +1179,23 @@ export async function deleteAdminCategory(
     if (!found) {
       throw createRlsError('Kategori tidak ditemukan atau akses ditolak.');
     }
-    if (villageId && String(villageId).trim() !== found.village_id) {
+    if (villageId && found.village_id && String(villageId).trim() !== found.village_id) {
       throw createRlsError(
         'Akses ditolak: Anda hanya dapat mengelola data KDKMP milik sendiri.'
       );
     }
-    assertDemoVillageAccess(found.village_id, actorUserId);
+    const checkVid = found.village_id || String(villageId ?? '').trim();
+    if (checkVid) {
+      assertDemoVillageAccess(checkVid, actorUserId);
+    }
 
-    const remainingCats = getDemoAdminCategoriesByVillageId(found.village_id)
-      .filter((c) => c.id !== cid)
-      .map((c, idx) => ({ ...c, sort_order: idx + 1 }));
-    setDemoAdminCategoriesByVillageId(found.village_id, remainingCats);
-
-    // ON DELETE SET NULL: produk dalam kategori ini menjadi tanpa kategori
-    const prods = getDemoAdminProductsByVillageId(found.village_id);
-    setDemoAdminProductsByVillageId(
-      found.village_id,
-      prods.map((p) =>
-        p.category_id === cid
-          ? { ...p, category_id: null, category_name: null }
-          : p
-      )
-    );
-
+    deleteDemoCategoryInStore(cid);
     invalidateVillageCatalogCache();
     return { deleted: true, id: cid };
   }
 
   let query = supabase.from('categories').delete().eq('id', cid);
-  if (villageId) {
+  if (villageId && !effectiveSuperAdmin) {
     query = query.eq('village_id', String(villageId).trim());
   }
 
@@ -1188,7 +1231,7 @@ export async function getAdminProducts(
   let query = supabase
     .from('products')
     .select(
-      'id, village_id, category_id, name, barcode, description, price, original_price, unit, stock_status, image_url, is_featured, sort_order, updated_at, categories(id, name), villages(id, name, business_name)'
+      'id, village_id, category_id, name, barcode, description, price, original_price, unit, stock_status, stock_qty, min_stock, cost_price, track_stock, image_url, is_featured, sort_order, updated_at, categories(id, name), villages(id, name, business_name)'
     );
 
   if (vid) {
@@ -1390,6 +1433,51 @@ function validateAndSanitizeProductInput(payload, { isPartial = false } = {}) {
     out.stock_status = status;
   }
 
+  if (payload.stock_qty !== undefined) {
+    const rawQty =
+      payload.stock_qty === '' || payload.stock_qty === null
+        ? 0
+        : Number(payload.stock_qty);
+    if (!Number.isFinite(rawQty) || !Number.isInteger(rawQty) || rawQty < 0) {
+      throw new Error('Jumlah stok harus berupa bilangan bulat minimal 0.');
+    }
+    out.stock_qty = rawQty;
+  } else if (!isPartial) {
+    out.stock_qty = 0;
+  }
+
+  if (payload.min_stock !== undefined) {
+    const rawMin =
+      payload.min_stock === '' || payload.min_stock === null
+        ? 5
+        : Number(payload.min_stock);
+    if (!Number.isFinite(rawMin) || !Number.isInteger(rawMin) || rawMin < 0) {
+      throw new Error('Stok minimum harus berupa bilangan bulat minimal 0.');
+    }
+    out.min_stock = rawMin;
+  } else if (!isPartial) {
+    out.min_stock = 5;
+  }
+
+  if (payload.cost_price !== undefined) {
+    const rawCost =
+      payload.cost_price === '' || payload.cost_price === null
+        ? 0
+        : Number(payload.cost_price);
+    if (!Number.isFinite(rawCost) || rawCost < 0) {
+      throw new Error('Harga modal (HPP) harus berupa angka minimal Rp 0.');
+    }
+    out.cost_price = Math.round(rawCost);
+  } else if (!isPartial) {
+    out.cost_price = 0;
+  }
+
+  if (payload.track_stock !== undefined) {
+    out.track_stock = Boolean(payload.track_stock);
+  } else if (!isPartial) {
+    out.track_stock = payload.stock_qty !== undefined;
+  }
+
   if (!isPartial || payload.is_featured !== undefined) {
     out.is_featured = Boolean(payload.is_featured);
   }
@@ -1455,7 +1543,7 @@ export async function createAdminProduct(
       0
     );
 
-    const created = {
+    const created = syncDemoProductStockStatus({
       id: generateUuid(),
       village_id: vid,
       category_id: sanitized.category_id,
@@ -1465,13 +1553,17 @@ export async function createAdminProduct(
       description: sanitized.description,
       price: sanitized.price,
       original_price: sanitized.original_price,
+      cost_price: sanitized.cost_price,
       unit: sanitized.unit,
       stock_status: sanitized.stock_status,
+      stock_qty: sanitized.stock_qty,
+      min_stock: sanitized.min_stock,
+      track_stock: sanitized.track_stock,
       image_url: sanitized.image_url,
       is_featured: sanitized.is_featured,
       sort_order: maxSort + 1,
       updated_at: new Date().toISOString(),
-    };
+    });
 
     setDemoAdminProductsByVillageId(vid, [...existing, created]);
     invalidateVillageCatalogCache();
@@ -1485,8 +1577,12 @@ export async function createAdminProduct(
     description: sanitized.description,
     price: sanitized.price,
     original_price: sanitized.original_price,
+    cost_price: sanitized.cost_price,
     unit: sanitized.unit,
     stock_status: sanitized.stock_status,
+    stock_qty: sanitized.stock_qty,
+    min_stock: sanitized.min_stock,
+    track_stock: sanitized.track_stock,
     image_url: sanitized.image_url,
     is_featured: sanitized.is_featured,
   };
@@ -1498,7 +1594,7 @@ export async function createAdminProduct(
     .from('products')
     .insert(insertPayload)
     .select(
-      'id, village_id, category_id, name, barcode, description, price, original_price, unit, stock_status, image_url, is_featured, sort_order, updated_at, categories(id, name)'
+      'id, village_id, category_id, name, barcode, description, price, original_price, unit, stock_status, stock_qty, min_stock, cost_price, track_stock, image_url, is_featured, sort_order, updated_at, categories(id, name), villages(id, name, business_name)'
     )
     .single();
 
@@ -1575,7 +1671,7 @@ export async function updateAdminProduct(
     const nextImageUrl =
       sanitized.image_url !== undefined ? sanitized.image_url : oldImageUrl;
 
-    const updated = {
+    const updated = syncDemoProductStockStatus({
       ...existing,
       ...sanitized,
       price: nextPrice,
@@ -1584,7 +1680,7 @@ export async function updateAdminProduct(
       category_name: nextCategoryName,
       image_url: nextImageUrl,
       updated_at: new Date().toISOString(),
-    };
+    });
 
     const allInVillage = getDemoAdminProductsByVillageId(existing.village_id);
     setDemoAdminProductsByVillageId(
@@ -1635,7 +1731,7 @@ export async function updateAdminProduct(
 
   const { data, error } = await query
     .select(
-      'id, village_id, category_id, name, description, price, original_price, unit, stock_status, image_url, is_featured, sort_order, updated_at, categories(id, name)'
+      'id, village_id, category_id, name, barcode, description, price, original_price, unit, stock_status, stock_qty, min_stock, cost_price, track_stock, image_url, is_featured, sort_order, updated_at, categories(id, name), villages(id, name, business_name)'
     )
     .single();
 
@@ -1656,6 +1752,160 @@ export async function updateAdminProduct(
 
   invalidateVillageCatalogCache();
   return normalizeProductRow(data);
+}
+
+export async function adjustProductStock(
+  productIdOrPayload,
+  newQtyOrOptions,
+  noteOrOptions = '',
+  maybeOptions = {}
+) {
+  let productId;
+  let newQty;
+  let note;
+  let opts;
+
+  if (productIdOrPayload && typeof productIdOrPayload === 'object') {
+    productId = String(
+      productIdOrPayload.productId ?? productIdOrPayload.product_id ?? ''
+    ).trim();
+    newQty = productIdOrPayload.newQty ?? productIdOrPayload.new_qty;
+    note = String(productIdOrPayload.note ?? '').trim();
+    opts =
+      newQtyOrOptions && typeof newQtyOrOptions === 'object'
+        ? newQtyOrOptions
+        : {};
+  } else {
+    productId = String(productIdOrPayload ?? '').trim();
+    newQty = newQtyOrOptions;
+    if (noteOrOptions && typeof noteOrOptions === 'object') {
+      opts = noteOrOptions;
+      note = String(noteOrOptions.note ?? '').trim();
+    } else {
+      note = String(noteOrOptions ?? '').trim();
+      opts =
+        maybeOptions && typeof maybeOptions === 'object' ? maybeOptions : {};
+    }
+  }
+
+  if (!productId) {
+    throw new Error('ID produk wajib diisi.');
+  }
+
+  const parsedQty = Number(newQty);
+  if (
+    newQty === null ||
+    newQty === undefined ||
+    newQty === '' ||
+    !Number.isFinite(parsedQty) ||
+    !Number.isInteger(parsedQty)
+  ) {
+    throw new Error('Jumlah stok baru harus berupa bilangan bulat.');
+  }
+  if (parsedQty < 0) {
+    throw new Error('Jumlah stok baru tidak boleh negatif.');
+  }
+
+  const { villageId, isDemo = false, demo = false, actorUserId } = opts;
+
+  if (demo || isDemo || isDemoMode() || !supabase) {
+    const existing = findDemoProductById(productId);
+    if (!existing) {
+      throw createRlsError('Produk tidak ditemukan atau akses ditolak.');
+    }
+    if (villageId && String(villageId).trim() !== existing.village_id) {
+      throw createRlsError(
+        'Akses ditolak: Anda hanya dapat mengelola data KDKMP milik sendiri.'
+      );
+    }
+    assertDemoProductMutationAccess(existing.village_id, actorUserId);
+
+    const res = adjustDemoProductStock(productId, parsedQty, note, {
+      actorUserId,
+    });
+    invalidateVillageCatalogCache();
+    return {
+      product: normalizeProductRow(res.product),
+      movement: res.movement,
+    };
+  }
+
+  const { data, error } = await supabase.rpc('adjust_product_stock', {
+    p_product_id: productId,
+    p_new_qty: parsedQty,
+    p_note: note || null,
+  });
+
+  if (error) throw error;
+  invalidateVillageCatalogCache();
+  return {
+    product: data?.product ? normalizeProductRow(data.product) : null,
+    movement: data?.movement ?? null,
+  };
+}
+
+export async function getProductStockMovements(
+  productId,
+  limitOrOptions = 50,
+  maybeOptions = {}
+) {
+  const pid = String(productId ?? '').trim();
+  if (!pid) {
+    throw new Error('ID produk wajib diisi.');
+  }
+
+  const opts =
+    limitOrOptions && typeof limitOrOptions === 'object'
+      ? limitOrOptions
+      : maybeOptions && typeof maybeOptions === 'object'
+      ? maybeOptions
+      : {};
+  const rawLimit =
+    limitOrOptions && typeof limitOrOptions === 'object'
+      ? limitOrOptions.limit ?? 50
+      : limitOrOptions ?? 50;
+  const parsedLimit = Math.min(Math.max(Math.floor(Number(rawLimit) || 50), 1), 200);
+
+  const {
+    villageId,
+    isDemo = false,
+    demo = false,
+    actorUserId,
+    isSuperAdmin = false,
+  } = opts;
+
+  if (demo || isDemo || isDemoMode() || !supabase) {
+    const existing = findDemoProductById(pid);
+    if (!existing) {
+      throw createRlsError('Produk tidak ditemukan atau akses ditolak.');
+    }
+    const resolvedUserId =
+      actorUserId !== undefined
+        ? String(actorUserId ?? '').trim()
+        : String(readDemoSession()?.user?.id ?? '').trim();
+    const admin = resolvedUserId ? getDemoAdminByUserId(resolvedUserId) : null;
+    const effectiveSuperAdmin =
+      Boolean(isSuperAdmin) || admin?.role === 'super_admin';
+
+    if (!effectiveSuperAdmin) {
+      if (villageId && String(villageId).trim() !== existing.village_id) {
+        throw createRlsError(
+          'Akses ditolak: Anda hanya dapat melihat riwayat stok KDKMP milik sendiri.'
+        );
+      }
+      assertDemoVillageAccess(existing.village_id, actorUserId);
+    }
+
+    return getDemoProductStockMovements(pid, parsedLimit);
+  }
+
+  const { data, error } = await supabase.rpc('get_product_stock_movements', {
+    p_product_id: pid,
+    p_limit: parsedLimit,
+  });
+
+  if (error) throw error;
+  return Array.isArray(data) ? data : [];
 }
 
 export async function batchUpdateAdminProductPrices(
@@ -1904,7 +2154,7 @@ export function validateAndSanitizeVillageSettings(payload = {}) {
 
   const cleanDeliveryNote = String(payload.delivery_note ?? '').trim() || null;
 
-  return {
+  const out = {
     business_name: cleanBusinessName,
     whatsapp_number: normalizedPhone,
     address: cleanAddress,
@@ -1915,6 +2165,31 @@ export function validateAndSanitizeVillageSettings(payload = {}) {
     free_delivery_min: freeDeliveryMin,
     delivery_note: cleanDeliveryNote,
   };
+
+  if (payload.is_temp_closed !== undefined) {
+    out.is_temp_closed = Boolean(payload.is_temp_closed);
+  }
+
+  if (payload.temp_close_note !== undefined) {
+    const rawTempNote = String(payload.temp_close_note ?? '').trim();
+    if (rawTempNote.length > 120) {
+      throw new Error('Catatan tutup sementara maksimal 120 karakter.');
+    }
+    out.temp_close_note = rawTempNote || null;
+  }
+
+  if (payload.delivery_fee !== undefined) {
+    const rawDeliveryFee =
+      payload.delivery_fee === '' || payload.delivery_fee === null
+        ? 0
+        : Number(payload.delivery_fee);
+    if (!Number.isFinite(rawDeliveryFee) || rawDeliveryFee < 0) {
+      throw new Error('Ongkos kirim harus berupa angka minimal Rp 0.');
+    }
+    out.delivery_fee = Math.round(rawDeliveryFee);
+  }
+
+  return out;
 }
 
 export async function getAdminVillageSettings(
@@ -1933,7 +2208,7 @@ export async function getAdminVillageSettings(
   const { data, error } = await supabase
     .from('villages')
     .select(
-      'id, code, subdistrict_id, name, slug, type, business_name, whatsapp_number, address, gmaps_url, logo_url, opening_hour, closing_hour, free_delivery_min, delivery_note, is_active, subdistricts(id, code, name, slug, is_active, sort_order)'
+      'id, code, subdistrict_id, name, slug, type, business_name, whatsapp_number, address, gmaps_url, logo_url, opening_hour, closing_hour, free_delivery_min, delivery_note, is_temp_closed, temp_close_note, delivery_fee, is_active, subdistricts(id, code, name, slug, is_active, sort_order)'
     )
     .eq('id', vid)
     .maybeSingle();
@@ -2102,7 +2377,7 @@ export async function updateAdminVillageSettings(
     .update(sanitized)
     .eq('id', vid)
     .select(
-      'id, code, subdistrict_id, name, slug, type, business_name, whatsapp_number, address, gmaps_url, logo_url, opening_hour, closing_hour, free_delivery_min, delivery_note, is_active, subdistricts(id, code, name, slug, is_active, sort_order)'
+      'id, code, subdistrict_id, name, slug, type, business_name, whatsapp_number, address, gmaps_url, logo_url, opening_hour, closing_hour, free_delivery_min, delivery_note, is_temp_closed, temp_close_note, delivery_fee, is_active, subdistricts(id, code, name, slug, is_active, sort_order)'
     )
     .single();
 
@@ -2314,25 +2589,50 @@ export function validateVillagePayload(payload = {}, existingVillages = [], curr
     return { isValid: false, error: 'Nomor WhatsApp wajib dan harus valid (format 628...) untuk mengaktifkan koperasi.' };
   }
 
+  const sanitized = {
+    name,
+    subdistrict_id: subdistrictId,
+    type,
+    slug,
+    business_name: businessName || `KDKMP ${type === 'kelurahan' ? 'Kelurahan' : 'Desa'} ${name}`,
+    code: String(payload.code ?? '').trim(),
+    whatsapp_number: rawPhone || null,
+    is_active: isActive,
+    address: String(payload.address ?? '').trim() || null,
+    gmaps_url: String(payload.gmaps_url ?? '').trim() || null,
+    free_delivery_min: Number(payload.free_delivery_min) || 0,
+    delivery_note: String(payload.delivery_note ?? '').trim() || null,
+    opening_hour: payload.opening_hour || '07:00',
+    closing_hour: payload.closing_hour || '20:00',
+  };
+
+  if (payload.is_temp_closed !== undefined) {
+    sanitized.is_temp_closed = Boolean(payload.is_temp_closed);
+  }
+
+  if (payload.temp_close_note !== undefined) {
+    const rawTempNote = String(payload.temp_close_note ?? '').trim();
+    if (rawTempNote.length > 120) {
+      return { isValid: false, error: 'Catatan tutup sementara maksimal 120 karakter.' };
+    }
+    sanitized.temp_close_note = rawTempNote || null;
+  }
+
+  if (payload.delivery_fee !== undefined) {
+    const rawDeliveryFee =
+      payload.delivery_fee === '' || payload.delivery_fee === null
+        ? 0
+        : Number(payload.delivery_fee);
+    if (!Number.isFinite(rawDeliveryFee) || rawDeliveryFee < 0) {
+      return { isValid: false, error: 'Ongkos kirim harus berupa angka minimal Rp 0.' };
+    }
+    sanitized.delivery_fee = Math.round(rawDeliveryFee);
+  }
+
   return {
     isValid: true,
     error: null,
-    sanitized: {
-      name,
-      subdistrict_id: subdistrictId,
-      type,
-      slug,
-      business_name: businessName || `KDKMP ${type === 'kelurahan' ? 'Kelurahan' : 'Desa'} ${name}`,
-      code: String(payload.code ?? '').trim(),
-      whatsapp_number: rawPhone || null,
-      is_active: isActive,
-      address: String(payload.address ?? '').trim() || null,
-      gmaps_url: String(payload.gmaps_url ?? '').trim() || null,
-      free_delivery_min: Number(payload.free_delivery_min) || 0,
-      delivery_note: String(payload.delivery_note ?? '').trim() || null,
-      opening_hour: payload.opening_hour || '07:00',
-      closing_hour: payload.closing_hour || '20:00',
-    },
+    sanitized,
   };
 }
 
@@ -2363,6 +2663,9 @@ export async function getAdminVillages({ subdistrictId = '', force = false, demo
           closing_hour,
           free_delivery_min,
           delivery_note,
+          is_temp_closed,
+          temp_close_note,
+          delivery_fee,
           is_active,
           created_at,
           updated_at,
@@ -2410,6 +2713,9 @@ export async function getAdminVillages({ subdistrictId = '', force = false, demo
           closing_hour: v.closing_hour,
           free_delivery_min: v.free_delivery_min,
           delivery_note: v.delivery_note,
+          is_temp_closed: Boolean(v.is_temp_closed),
+          temp_close_note: v.temp_close_note ?? null,
+          delivery_fee: Number(v.delivery_fee ?? 0),
           is_active: Boolean(v.is_active),
           created_at: v.created_at,
           updated_at: v.updated_at,
@@ -2450,6 +2756,9 @@ export async function createAdminVillage(payload, { demo = false } = {}) {
       closing_hour,
       free_delivery_min,
       delivery_note,
+      is_temp_closed,
+      temp_close_note,
+      delivery_fee,
       is_active,
       created_at,
       updated_at,
@@ -2474,6 +2783,9 @@ export async function createAdminVillage(payload, { demo = false } = {}) {
   invalidateCache('catalog:');
   return {
     ...data,
+    is_temp_closed: Boolean(data.is_temp_closed),
+    temp_close_note: data.temp_close_note ?? null,
+    delivery_fee: Number(data.delivery_fee ?? 0),
     subdistrict_code: data.subdistricts?.code || '',
     subdistrict_name: data.subdistricts?.name || '',
     subdistrict_slug: data.subdistricts?.slug || '',
@@ -2514,6 +2826,9 @@ export async function updateAdminVillage(id, payload, { demo = false } = {}) {
       closing_hour,
       free_delivery_min,
       delivery_note,
+      is_temp_closed,
+      temp_close_note,
+      delivery_fee,
       is_active,
       created_at,
       updated_at,
@@ -2538,6 +2853,9 @@ export async function updateAdminVillage(id, payload, { demo = false } = {}) {
   invalidateCache('catalog:');
   return {
     ...data,
+    is_temp_closed: Boolean(data.is_temp_closed),
+    temp_close_note: data.temp_close_note ?? null,
+    delivery_fee: Number(data.delivery_fee ?? 0),
     subdistrict_code: data.subdistricts?.code || '',
     subdistrict_name: data.subdistricts?.name || '',
     subdistrict_slug: data.subdistricts?.slug || '',
@@ -3032,30 +3350,14 @@ export async function createOrder(
     ? Math.max(0, Math.round(Number(total) || 0))
     : safeItems.reduce((sum, it) => sum + it.qty * it.price, 0);
 
-  const safeCount = Math.min(100, Math.max(1, Number(itemsCount) || safeItems.length || 1));
+  const totalQty = safeItems.reduce((sum, it) => sum + it.qty, 0);
+  const safeCount = Math.max(1, Math.round(Number(itemsCount) || totalQty || 1));
   const safeDelivery = String(deliveryMethod || 'Diantar').trim();
   const safePayment = String(paymentMethod || 'COD').trim();
   const safeName = String(customerName || '').trim();
   const safePhone = String(customerPhone || '').trim();
   const safeAddress = String(customerAddress || '').trim();
   const safeNote = String(note || '').trim();
-
-  // Sinkronisasi fire-and-forget ke order_logs untuk analitik S12
-  try {
-    recordOrderLog(
-      {
-        villageId,
-        items: safeItems,
-        itemsCount: safeCount,
-        total: safeTotal,
-        deliveryMethod: safeDelivery,
-        paymentMethod: safePayment,
-      },
-      { isDemo }
-    ).catch(() => {});
-  } catch {
-    // ignore
-  }
 
   if (isDemo) {
     const created = createDemoOrder({
@@ -3258,7 +3560,10 @@ export async function updateAdminOrderStatus(
   options = {}
 ) {
   const isDemo = options.isDemo ?? isDemoMode();
-  const isSuperAdmin = Boolean(options.isSuperAdmin);
+  const { effectiveSuperAdmin: isSuperAdmin } = resolveCategoryActor({
+    actorUserId: options.actorUserId,
+    isSuperAdmin: Boolean(options.isSuperAdmin),
+  });
   const villageId = options.villageId || null;
 
   if (!orderId) {
@@ -3266,27 +3571,328 @@ export async function updateAdminOrderStatus(
   }
 
   if (isDemo) {
-    const updated = updateDemoOrderStatus(orderId, status, {
+    const updated = transitionDemoOrderStatus(orderId, status, {
       isSuperAdmin,
       villageId,
+      actorUserId: options.actorUserId,
     });
     invalidateCache();
     return updated;
   }
 
-  const { data, error } = await supabase
-    .from('orders')
-    .update({ status })
-    .eq('id', orderId)
-    .select()
-    .single();
+  const { data, error } = await supabase.rpc('transition_order_status', {
+    p_order_id: orderId,
+    p_next_status: status,
+  });
 
   if (error) {
     throw new Error(error.message || 'Gagal memperbarui status transaksi.');
   }
 
   invalidateCache();
-  return data;
+  return Array.isArray(data) ? data[0] : data;
+}
+
+export const transitionOrderStatus = updateAdminOrderStatus;
+
+export async function createPosOrder(
+  {
+    villageId,
+    items = [],
+    discountAmount = 0,
+    deliveryFee = 0,
+    customer = {},
+    paymentMethod = 'Tunai',
+    cashTendered = null,
+    status = 'completed',
+    note = '',
+  } = {},
+  options = {}
+) {
+  const isDemo = options.isDemo ?? isDemoMode();
+  const { effectiveSuperAdmin: isSuperAdmin } = resolveCategoryActor({
+    actorUserId: options.actorUserId,
+    isSuperAdmin: Boolean(options.isSuperAdmin),
+  });
+
+  if (!villageId) {
+    throw new Error('ID KDKMP wajib diisi.');
+  }
+
+  if (isDemo) {
+    const created = createDemoPosOrder({
+      villageId,
+      items,
+      discountAmount,
+      deliveryFee,
+      customer,
+      paymentMethod,
+      cashTendered,
+      status,
+      note,
+      isSuperAdmin,
+      actorUserId: options.actorUserId,
+    });
+    invalidateCache();
+    return created;
+  }
+
+  const parsedTendered =
+    cashTendered === null || cashTendered === undefined || cashTendered === ''
+      ? null
+      : Math.round(Number(cashTendered));
+
+  const { data, error } = await supabase.rpc('create_pos_order', {
+    p_village_id: villageId,
+    p_items: items,
+    p_discount_amount: Math.max(0, Math.round(Number(discountAmount) || 0)),
+    p_delivery_fee: Math.max(0, Math.round(Number(deliveryFee) || 0)),
+    p_customer: customer || {},
+    p_payment_method: paymentMethod || 'Tunai',
+    p_cash_tendered: parsedTendered,
+    p_status: status || 'completed',
+    p_note: note ? String(note).trim() : null,
+  });
+
+  if (error) {
+    throw new Error(error.message || 'Gagal menyimpan transaksi POS.');
+  }
+
+  invalidateCache();
+  return Array.isArray(data) ? data[0] : data;
+}
+
+export async function getActiveCashShift(villageId, options = {}) {
+  if (!villageId) return null;
+  const isDemo = options.isDemo ?? isDemoMode();
+
+  if (isDemo) {
+    return getDemoActiveCashShift(villageId);
+  }
+
+  const { data, error } = await supabase
+    .from('cash_shifts')
+    .select('*')
+    .eq('village_id', villageId)
+    .eq('status', 'open')
+    .order('opened_at', { ascending: false })
+    .limit(1)
+    .maybeSingle();
+
+  if (error) {
+    throw new Error(error.message || 'Gagal memuat shift kasir aktif.');
+  }
+
+  return data || null;
+}
+
+export async function listCashShifts(
+  { villageId = null, isSuperAdmin = false, limit = 20 } = {},
+  options = {}
+) {
+  const isDemo = options.isDemo ?? isDemoMode();
+  const { effectiveSuperAdmin: effSuperAdmin } = resolveCategoryActor({
+    actorUserId: options.actorUserId,
+    isSuperAdmin: Boolean(isSuperAdmin),
+  });
+  const safeLimit = Math.min(Math.max(Number(limit) || 20, 1), 100);
+
+  if (isDemo) {
+    return listDemoCashShifts({
+      villageId,
+      isSuperAdmin: effSuperAdmin,
+      limit: safeLimit,
+    });
+  }
+
+  if (!effSuperAdmin && !villageId) {
+    return [];
+  }
+
+  let query = supabase
+    .from('cash_shifts')
+    .select('*')
+    .order('opened_at', { ascending: false })
+    .limit(safeLimit);
+
+  if (villageId) {
+    query = query.eq('village_id', villageId);
+  }
+
+  const { data, error } = await query;
+  if (error) {
+    throw new Error(error.message || 'Gagal memuat riwayat shift kasir.');
+  }
+
+  return data || [];
+}
+
+export async function openCashShift(
+  { villageId, openingCash = 0, note = '' } = {},
+  options = {}
+) {
+  const isDemo = options.isDemo ?? isDemoMode();
+  const { effectiveSuperAdmin: isSuperAdmin } = resolveCategoryActor({
+    actorUserId: options.actorUserId,
+    isSuperAdmin: Boolean(options.isSuperAdmin),
+  });
+
+  if (!villageId) {
+    throw new Error('ID KDKMP wajib diisi.');
+  }
+
+  if (isDemo) {
+    const shift = openDemoCashShift({
+      villageId,
+      openingCash,
+      note,
+      isSuperAdmin,
+      actorUserId: options.actorUserId,
+    });
+    invalidateCache();
+    return shift;
+  }
+
+  const { data, error } = await supabase.rpc('open_cash_shift', {
+    p_village_id: villageId,
+    p_opening_cash: Math.max(0, Math.round(Number(openingCash) || 0)),
+    p_note: note ? String(note).trim() : null,
+  });
+
+  if (error) {
+    throw new Error(error.message || 'Gagal membuka shift kasir.');
+  }
+
+  invalidateCache();
+  return Array.isArray(data) ? data[0] : data;
+}
+
+export async function addCashDrawerLog(
+  { shiftId, type, amount, category = 'lainnya', note = '' } = {},
+  options = {}
+) {
+  const isDemo = options.isDemo ?? isDemoMode();
+  const { effectiveSuperAdmin: isSuperAdmin } = resolveCategoryActor({
+    actorUserId: options.actorUserId,
+    isSuperAdmin: Boolean(options.isSuperAdmin),
+  });
+
+  if (!shiftId) {
+    throw new Error('ID shift kasir wajib diisi.');
+  }
+
+  if (isDemo) {
+    const log = addDemoCashDrawerLog({
+      shiftId,
+      type,
+      amount,
+      category,
+      note,
+      villageId: options.villageId || null,
+      isSuperAdmin,
+      actorUserId: options.actorUserId,
+    });
+    invalidateCache();
+    return log;
+  }
+
+  const { data, error } = await supabase.rpc('add_cash_drawer_log', {
+    p_shift_id: shiftId,
+    p_type: type,
+    p_amount: Math.round(Number(amount) || 0),
+    p_category: category || 'lainnya',
+    p_note: note ? String(note).trim() : null,
+  });
+
+  if (error) {
+    throw new Error(error.message || 'Gagal mencatat mutasi laci kas.');
+  }
+
+  invalidateCache();
+  return Array.isArray(data) ? data[0] : data;
+}
+
+export async function getCashDrawerLogs(
+  { shiftId = null, villageId = null, isSuperAdmin = false } = {},
+  options = {}
+) {
+  const isDemo = options.isDemo ?? isDemoMode();
+  const { effectiveSuperAdmin: effSuperAdmin } = resolveCategoryActor({
+    actorUserId: options.actorUserId,
+    isSuperAdmin: Boolean(isSuperAdmin),
+  });
+
+  if (isDemo) {
+    return getDemoCashDrawerLogs({
+      shiftId,
+      villageId,
+      isSuperAdmin: effSuperAdmin,
+    });
+  }
+
+  if (!effSuperAdmin && !villageId && !shiftId) {
+    return [];
+  }
+
+  let query = supabase
+    .from('cash_drawer_logs')
+    .select('*')
+    .order('created_at', { ascending: false });
+
+  if (shiftId) {
+    query = query.eq('shift_id', shiftId);
+  }
+  if (villageId) {
+    query = query.eq('village_id', villageId);
+  }
+
+  const { data, error } = await query;
+  if (error) {
+    throw new Error(error.message || 'Gagal memuat riwayat mutasi kas.');
+  }
+
+  return data || [];
+}
+
+export async function closeCashShift(
+  { shiftId, actualCash, note = '' } = {},
+  options = {}
+) {
+  const isDemo = options.isDemo ?? isDemoMode();
+  const { effectiveSuperAdmin: isSuperAdmin } = resolveCategoryActor({
+    actorUserId: options.actorUserId,
+    isSuperAdmin: Boolean(options.isSuperAdmin),
+  });
+
+  if (!shiftId) {
+    throw new Error('ID shift kasir wajib diisi.');
+  }
+
+  if (isDemo) {
+    const closed = closeDemoCashShift({
+      shiftId,
+      actualCash,
+      note,
+      villageId: options.villageId || null,
+      isSuperAdmin,
+      actorUserId: options.actorUserId,
+    });
+    invalidateCache();
+    return closed;
+  }
+
+  const { data, error } = await supabase.rpc('close_cash_shift', {
+    p_shift_id: shiftId,
+    p_actual_cash: Math.round(Number(actualCash) || 0),
+    p_note: note ? String(note).trim() : null,
+  });
+
+  if (error) {
+    throw new Error(error.message || 'Gagal menutup shift kasir.');
+  }
+
+  invalidateCache();
+  return Array.isArray(data) ? data[0] : data;
 }
 
 export async function updateAdminOrder(
@@ -3295,7 +3901,10 @@ export async function updateAdminOrder(
   options = {}
 ) {
   const isDemo = options.isDemo ?? isDemoMode();
-  const isSuperAdmin = Boolean(options.isSuperAdmin);
+  const { effectiveSuperAdmin: isSuperAdmin } = resolveCategoryActor({
+    actorUserId: options.actorUserId,
+    isSuperAdmin: Boolean(options.isSuperAdmin),
+  });
   const villageId = options.villageId || null;
 
   if (!orderId) {
@@ -3331,7 +3940,10 @@ export async function deleteAdminOrder(
   options = {}
 ) {
   const isDemo = options.isDemo ?? isDemoMode();
-  const isSuperAdmin = Boolean(options.isSuperAdmin);
+  const { effectiveSuperAdmin: isSuperAdmin } = resolveCategoryActor({
+    actorUserId: options.actorUserId,
+    isSuperAdmin: Boolean(options.isSuperAdmin),
+  });
   const villageId = options.villageId || null;
 
   if (!orderId) {
@@ -3360,12 +3972,1390 @@ export async function deleteAdminOrder(
   return { success: true };
 }
 
+// -------------------------------------------------------------
+// F2-05: SUPPLIERS & PURCHASE ORDERS (PO)
+// -------------------------------------------------------------
+
+export const PO_STATUSES = ['draft', 'ordered', 'partial', 'received', 'cancelled'];
+export const PO_PAYMENT_STATUSES = ['unpaid', 'partial', 'paid'];
+
+function resolveIsPoAgrinas(source, fallback = false) {
+  if (!source || typeof source !== 'object') return Boolean(fallback);
+  if (source.is_po_agrinas !== undefined) return Boolean(source.is_po_agrinas);
+  if (source.isPOAgrinas !== undefined) return Boolean(source.isPOAgrinas);
+  return Boolean(fallback);
+}
+
+const PO_LIVE_SELECT = `
+  *,
+  villages(id, name, business_name),
+  supplier:suppliers(id, village_id, name, phone, address, payment_term_days, is_po_agrinas, is_active),
+  items:purchase_order_items(
+    id, po_id, product_id, qty_ordered, qty_received, qty_returned, unit_cost, subtotal,
+    product:products(id, name, unit, barcode, stock_qty, cost_price)
+  )
+`;
+
+function normalizePurchaseOrderRow(row) {
+  if (!row) return null;
+  const villageObj = row.villages || null;
+  const items = Array.isArray(row.items)
+    ? row.items.map((it) => {
+        const prod = it.product || null;
+        return {
+          id: it.id,
+          po_id: it.po_id || row.id,
+          product_id: it.product_id,
+          product_name: prod?.name || it.product_name || 'Produk',
+          product_unit: prod?.unit || it.product_unit || 'pcs',
+          product_barcode: prod?.barcode ?? it.product_barcode ?? null,
+          current_stock_qty: Number(prod?.stock_qty ?? it.current_stock_qty ?? 0),
+          current_cost_price: Number(prod?.cost_price ?? it.current_cost_price ?? 0),
+          qty_ordered: Number(it.qty_ordered ?? 0),
+          qty_received: Number(it.qty_received ?? 0),
+          qty_returned: Number(it.qty_returned ?? 0),
+          unit_cost: Number(it.unit_cost ?? 0),
+          subtotal: Number(it.subtotal ?? 0),
+        };
+      })
+    : [];
+
+  return {
+    id: row.id,
+    po_number: row.po_number,
+    village_id: row.village_id,
+    kdkmp_name:
+      row.kdkmp_name ??
+      villageObj?.business_name ??
+      (villageObj?.name ? `KDKMP Desa ${villageObj.name}` : 'KDKMP'),
+    supplier_id: row.supplier_id ?? null,
+    supplier: row.supplier
+      ? {
+          id: row.supplier.id,
+          village_id: row.supplier.village_id ?? row.village_id,
+          name: row.supplier.name,
+          phone: row.supplier.phone ?? null,
+          address: row.supplier.address ?? null,
+          payment_term_days: Number(row.supplier.payment_term_days ?? 0),
+          is_po_agrinas: resolveIsPoAgrinas(row.supplier, false),
+          is_active: row.supplier.is_active !== false,
+        }
+      : null,
+    purchase_date: row.purchase_date || getJakartaTodayDateString(),
+    status: row.status || 'draft',
+    payment_status: row.payment_status || 'unpaid',
+    due_date: row.due_date ?? null,
+    total_amount: Number(row.total_amount ?? 0),
+    paid_amount: Number(row.paid_amount ?? 0),
+    note: row.note ?? null,
+    created_by: row.created_by ?? null,
+    ordered_at: row.ordered_at ?? null,
+    received_at: row.received_at ?? null,
+    created_at: row.created_at,
+    updated_at: row.updated_at,
+    items: items.sort((a, b) => (a.product_name || '').localeCompare(b.product_name || '', 'id')),
+  };
+}
+
+export async function getAdminSuppliers(
+  { villageId = null, isSuperAdmin = false, activeOnly = false } = {},
+  options = {}
+) {
+  const isDemo = options.isDemo ?? (isDemoMode() || !supabase);
+  const { effectiveSuperAdmin } = resolveCategoryActor({
+    actorUserId: options.actorUserId,
+    isSuperAdmin: Boolean(isSuperAdmin),
+  });
+
+  if (isDemo) {
+    return listDemoSuppliers({
+      villageId,
+      isSuperAdmin: effectiveSuperAdmin,
+      activeOnly,
+    });
+  }
+
+  let query = supabase
+    .from('suppliers')
+    .select(
+      'id, village_id, name, phone, address, payment_term_days, note, is_po_agrinas, is_active, created_at, updated_at'
+    )
+    .order('name', { ascending: true });
+
+  if (!effectiveSuperAdmin && villageId) {
+    query = query.eq('village_id', villageId);
+  } else if (villageId && villageId !== 'all') {
+    query = query.eq('village_id', villageId);
+  }
+  if (activeOnly) {
+    query = query.eq('is_active', true);
+  }
+
+  const { data, error } = await query;
+  if (error) {
+    throw new Error(error.message || 'Gagal memuat daftar supplier.');
+  }
+  return (data || []).map((row) => ({
+    ...row,
+    is_po_agrinas: resolveIsPoAgrinas(row, false),
+  }));
+}
+
+export async function createAdminSupplier(villageId, payload = {}, options = {}) {
+  const isDemo = options.isDemo ?? (isDemoMode() || !supabase);
+  const { effectiveSuperAdmin } = resolveCategoryActor({
+    actorUserId: options.actorUserId,
+    isSuperAdmin: Boolean(options.isSuperAdmin),
+  });
+
+  if (effectiveSuperAdmin) {
+    throw new Error('Akses ditolak. Super Admin hanya memiliki akses baca.');
+  }
+  if (!villageId) {
+    throw new Error('KDKMP belum dipilih.');
+  }
+
+  const cleanName = String(payload.name || '').trim();
+  if (!cleanName) {
+    throw new Error('Nama supplier wajib diisi.');
+  }
+  const cleanPhone = String(payload.phone || '').trim();
+  if (cleanPhone && !isValidPhone(cleanPhone)) {
+    throw new Error('Format nomor WhatsApp supplier tidak valid (contoh: 08123456789).');
+  }
+  const cleanTerm = Math.max(0, Math.round(Number(payload.payment_term_days ?? 0) || 0));
+
+  const isPoAgrinas = resolveIsPoAgrinas(payload, false);
+
+  if (isDemo) {
+    if (options.actorUserId) {
+      assertDemoVillageAccess(villageId, options.actorUserId);
+    }
+    const created = createDemoSupplier(villageId, {
+      ...payload,
+      name: cleanName,
+      phone: cleanPhone || null,
+      payment_term_days: cleanTerm,
+      is_po_agrinas: isPoAgrinas,
+    }, { isSuperAdmin: effectiveSuperAdmin });
+    invalidateCache();
+    return created;
+  }
+
+  const { data, error } = await supabase
+    .from('suppliers')
+    .insert({
+      village_id: villageId,
+      name: cleanName,
+      phone: cleanPhone || null,
+      address: String(payload.address || '').trim() || null,
+      payment_term_days: cleanTerm,
+      note: String(payload.note || '').trim() || null,
+      is_po_agrinas: isPoAgrinas,
+      is_active: payload.is_active !== false,
+    })
+    .select()
+    .single();
+
+  if (error) {
+    throw new Error(error.message || 'Gagal menambahkan supplier.');
+  }
+
+  invalidateCache();
+  return data;
+}
+
+export async function updateAdminSupplier(supplierId, patch = {}, options = {}) {
+  const isDemo = options.isDemo ?? (isDemoMode() || !supabase);
+  const { effectiveSuperAdmin } = resolveCategoryActor({
+    actorUserId: options.actorUserId,
+    isSuperAdmin: Boolean(options.isSuperAdmin),
+  });
+
+  if (effectiveSuperAdmin) {
+    throw new Error('Akses ditolak. Super Admin hanya memiliki akses baca.');
+  }
+  if (!supplierId) {
+    throw new Error('ID supplier wajib diisi.');
+  }
+
+  if (patch.phone !== undefined) {
+    const cleanPhone = String(patch.phone || '').trim();
+    if (cleanPhone && !isValidPhone(cleanPhone)) {
+      throw new Error('Format nomor WhatsApp supplier tidak valid (contoh: 08123456789).');
+    }
+  }
+
+  if (isDemo) {
+    const updated = updateDemoSupplier(supplierId, patch, {
+      isSuperAdmin: effectiveSuperAdmin,
+      villageId: options.villageId || null,
+    });
+    invalidateCache();
+    return updated;
+  }
+
+  const dbPatch = {};
+  if (patch.name !== undefined) {
+    const cleanName = String(patch.name || '').trim();
+    if (!cleanName) throw new Error('Nama supplier wajib diisi.');
+    dbPatch.name = cleanName;
+  }
+  if (patch.phone !== undefined) dbPatch.phone = String(patch.phone || '').trim() || null;
+  if (patch.address !== undefined) dbPatch.address = String(patch.address || '').trim() || null;
+  if (patch.payment_term_days !== undefined) {
+    dbPatch.payment_term_days = Math.max(0, Math.round(Number(patch.payment_term_days ?? 0) || 0));
+  }
+  if (patch.note !== undefined) dbPatch.note = String(patch.note || '').trim() || null;
+  if (patch.is_po_agrinas !== undefined || patch.isPOAgrinas !== undefined) {
+    dbPatch.is_po_agrinas = resolveIsPoAgrinas(patch, false);
+  }
+  if (patch.is_active !== undefined) dbPatch.is_active = Boolean(patch.is_active);
+
+  const { data, error } = await supabase
+    .from('suppliers')
+    .update(dbPatch)
+    .eq('id', supplierId)
+    .select()
+    .single();
+
+  if (error) {
+    throw new Error(error.message || 'Gagal memperbarui supplier.');
+  }
+
+  invalidateCache();
+  return data;
+}
+
+export async function deleteAdminSupplier(supplierId, options = {}) {
+  const isDemo = options.isDemo ?? (isDemoMode() || !supabase);
+  const { effectiveSuperAdmin } = resolveCategoryActor({
+    actorUserId: options.actorUserId,
+    isSuperAdmin: Boolean(options.isSuperAdmin),
+  });
+
+  if (effectiveSuperAdmin) {
+    throw new Error('Akses ditolak. Super Admin hanya memiliki akses baca.');
+  }
+  if (!supplierId) {
+    throw new Error('ID supplier wajib diisi.');
+  }
+
+  if (isDemo) {
+    const res = deleteDemoSupplier(supplierId, {
+      isSuperAdmin: effectiveSuperAdmin,
+      villageId: options.villageId || null,
+    });
+    invalidateCache();
+    return res;
+  }
+
+  const { error } = await supabase
+    .from('suppliers')
+    .delete()
+    .eq('id', supplierId);
+
+  if (error) {
+    throw new Error(error.message || 'Gagal menghapus supplier.');
+  }
+
+  invalidateCache();
+  return { success: true };
+}
+
+export async function getAdminPurchaseOrders(
+  {
+    villageId = null,
+    status = 'all',
+    supplierId = 'all',
+    search = '',
+    page = 1,
+    pageSize = 20,
+    isSuperAdmin = false,
+  } = {},
+  options = {}
+) {
+  const isDemo = options.isDemo ?? (isDemoMode() || !supabase);
+  const safePage = Math.max(1, Number(page) || 1);
+  const safePageSize = Math.max(1, Math.min(100, Number(pageSize) || 20));
+  const { effectiveSuperAdmin } = resolveCategoryActor({
+    actorUserId: options.actorUserId,
+    isSuperAdmin: Boolean(isSuperAdmin),
+  });
+
+  if (isDemo) {
+    const all = listDemoPurchaseOrders({
+      villageId,
+      isSuperAdmin: effectiveSuperAdmin,
+      status,
+      supplierId,
+      search,
+    });
+    const total = all.length;
+    const totalPages = Math.max(1, Math.ceil(total / safePageSize));
+    const start = (safePage - 1) * safePageSize;
+    return {
+      purchaseOrders: all.slice(start, start + safePageSize),
+      total,
+      page: safePage,
+      totalPages,
+    };
+  }
+
+  let query = supabase
+    .from('purchase_orders')
+    .select(PO_LIVE_SELECT, { count: 'exact' });
+
+  if (!effectiveSuperAdmin && villageId) {
+    query = query.eq('village_id', villageId);
+  } else if (villageId && villageId !== 'all') {
+    query = query.eq('village_id', villageId);
+  }
+
+  if (status && status !== 'all') {
+    query = query.eq('status', status);
+  }
+
+  if (supplierId && supplierId !== 'all') {
+    if (supplierId === 'none') {
+      query = query.is('supplier_id', null);
+    } else {
+      query = query.eq('supplier_id', supplierId);
+    }
+  }
+
+  if (search && String(search).trim()) {
+    const term = `%${String(search).trim()}%`;
+    query = query.or(`po_number.ilike.${term},note.ilike.${term}`);
+  }
+
+  const start = (safePage - 1) * safePageSize;
+  const end = start + safePageSize - 1;
+  query = query
+    .order('purchase_date', { ascending: false })
+    .order('created_at', { ascending: false })
+    .range(start, end);
+
+  const { data, count, error } = await query;
+  if (error) {
+    throw new Error(error.message || 'Gagal memuat daftar Purchase Order.');
+  }
+
+  const total = count || 0;
+  return {
+    purchaseOrders: (data || []).map(normalizePurchaseOrderRow),
+    total,
+    page: safePage,
+    totalPages: Math.max(1, Math.ceil(total / safePageSize)),
+  };
+}
+
+export async function getAdminPurchaseOrderById(poId, options = {}) {
+  const isDemo = options.isDemo ?? (isDemoMode() || !supabase);
+  const { effectiveSuperAdmin } = resolveCategoryActor({
+    actorUserId: options.actorUserId,
+    isSuperAdmin: Boolean(options.isSuperAdmin),
+  });
+
+  if (!poId) return null;
+
+  if (isDemo) {
+    return getDemoPurchaseOrderById(poId, {
+      isSuperAdmin: effectiveSuperAdmin,
+      villageId: options.villageId || null,
+    });
+  }
+
+  let query = supabase
+    .from('purchase_orders')
+    .select(PO_LIVE_SELECT)
+    .eq('id', poId);
+
+  if (!effectiveSuperAdmin && options.villageId) {
+    query = query.eq('village_id', options.villageId);
+  }
+
+  const { data, error } = await query.maybeSingle();
+  if (error) {
+    throw new Error(error.message || 'Gagal memuat detail Purchase Order.');
+  }
+  return data ? normalizePurchaseOrderRow(data) : null;
+}
+
+export async function createAdminPurchaseOrder(villageId, payload = {}, options = {}) {
+  const isDemo = options.isDemo ?? (isDemoMode() || !supabase);
+  const { effectiveSuperAdmin, resolvedUserId } = resolveCategoryActor({
+    actorUserId: options.actorUserId,
+    isSuperAdmin: Boolean(options.isSuperAdmin),
+  });
+
+  if (effectiveSuperAdmin) {
+    throw new Error('Akses ditolak. Super Admin hanya memiliki akses baca.');
+  }
+  if (!villageId) {
+    throw new Error('KDKMP belum dipilih.');
+  }
+
+  if (isDemo) {
+    const created = createDemoPurchaseOrder(villageId, payload, {
+      isSuperAdmin: effectiveSuperAdmin,
+      actorUserId: resolvedUserId || options.actorUserId || null,
+    });
+    invalidateCache();
+    return created;
+  }
+
+  const rawItems = Array.isArray(payload.items) ? payload.items : [];
+  if (rawItems.length === 0) {
+    throw new Error('Daftar produk PO tidak boleh kosong.');
+  }
+
+  const normalizedItems = rawItems.map((it) => {
+    const qty = Math.round(Number(it.qty_ordered ?? it.qty ?? 0));
+    const unitCost = Math.round(Number(it.unit_cost ?? 0));
+    if (!it.product_id || !Number.isFinite(qty) || qty <= 0 || !Number.isFinite(unitCost) || unitCost < 0) {
+      throw new Error('Item PO harus memiliki produk, jumlah > 0, dan harga beli >= 0.');
+    }
+    return {
+      product_id: it.product_id,
+      qty_ordered: qty,
+      unit_cost: unitCost,
+      subtotal: qty * unitCost,
+    };
+  });
+
+  const totalAmount = normalizedItems.reduce((sum, it) => sum + it.subtotal, 0);
+  const purchaseDate = payload.purchase_date || getJakartaTodayDateString();
+  const status = payload.status === 'ordered' ? 'ordered' : 'draft';
+  let dueDate = payload.due_date || null;
+
+  if (!dueDate && payload.supplier_id) {
+    const { data: supRow } = await supabase
+      .from('suppliers')
+      .select('payment_term_days')
+      .eq('id', payload.supplier_id)
+      .maybeSingle();
+    dueDate = computePoDueDate(purchaseDate, supRow?.payment_term_days ?? 0);
+  } else if (!dueDate) {
+    dueDate = purchaseDate;
+  }
+
+  const headerPayload = {
+    village_id: villageId,
+    supplier_id: payload.supplier_id || null,
+    purchase_date: purchaseDate,
+    due_date: dueDate,
+    status,
+    total_amount: totalAmount,
+    note: String(payload.note || '').trim() || null,
+    ...(status === 'ordered' ? { ordered_at: new Date().toISOString() } : {}),
+  };
+
+  if (payload.po_number) {
+    headerPayload.po_number = String(payload.po_number).trim();
+  }
+
+  const { data: createdHeader, error: headerErr } = await supabase
+    .from('purchase_orders')
+    .insert(headerPayload)
+    .select('id')
+    .single();
+
+  if (headerErr) {
+    throw new Error(headerErr.message || 'Gagal membuat Purchase Order.');
+  }
+
+  const { error: itemsErr } = await supabase
+    .from('purchase_order_items')
+    .insert(
+      normalizedItems.map((it) => ({
+        po_id: createdHeader.id,
+        ...it,
+      }))
+    );
+
+  if (itemsErr) {
+    await supabase.from('purchase_orders').delete().eq('id', createdHeader.id).catch(() => {});
+    throw new Error(itemsErr.message || 'Gagal menyimpan item Purchase Order.');
+  }
+
+  invalidateCache();
+  return getAdminPurchaseOrderById(createdHeader.id, { ...options, villageId });
+}
+
+export async function updateAdminPurchaseOrder(poId, payload = {}, options = {}) {
+  const isDemo = options.isDemo ?? (isDemoMode() || !supabase);
+  const { effectiveSuperAdmin } = resolveCategoryActor({
+    actorUserId: options.actorUserId,
+    isSuperAdmin: Boolean(options.isSuperAdmin),
+  });
+
+  if (effectiveSuperAdmin) {
+    throw new Error('Akses ditolak. Super Admin hanya memiliki akses baca.');
+  }
+  if (!poId) {
+    throw new Error('ID PO wajib diisi.');
+  }
+
+  if (isDemo) {
+    const updated = updateDemoPurchaseOrder(poId, payload, {
+      isSuperAdmin: effectiveSuperAdmin,
+      villageId: options.villageId || null,
+    });
+    invalidateCache();
+    return updated;
+  }
+
+  const headerPatch = {};
+  if (payload.supplier_id !== undefined) headerPatch.supplier_id = payload.supplier_id || null;
+  if (payload.purchase_date !== undefined) headerPatch.purchase_date = payload.purchase_date;
+  if (payload.due_date !== undefined) headerPatch.due_date = payload.due_date;
+  if (payload.note !== undefined) headerPatch.note = String(payload.note || '').trim() || null;
+  if (payload.status !== undefined) {
+    headerPatch.status = payload.status;
+    if (payload.status === 'ordered') {
+      headerPatch.ordered_at = new Date().toISOString();
+    }
+  }
+
+  if (Array.isArray(payload.items)) {
+    if (payload.items.length === 0) {
+      throw new Error('Daftar produk PO tidak boleh kosong.');
+    }
+    const normalizedItems = payload.items.map((it) => {
+      const qty = Math.round(Number(it.qty_ordered ?? it.qty ?? 0));
+      const unitCost = Math.round(Number(it.unit_cost ?? 0));
+      if (!it.product_id || !Number.isFinite(qty) || qty <= 0 || !Number.isFinite(unitCost) || unitCost < 0) {
+        throw new Error('Item PO harus memiliki produk, jumlah > 0, dan harga beli >= 0.');
+      }
+      return {
+        po_id: poId,
+        product_id: it.product_id,
+        qty_ordered: qty,
+        unit_cost: unitCost,
+        subtotal: qty * unitCost,
+      };
+    });
+
+    headerPatch.total_amount = normalizedItems.reduce((sum, it) => sum + it.subtotal, 0);
+
+    const { error: delErr } = await supabase
+      .from('purchase_order_items')
+      .delete()
+      .eq('po_id', poId);
+    if (delErr) {
+      throw new Error(delErr.message || 'Gagal memperbarui item PO.');
+    }
+
+    const { error: insErr } = await supabase
+      .from('purchase_order_items')
+      .insert(normalizedItems);
+    if (insErr) {
+      throw new Error(insErr.message || 'Gagal menyimpan item PO.');
+    }
+  }
+
+  if (Object.keys(headerPatch).length > 0) {
+    const { error: updErr } = await supabase
+      .from('purchase_orders')
+      .update(headerPatch)
+      .eq('id', poId);
+    if (updErr) {
+      throw new Error(updErr.message || 'Gagal memperbarui Purchase Order.');
+    }
+  }
+
+  invalidateCache();
+  return getAdminPurchaseOrderById(poId, options);
+}
+
+export async function cancelAdminPurchaseOrder(poId, options = {}) {
+  const isDemo = options.isDemo ?? (isDemoMode() || !supabase);
+  const { effectiveSuperAdmin } = resolveCategoryActor({
+    actorUserId: options.actorUserId,
+    isSuperAdmin: Boolean(options.isSuperAdmin),
+  });
+
+  if (effectiveSuperAdmin) {
+    throw new Error('Akses ditolak. Super Admin hanya memiliki akses baca.');
+  }
+  if (!poId) {
+    throw new Error('ID PO wajib diisi.');
+  }
+
+  if (isDemo) {
+    const cancelled = cancelDemoPurchaseOrder(poId, {
+      isSuperAdmin: effectiveSuperAdmin,
+      villageId: options.villageId || null,
+    });
+    invalidateCache();
+    return cancelled;
+  }
+
+  return updateAdminPurchaseOrder(poId, { status: 'cancelled' }, options);
+}
+
+export async function deleteAdminPurchaseOrder(poId, options = {}) {
+  const isDemo = options.isDemo ?? (isDemoMode() || !supabase);
+  const { effectiveSuperAdmin } = resolveCategoryActor({
+    actorUserId: options.actorUserId,
+    isSuperAdmin: Boolean(options.isSuperAdmin),
+  });
+
+  if (effectiveSuperAdmin) {
+    throw new Error('Akses ditolak. Super Admin hanya memiliki akses baca.');
+  }
+  if (!poId) {
+    throw new Error('ID PO wajib diisi.');
+  }
+
+  if (isDemo) {
+    const res = deleteDemoPurchaseOrder(poId, {
+      isSuperAdmin: effectiveSuperAdmin,
+      villageId: options.villageId || null,
+    });
+    invalidateCache();
+    return res;
+  }
+
+  const { error } = await supabase
+    .from('purchase_orders')
+    .delete()
+    .eq('id', poId);
+
+  if (error) {
+    throw new Error(error.message || 'Gagal menghapus Purchase Order.');
+  }
+
+  invalidateCache();
+  return { success: true };
+}
+
+export async function receivePurchaseOrder(
+  poId,
+  items = [],
+  { purchaseDate = null, note = null } = {},
+  options = {}
+) {
+  const isDemo = options.isDemo ?? (isDemoMode() || !supabase);
+  const { effectiveSuperAdmin, resolvedUserId } = resolveCategoryActor({
+    actorUserId: options.actorUserId,
+    isSuperAdmin: Boolean(options.isSuperAdmin),
+  });
+
+  if (effectiveSuperAdmin) {
+    throw new Error('Akses ditolak. Super Admin hanya memiliki akses baca.');
+  }
+  if (!poId) {
+    throw new Error('ID PO wajib diisi.');
+  }
+
+  if (isDemo) {
+    const received = receiveDemoPurchaseOrder(poId, items, {
+      purchaseDate,
+      note,
+      isSuperAdmin: effectiveSuperAdmin,
+      villageId: options.villageId || null,
+      actorUserId: resolvedUserId || options.actorUserId || null,
+    });
+    invalidateVillageCatalogCache();
+    invalidateCache();
+    return received;
+  }
+
+  const pItems = (Array.isArray(items) ? items : [])
+    .map((it) => ({
+      ...(it.item_id ? { item_id: it.item_id } : {}),
+      ...(it.product_id ? { product_id: it.product_id } : {}),
+      qty_now: Math.round(Number(it.qty_now ?? it.qty_received ?? it.qty ?? 0)),
+      ...(it.unit_cost !== undefined && it.unit_cost !== null && it.unit_cost !== ''
+        ? { unit_cost: Math.round(Number(it.unit_cost)) }
+        : {}),
+    }))
+    .filter((it) => it.qty_now > 0);
+
+  const { data, error } = await supabase.rpc('receive_purchase_order', {
+    p_po_id: poId,
+    p_items: pItems,
+    p_purchase_date: purchaseDate || null,
+    p_note: note ? String(note).trim() : null,
+  });
+
+  if (error) {
+    throw new Error(error.message || 'Gagal mencatat penerimaan PO.');
+  }
+
+  invalidateVillageCatalogCache();
+  invalidateCache();
+  return normalizePurchaseOrderRow(data);
+}
+
+export async function createDirectPurchase(
+  villageId,
+  { supplierId = null, purchaseDate = null, items = [], note = null } = {},
+  options = {}
+) {
+  const isDemo = options.isDemo ?? (isDemoMode() || !supabase);
+  const { effectiveSuperAdmin, resolvedUserId } = resolveCategoryActor({
+    actorUserId: options.actorUserId,
+    isSuperAdmin: Boolean(options.isSuperAdmin),
+  });
+
+  if (effectiveSuperAdmin) {
+    throw new Error('Akses ditolak. Super Admin hanya memiliki akses baca.');
+  }
+  if (!villageId) {
+    throw new Error('KDKMP belum dipilih.');
+  }
+
+  if (isDemo) {
+    const created = createDemoDirectPurchase(
+      villageId,
+      { supplierId, purchaseDate, items, note },
+      {
+        isSuperAdmin: effectiveSuperAdmin,
+        actorUserId: resolvedUserId || options.actorUserId || null,
+      }
+    );
+    invalidateVillageCatalogCache();
+    invalidateCache();
+    return created;
+  }
+
+  const pItems = (Array.isArray(items) ? items : []).map((it) => ({
+    product_id: it.product_id,
+    qty: Math.round(Number(it.qty ?? it.qty_ordered ?? it.qty_received ?? 0)),
+    unit_cost: Math.round(Number(it.unit_cost ?? 0)),
+  }));
+
+  const { data, error } = await supabase.rpc('create_direct_purchase', {
+    p_village_id: villageId,
+    p_supplier_id: supplierId || null,
+    p_purchase_date: purchaseDate || null,
+    p_items: pItems,
+    p_note: note ? String(note).trim() : null,
+  });
+
+  if (error) {
+    throw new Error(error.message || 'Gagal mencatat pembelian langsung.');
+  }
+
+  invalidateVillageCatalogCache();
+  invalidateCache();
+  return normalizePurchaseOrderRow(data);
+}
+
+export async function returnPurchaseOrderItems(poId, items = [], reason = '', options = {}) {
+  const isDemo = options.isDemo ?? (isDemoMode() || !supabase);
+  const { effectiveSuperAdmin, resolvedUserId } = resolveCategoryActor({
+    actorUserId: options.actorUserId,
+    isSuperAdmin: Boolean(options.isSuperAdmin),
+  });
+
+  if (effectiveSuperAdmin) {
+    throw new Error('Akses ditolak. Super Admin hanya memiliki akses baca.');
+  }
+  if (!poId) {
+    throw new Error('ID PO wajib diisi.');
+  }
+
+  if (isDemo) {
+    const updated = returnDemoPurchaseOrderItems(poId, items, reason, {
+      isSuperAdmin: effectiveSuperAdmin,
+      villageId: options.villageId || null,
+      actorUserId: resolvedUserId || options.actorUserId || null,
+    });
+    invalidateVillageCatalogCache();
+    invalidateCache();
+    return updated;
+  }
+
+  const pItems = (Array.isArray(items) ? items : [])
+    .map((it) => ({
+      ...(it.item_id ? { item_id: it.item_id } : {}),
+      ...(it.product_id ? { product_id: it.product_id } : {}),
+      qty_return: Math.round(Number(it.qty_return ?? it.qty_returned ?? it.qty ?? 0)),
+    }))
+    .filter((it) => it.qty_return > 0);
+
+  const { data, error } = await supabase.rpc('return_purchase_order_items', {
+    p_po_id: poId,
+    p_items: pItems,
+    p_reason: reason ? String(reason).trim() : null,
+  });
+
+  if (error) {
+    throw new Error(error.message || 'Gagal mencatat retur barang ke supplier.');
+  }
+
+  invalidateVillageCatalogCache();
+  invalidateCache();
+  return normalizePurchaseOrderRow(data);
+}
+
+export async function recordPoPayment(poId, amount, note = '', options = {}) {
+  const isDemo = options.isDemo ?? (isDemoMode() || !supabase);
+  const { effectiveSuperAdmin } = resolveCategoryActor({
+    actorUserId: options.actorUserId,
+    isSuperAdmin: Boolean(options.isSuperAdmin),
+  });
+
+  if (effectiveSuperAdmin) {
+    throw new Error('Akses ditolak. Super Admin hanya memiliki akses baca.');
+  }
+  if (!poId) {
+    throw new Error('ID PO wajib diisi.');
+  }
+
+  if (isDemo) {
+    const updated = recordDemoPoPayment(poId, amount, note, {
+      isSuperAdmin: effectiveSuperAdmin,
+      villageId: options.villageId || null,
+    });
+    invalidateCache();
+    return updated;
+  }
+
+  const { data, error } = await supabase.rpc('record_po_payment', {
+    p_po_id: poId,
+    p_amount: Math.round(Number(amount) || 0),
+    p_note: note ? String(note).trim() : null,
+  });
+
+  if (error) {
+    throw new Error(error.message || 'Gagal mencatat pembayaran PO.');
+  }
+
+  invalidateCache();
+  return normalizePurchaseOrderRow(data);
+}
+
+// -------------------------------------------------------------
+// F2-06: STOCK OPNAME
+// -------------------------------------------------------------
+
+export const OPNAME_STATUSES = ['draft', 'finalized', 'cancelled'];
+export const OPNAME_SCOPES = ['all', 'category', 'low_stock', 'selected'];
+export const OPNAME_REASONS = [
+  'none',
+  'rusak',
+  'kedaluwarsa',
+  'susut',
+  'hilang',
+  'salah_input',
+  'lainnya',
+];
+
+export const OPNAME_SCOPE_LABELS = {
+  all: 'Semua Produk',
+  category: 'Per Kategori',
+  low_stock: 'Stok Menipis',
+  selected: 'Pilih Manual',
+};
+
+export const OPNAME_REASON_LABELS = {
+  none: 'Pilih alasan...',
+  rusak: 'Rusak',
+  kedaluwarsa: 'Kedaluwarsa',
+  susut: 'Susut / Menguap',
+  hilang: 'Hilang',
+  salah_input: 'Salah Input Awal',
+  lainnya: 'Lainnya',
+};
+
+const OPNAME_LIVE_SELECT = `
+  *,
+  villages(id, name, business_name),
+  category:categories(id, name),
+  items:stock_opname_items(
+    id, opname_id, product_id, system_qty, physical_qty, diff_qty, unit_cost, diff_value, reason, note,
+    product:products(id, name, unit, barcode, category_id, track_stock, categories(id, name))
+  )
+`;
+
+function normalizeStockOpnameRow(row) {
+  if (!row) return null;
+  const villageObj = row.villages || null;
+  const headerCat = row.category || null;
+  const items = Array.isArray(row.items)
+    ? row.items
+        .map((it) => {
+          const prod = it.product || null;
+          const prodCat = prod?.categories || null;
+          const hasPhysical =
+            it.physical_qty !== null && it.physical_qty !== undefined;
+          return {
+            id: it.id,
+            opname_id: it.opname_id || row.id,
+            product_id: it.product_id,
+            product_name: prod?.name || it.product_name || 'Produk',
+            product_unit: prod?.unit || it.product_unit || 'pcs',
+            product_barcode: prod?.barcode ?? it.product_barcode ?? null,
+            category_id: prod?.category_id ?? it.category_id ?? null,
+            category_name: prodCat?.name ?? it.category_name ?? null,
+            track_stock:
+              prod !== null
+                ? prod.track_stock !== false
+                : it.track_stock !== false,
+            system_qty: Number(it.system_qty ?? 0),
+            physical_qty: hasPhysical ? Number(it.physical_qty) : null,
+            diff_qty: Number(it.diff_qty ?? 0),
+            unit_cost: Number(it.unit_cost ?? 0),
+            diff_value: Number(it.diff_value ?? 0),
+            reason: it.reason || 'none',
+            note: it.note ?? null,
+          };
+        })
+        .sort((a, b) =>
+          (a.product_name || '').localeCompare(b.product_name || '', 'id')
+        )
+    : [];
+
+  return {
+    id: row.id,
+    opname_number: row.opname_number,
+    village_id: row.village_id,
+    kdkmp_name:
+      row.kdkmp_name ??
+      villageObj?.business_name ??
+      (villageObj?.name ? `KDKMP Desa ${villageObj.name}` : 'KDKMP'),
+    scope_type: row.scope_type || 'all',
+    category_id: row.category_id ?? null,
+    category_name: row.category_name ?? headerCat?.name ?? null,
+    status: row.status || 'draft',
+    total_items: Number(row.total_items ?? items.length ?? 0),
+    total_diff_qty: Number(row.total_diff_qty ?? 0),
+    total_diff_value: Number(row.total_diff_value ?? 0),
+    note: row.note ?? null,
+    created_by: row.created_by ?? null,
+    finalized_by: row.finalized_by ?? null,
+    finalized_at: row.finalized_at ?? null,
+    created_at: row.created_at,
+    updated_at: row.updated_at,
+    items,
+  };
+}
+
+export async function getAdminStockOpnames(
+  {
+    villageId = null,
+    status = 'all',
+    scopeType = 'all',
+    search = '',
+    page = 1,
+    pageSize = 20,
+    isSuperAdmin = false,
+  } = {},
+  options = {}
+) {
+  const isDemo = options.isDemo ?? (isDemoMode() || !supabase);
+  const safePage = Math.max(1, Number(page) || 1);
+  const safePageSize = Math.max(1, Math.min(100, Number(pageSize) || 20));
+  const { effectiveSuperAdmin } = resolveCategoryActor({
+    actorUserId: options.actorUserId,
+    isSuperAdmin: Boolean(isSuperAdmin),
+  });
+
+  if (isDemo) {
+    const all = listDemoStockOpnames({
+      villageId,
+      isSuperAdmin: effectiveSuperAdmin,
+      status,
+      scopeType,
+      search,
+    });
+    const total = all.length;
+    const totalPages = Math.max(1, Math.ceil(total / safePageSize));
+    const start = (safePage - 1) * safePageSize;
+    return {
+      stockOpnames: all.slice(start, start + safePageSize).map(normalizeStockOpnameRow),
+      total,
+      page: safePage,
+      totalPages,
+    };
+  }
+
+  let query = supabase
+    .from('stock_opnames')
+    .select(OPNAME_LIVE_SELECT, { count: 'exact' });
+
+  if (!effectiveSuperAdmin && villageId) {
+    query = query.eq('village_id', villageId);
+  } else if (villageId && villageId !== 'all') {
+    query = query.eq('village_id', villageId);
+  }
+
+  if (status && status !== 'all') {
+    query = query.eq('status', status);
+  }
+
+  if (scopeType && scopeType !== 'all') {
+    query = query.eq('scope_type', scopeType);
+  }
+
+  if (search && String(search).trim()) {
+    const term = `%${String(search).trim()}%`;
+    query = query.or(`opname_number.ilike.${term},note.ilike.${term}`);
+  }
+
+  const start = (safePage - 1) * safePageSize;
+  const end = start + safePageSize - 1;
+  query = query.order('created_at', { ascending: false }).range(start, end);
+
+  const { data, count, error } = await query;
+  if (error) {
+    throw new Error(error.message || 'Gagal memuat daftar Stock Opname.');
+  }
+
+  const total = count || 0;
+  return {
+    stockOpnames: (data || []).map(normalizeStockOpnameRow),
+    total,
+    page: safePage,
+    totalPages: Math.max(1, Math.ceil(total / safePageSize)),
+  };
+}
+
+export async function getAdminStockOpnameById(opnameId, options = {}) {
+  const isDemo = options.isDemo ?? (isDemoMode() || !supabase);
+  const { effectiveSuperAdmin } = resolveCategoryActor({
+    actorUserId: options.actorUserId,
+    isSuperAdmin: Boolean(options.isSuperAdmin),
+  });
+
+  if (!opnameId) return null;
+
+  if (isDemo) {
+    const found = getDemoStockOpnameById(opnameId, {
+      isSuperAdmin: effectiveSuperAdmin,
+      villageId: options.villageId || null,
+    });
+    return normalizeStockOpnameRow(found);
+  }
+
+  let query = supabase
+    .from('stock_opnames')
+    .select(OPNAME_LIVE_SELECT)
+    .eq('id', opnameId);
+
+  if (!effectiveSuperAdmin && options.villageId) {
+    query = query.eq('village_id', options.villageId);
+  }
+
+  const { data, error } = await query.maybeSingle();
+  if (error) {
+    throw new Error(error.message || 'Gagal memuat detail sesi stock opname.');
+  }
+  return data ? normalizeStockOpnameRow(data) : null;
+}
+
+export async function createStockOpnameSession(
+  villageId,
+  { scopeType = 'all', categoryId = null, productIds = null, note = null } = {},
+  options = {}
+) {
+  const isDemo = options.isDemo ?? (isDemoMode() || !supabase);
+  const { effectiveSuperAdmin, resolvedUserId } = resolveCategoryActor({
+    actorUserId: options.actorUserId,
+    isSuperAdmin: Boolean(options.isSuperAdmin),
+  });
+
+  if (effectiveSuperAdmin) {
+    throw new Error('Akses ditolak. Super Admin hanya memiliki akses baca.');
+  }
+  if (!villageId) {
+    throw new Error('KDKMP belum dipilih.');
+  }
+
+  if (isDemo) {
+    const actor = resolvedUserId || options.actorUserId;
+    if (actor) {
+      assertDemoVillageAccess(villageId, actor);
+    }
+    const created = createDemoStockOpnameSession(
+      { villageId, scopeType, categoryId, productIds, note },
+      {
+        isSuperAdmin: effectiveSuperAdmin,
+        actorUserId: actor || null,
+      }
+    );
+    invalidateCache();
+    return normalizeStockOpnameRow(created);
+  }
+
+  const cleanProductIds =
+    scopeType === 'selected' && Array.isArray(productIds)
+      ? Array.from(new Set(productIds.map((id) => String(id || '').trim()).filter(Boolean)))
+      : null;
+
+  const { data, error } = await supabase.rpc('create_stock_opname_session', {
+    p_village_id: villageId,
+    p_scope_type: String(scopeType || 'all').trim().toLowerCase(),
+    p_category_id: scopeType === 'category' ? categoryId || null : null,
+    p_product_ids: cleanProductIds,
+    p_note: note ? String(note).trim() : null,
+  });
+
+  if (error) {
+    throw new Error(error.message || 'Gagal membuat sesi stock opname.');
+  }
+
+  invalidateCache();
+  return normalizeStockOpnameRow(data);
+}
+
+export async function saveOpnameCounts(opnameId, items = [], options = {}) {
+  const isDemo = options.isDemo ?? (isDemoMode() || !supabase);
+  const { effectiveSuperAdmin } = resolveCategoryActor({
+    actorUserId: options.actorUserId,
+    isSuperAdmin: Boolean(options.isSuperAdmin),
+  });
+
+  if (effectiveSuperAdmin) {
+    throw new Error('Akses ditolak. Super Admin hanya memiliki akses baca.');
+  }
+  if (!opnameId) {
+    throw new Error('ID sesi stock opname wajib diisi.');
+  }
+
+  const cleanItems = (Array.isArray(items) ? items : []).map((it) => {
+    const hasPhysical =
+      it.physical_qty !== null &&
+      it.physical_qty !== undefined &&
+      it.physical_qty !== '';
+    return {
+      ...(it.item_id ? { item_id: it.item_id } : {}),
+      ...(it.id ? { item_id: it.id } : {}),
+      ...(it.product_id ? { product_id: it.product_id } : {}),
+      physical_qty: hasPhysical ? Math.round(Number(it.physical_qty)) : null,
+      reason: it.reason || 'none',
+      note: it.note !== undefined && it.note !== null ? String(it.note).trim() || null : null,
+    };
+  });
+
+  if (isDemo) {
+    const updated = saveDemoOpnameCounts(opnameId, cleanItems, {
+      isSuperAdmin: effectiveSuperAdmin,
+      villageId: options.villageId || null,
+    });
+    invalidateCache();
+    return normalizeStockOpnameRow(updated);
+  }
+
+  const { data, error } = await supabase.rpc('save_opname_counts', {
+    p_opname_id: opnameId,
+    p_items: cleanItems,
+  });
+
+  if (error) {
+    throw new Error(error.message || 'Gagal menyimpan hitungan stock opname.');
+  }
+
+  invalidateCache();
+  return normalizeStockOpnameRow(data);
+}
+
+export async function finalizeStockOpname(opnameId, options = {}) {
+  const isDemo = options.isDemo ?? (isDemoMode() || !supabase);
+  const { effectiveSuperAdmin, resolvedUserId } = resolveCategoryActor({
+    actorUserId: options.actorUserId,
+    isSuperAdmin: Boolean(options.isSuperAdmin),
+  });
+
+  if (effectiveSuperAdmin) {
+    throw new Error('Akses ditolak. Super Admin hanya memiliki akses baca.');
+  }
+  if (!opnameId) {
+    throw new Error('ID sesi stock opname wajib diisi.');
+  }
+
+  if (isDemo) {
+    const finalized = finalizeDemoStockOpname(opnameId, {
+      isSuperAdmin: effectiveSuperAdmin,
+      villageId: options.villageId || null,
+      actorUserId: resolvedUserId || options.actorUserId || null,
+    });
+    invalidateVillageCatalogCache();
+    invalidateCache();
+    return normalizeStockOpnameRow(finalized);
+  }
+
+  const { data, error } = await supabase.rpc('finalize_stock_opname', {
+    p_opname_id: opnameId,
+  });
+
+  if (error) {
+    throw new Error(error.message || 'Gagal menyelesaikan stock opname.');
+  }
+
+  invalidateVillageCatalogCache();
+  invalidateCache();
+  return normalizeStockOpnameRow(data);
+}
+
+export async function cancelStockOpnameSession(opnameId, options = {}) {
+  const isDemo = options.isDemo ?? (isDemoMode() || !supabase);
+  const { effectiveSuperAdmin } = resolveCategoryActor({
+    actorUserId: options.actorUserId,
+    isSuperAdmin: Boolean(options.isSuperAdmin),
+  });
+
+  if (effectiveSuperAdmin) {
+    throw new Error('Akses ditolak. Super Admin hanya memiliki akses baca.');
+  }
+  if (!opnameId) {
+    throw new Error('ID sesi stock opname wajib diisi.');
+  }
+
+  if (isDemo) {
+    const cancelled = cancelDemoStockOpnameSession(opnameId, {
+      isSuperAdmin: effectiveSuperAdmin,
+      villageId: options.villageId || null,
+    });
+    invalidateCache();
+    return normalizeStockOpnameRow(cancelled);
+  }
+
+  let query = supabase
+    .from('stock_opnames')
+    .update({ status: 'cancelled' })
+    .eq('id', opnameId);
+
+  if (options.villageId) {
+    query = query.eq('village_id', options.villageId);
+  }
+
+  const { data, error } = await query.select(OPNAME_LIVE_SELECT).single();
+  if (error) {
+    throw new Error(error.message || 'Gagal membatalkan sesi stock opname.');
+  }
+  invalidateCache();
+  return normalizeStockOpnameRow(data);
+}
+
+export async function deleteStockOpnameSession(opnameId, options = {}) {
+  const isDemo = options.isDemo ?? (isDemoMode() || !supabase);
+  const { effectiveSuperAdmin } = resolveCategoryActor({
+    actorUserId: options.actorUserId,
+    isSuperAdmin: Boolean(options.isSuperAdmin),
+  });
+
+  if (effectiveSuperAdmin) {
+    throw new Error('Akses ditolak. Super Admin hanya memiliki akses baca.');
+  }
+  if (!opnameId) {
+    throw new Error('ID sesi stock opname wajib diisi.');
+  }
+
+  if (isDemo) {
+    const res = deleteDemoStockOpnameSession(opnameId, {
+      isSuperAdmin: effectiveSuperAdmin,
+      villageId: options.villageId || null,
+    });
+    invalidateCache();
+    return res;
+  }
+
+  let query = supabase.from('stock_opnames').delete().eq('id', opnameId);
+  if (options.villageId) {
+    query = query.eq('village_id', options.villageId);
+  }
+
+  const { error } = await query;
+  if (error) {
+    throw new Error(error.message || 'Gagal menghapus sesi stock opname.');
+  }
+  invalidateCache();
+  return { success: true };
+}
+
+// -------------------------------------------------------------
+// F2-07: LAPORAN OPERASIONAL TERPADU
+// -------------------------------------------------------------
+
+const VALID_REPORT_SECTIONS = new Set([
+  'sales',
+  'profit',
+  'inventory',
+  'purchasing',
+  'opname_and_shifts',
+]);
+
+export async function getOperationalReport(
+  {
+    villageId = null,
+    from = null,
+    to = null,
+    section = 'sales',
+    isSuperAdmin = false,
+  } = {},
+  options = {}
+) {
+  const isDemo = options.isDemo ?? (isDemoMode() || !supabase);
+  const rawVillage = villageId ? String(villageId).trim() : '';
+  const targetVillage = rawVillage && rawVillage !== 'all' ? rawVillage : null;
+
+  const cleanSection = String(section || 'sales').trim().toLowerCase();
+  if (!VALID_REPORT_SECTIONS.has(cleanSection)) {
+    throw new Error(`Jenis laporan tidak valid: ${section}`);
+  }
+
+  const todayStr = getJakartaTodayDateString(options.now || new Date());
+  const resolvedTo = to ? String(to).trim() : todayStr;
+  const resolvedFrom = from ? String(from).trim() : shiftIsoDate(resolvedTo, -6);
+
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(resolvedFrom) || !/^\d{4}-\d{2}-\d{2}$/.test(resolvedTo)) {
+    throw new Error('Format tanggal laporan harus YYYY-MM-DD.');
+  }
+  if (resolvedFrom > resolvedTo) {
+    throw new Error('Tanggal awal tidak boleh melebihi tanggal akhir.');
+  }
+
+  const { effectiveSuperAdmin } = resolveCategoryActor({
+    actorUserId: options.actorUserId,
+    isSuperAdmin: Boolean(isSuperAdmin || options.isSuperAdmin),
+  });
+
+  if (isDemo) {
+    if (targetVillage) {
+      assertDemoVillageAccess(targetVillage, options.actorUserId);
+    } else if (!effectiveSuperAdmin) {
+      throw createRlsError('Akses ditolak. Rekap seluruh koperasi hanya untuk super admin.');
+    }
+
+    return getDemoOperationalReport({
+      villageId: targetVillage,
+      from: resolvedFrom,
+      to: resolvedTo,
+      section: cleanSection,
+      isSuperAdmin: effectiveSuperAdmin,
+      now: options.now || new Date(),
+    });
+  }
+
+  const { data, error } = await supabase.rpc('get_operational_report', {
+    p_village: targetVillage,
+    p_from: resolvedFrom,
+    p_to: resolvedTo,
+    p_section: cleanSection,
+  });
+
+  if (error) {
+    throw new Error(error.message || 'Gagal memuat laporan operasional.');
+  }
+
+  return data;
+}
+
 export {
   invalidateCache,
   getDemoStorageObject,
   listDemoStorageObjects,
   resetDemoAdminData,
   resetDemoOrders,
+  resetDemoCashShifts,
+  resetDemoSuppliersAndPOs,
+  resetDemoStockOpnames,
   ORDER_STATUSES,
 };
 

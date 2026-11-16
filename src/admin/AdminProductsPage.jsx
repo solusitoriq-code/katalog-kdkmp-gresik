@@ -1,4 +1,5 @@
 import { useState, useEffect, useMemo, useCallback } from 'react';
+import { useNavigate } from 'react-router';
 import {
   Plus,
   Pencil,
@@ -7,6 +8,9 @@ import {
   Package,
   Check,
   ScanBarcode,
+  History,
+  Truck,
+  ClipboardCheck,
 } from 'lucide-react';
 import {
   Button,
@@ -29,9 +33,11 @@ import {
 } from '../lib/api';
 import { formatDigitsInput, parseFormattedInt } from '../lib/format';
 import { driveImageUrl } from '../lib/image';
+import { isLowStock } from '../lib/inventory';
 import { matchesProduct } from '../lib/search';
 import { useAuth } from './AuthContext';
 import { ProductFormSheet } from './ProductFormSheet';
+import { StockCardSheet } from './StockCardSheet';
 import { BarcodeScannerModal } from './BarcodeScannerModal';
 import {
   applyOptimisticProductPatch,
@@ -40,6 +46,7 @@ import {
 } from './adminProductUtils';
 
 const NO_CATEGORY_FILTER = '__none__';
+const LOW_STOCK_FILTER = 'low_stock';
 const PAGE_SIZE = 10;
 
 function getStockBadgeVariant(status) {
@@ -59,8 +66,16 @@ export function AdminProductsPage({
   initialCategories = null,
   initialQuickPriceMode = false,
   initialPage = 1,
+  initialStockFilter = '',
 }) {
   const { activeVillageId, session, role } = useAuth();
+  let navigate = null;
+  try {
+    // eslint-disable-next-line react-hooks/rules-of-hooks
+    navigate = useNavigate();
+  } catch {
+    // fallback when rendered outside Router
+  }
   const isSuperAdmin = role === 'super_admin';
   const isDemo = Boolean(session?.is_demo);
   const actorUserId = session?.user?.id;
@@ -78,7 +93,7 @@ export function AdminProductsPage({
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedVillage, setSelectedVillage] = useState('');
   const [selectedCategory, setSelectedCategory] = useState('');
-  const [selectedStock, setSelectedStock] = useState('');
+  const [selectedStock, setSelectedStock] = useState(initialStockFilter);
 
   const [quickPriceMode, setQuickPriceMode] = useState(
     () => Boolean(initialQuickPriceMode)
@@ -95,6 +110,7 @@ export function AdminProductsPage({
 
   const [formOpen, setFormOpen] = useState(false);
   const [editingProduct, setEditingProduct] = useState(null);
+  const [stockCardProduct, setStockCardProduct] = useState(null);
   const [isBarcodeSearchOpen, setIsBarcodeSearchOpen] = useState(false);
   const [confirmDeleteId, setConfirmDeleteId] = useState(null);
   const [isDeletingId, setIsDeletingId] = useState(null);
@@ -196,6 +212,7 @@ export function AdminProductsPage({
     return [
       { value: '', label: 'Semua Stok' },
       ...PRODUCT_STOCK_OPTIONS,
+      { value: LOW_STOCK_FILTER, label: 'Stok Menipis' },
     ];
   }, []);
 
@@ -211,7 +228,9 @@ export function AdminProductsPage({
         return false;
       }
 
-      if (selectedStock && prod.stock_status !== selectedStock) {
+      if (selectedStock === LOW_STOCK_FILTER) {
+        if (!isLowStock(prod)) return false;
+      } else if (selectedStock && prod.stock_status !== selectedStock) {
         return false;
       }
 
@@ -420,6 +439,34 @@ export function AdminProductsPage({
               </>
             ) : (
               <>
+                <a
+                  href="/admin/stock-opname"
+                  onClick={(e) => {
+                    if (navigate) {
+                      e.preventDefault();
+                      navigate('/admin/stock-opname');
+                    }
+                  }}
+                >
+                  <Button type="button" variant="secondary">
+                    <ClipboardCheck className="h-4 w-4" aria-hidden="true" />
+                    Stock Opname
+                  </Button>
+                </a>
+                <a
+                  href="/admin/pembelian/tambah"
+                  onClick={(e) => {
+                    if (navigate) {
+                      e.preventDefault();
+                      navigate('/admin/pembelian/tambah');
+                    }
+                  }}
+                >
+                  <Button type="button" variant="secondary">
+                    <Truck className="h-4 w-4" aria-hidden="true" />
+                    Catat Pembelian
+                  </Button>
+                </a>
                 <Button
                   type="button"
                   variant="secondary"
@@ -616,7 +663,7 @@ export function AdminProductsPage({
           </div>
 
           <Pagination
-            page={safePage}
+            currentPage={safePage}
             totalPages={totalPages}
             totalItems={filteredProducts.length}
             pageSize={PAGE_SIZE}
@@ -685,11 +732,18 @@ export function AdminProductsPage({
                         <h2 className="line-clamp-2 text-sm font-semibold text-text">
                           {product.name}
                         </h2>
-                        <Badge
-                          variant={getStockBadgeVariant(product.stock_status)}
-                        >
-                          {getStockLabel(product.stock_status)}
-                        </Badge>
+                        <div className="flex shrink-0 flex-wrap items-center justify-end gap-1">
+                          {product.track_stock && (
+                            <Badge variant={isLowStock(product) ? 'warn' : 'mute'}>
+                              Stok <Num value={product.stock_qty ?? 0} />
+                            </Badge>
+                          )}
+                          <Badge
+                            variant={getStockBadgeVariant(product.stock_status)}
+                          >
+                            {getStockLabel(product.stock_status)}
+                          </Badge>
+                        </div>
                       </div>
 
                       <div className="mt-0.5 flex items-center justify-between gap-2">
@@ -752,21 +806,35 @@ export function AdminProductsPage({
                     ) : (
                       <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border pt-2.5">
                         <div className="flex items-center gap-1.5">
-                          <button
-                            type="button"
-                            role="switch"
-                            aria-checked={isAvailable}
-                            aria-label={`Saklar stok ${product.name}`}
-                            onClick={() => handleToggleStock(product)}
-                            className={`inline-flex min-h-11 items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-semibold transition-colors cursor-pointer ${isAvailable
-                              ? 'border-border bg-ok-50 text-ok-700'
-                              : 'border-border bg-mute-50 text-mute-700'
-                              }`}
-                          >
-                            <span>
-                              {isAvailable ? 'Stok Tersedia' : 'Stok Habis'}
-                            </span>
-                          </button>
+                          {product.track_stock ? (
+                            <Button
+                              type="button"
+                              variant="secondary"
+                              size="sm"
+                              onClick={() => setStockCardProduct(product)}
+                              aria-label={`Kartu stok ${product.name}`}
+                              className="min-h-11"
+                            >
+                              <History className="h-3.5 w-3.5" aria-hidden="true" />
+                              Kartu Stok
+                            </Button>
+                          ) : (
+                            <button
+                              type="button"
+                              role="switch"
+                              aria-checked={isAvailable}
+                              aria-label={`Saklar stok ${product.name}`}
+                              onClick={() => handleToggleStock(product)}
+                              className={`inline-flex min-h-11 items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-semibold transition-colors cursor-pointer ${isAvailable
+                                ? 'border-border bg-ok-50 text-ok-700'
+                                : 'border-border bg-mute-50 text-mute-700'
+                                }`}
+                            >
+                              <span>
+                                {isAvailable ? 'Stok Tersedia' : 'Stok Habis'}
+                              </span>
+                            </button>
+                          )}
 
                           <button
                             type="button"
@@ -788,6 +856,19 @@ export function AdminProductsPage({
                         </div>
 
                         <div className="flex items-center gap-1.5">
+                          {!product.track_stock && (
+                            <Button
+                              type="button"
+                              variant="secondary"
+                              size="sm"
+                              onClick={() => setStockCardProduct(product)}
+                              aria-label={`Kartu stok ${product.name}`}
+                              className="min-h-11"
+                            >
+                              <History className="h-3.5 w-3.5" aria-hidden="true" />
+                              Kartu Stok
+                            </Button>
+                          )}
                           <Button
                             type="button"
                             variant="secondary"
@@ -896,9 +977,25 @@ export function AdminProductsPage({
 
                       <td className="px-4 py-3">
                         {isSuperAdmin ? (
-                          <Badge variant={getStockBadgeVariant(product.stock_status)}>
-                            {getStockLabel(product.stock_status)}
-                          </Badge>
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <Badge variant={getStockBadgeVariant(product.stock_status)}>
+                              {getStockLabel(product.stock_status)}
+                            </Badge>
+                            {product.track_stock && (
+                              <Badge variant={isLowStock(product) ? 'warn' : 'mute'}>
+                                Stok <Num value={product.stock_qty ?? 0} />
+                              </Badge>
+                            )}
+                          </div>
+                        ) : product.track_stock ? (
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <Badge variant={getStockBadgeVariant(product.stock_status)}>
+                              {getStockLabel(product.stock_status)}
+                            </Badge>
+                            <Badge variant={isLowStock(product) ? 'warn' : 'mute'}>
+                              Stok <Num value={product.stock_qty ?? 0} />
+                            </Badge>
+                          </div>
                         ) : (
                           <button
                             type="button"
@@ -980,6 +1077,16 @@ export function AdminProductsPage({
                                 type="button"
                                 variant="secondary"
                                 size="sm"
+                                onClick={() => setStockCardProduct(product)}
+                                aria-label={`Kartu stok ${product.name}`}
+                              >
+                                <History className="h-3.5 w-3.5" aria-hidden="true" />
+                                Kartu Stok
+                              </Button>
+                              <Button
+                                type="button"
+                                variant="secondary"
+                                size="sm"
                                 onClick={() => handleOpenEdit(product)}
                               >
                                 <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
@@ -1009,7 +1116,7 @@ export function AdminProductsPage({
           </div>
 
           <Pagination
-            page={safePage}
+            currentPage={safePage}
             totalPages={totalPages}
             totalItems={filteredProducts.length}
             pageSize={PAGE_SIZE}
@@ -1029,6 +1136,22 @@ export function AdminProductsPage({
           isDemo={isDemo}
           actorUserId={actorUserId}
           onSaved={handleProductSaved}
+        />
+      )}
+
+      {!isSuperAdmin && stockCardProduct && (
+        <StockCardSheet
+          key={`stock-card-${stockCardProduct.id}`}
+          open={Boolean(stockCardProduct)}
+          onClose={() => setStockCardProduct(null)}
+          product={stockCardProduct}
+          villageId={activeVillageId}
+          isDemo={isDemo}
+          actorUserId={actorUserId}
+          onAdjusted={(updatedProduct) => {
+            handleProductSaved(updatedProduct);
+            setStockCardProduct(updatedProduct);
+          }}
         />
       )}
 

@@ -1,7 +1,8 @@
 import { useState, useMemo } from 'react';
-import { NavLink, Outlet } from 'react-router';
+import { NavLink, Outlet, useLocation } from 'react-router';
 import {
   LayoutDashboard,
+  Calculator,
   ReceiptText,
   Package,
   Tags,
@@ -9,18 +10,24 @@ import {
   MapPin,
   Scale,
   KeyRound,
+  MoreHorizontal,
+  Truck,
+  ClipboardCheck,
+  BarChart3,
 } from 'lucide-react';
-import { Button } from '../components/ui';
+import { Badge, Button, Sheet } from '../components/ui';
 import { useAuth } from './AuthContext';
 import { ChangePasswordModal } from './ChangePasswordModal';
 
-const BASE_NAV_ITEMS = [
-  { to: '/admin', label: 'Ringkasan', icon: LayoutDashboard, end: true },
-  { to: '/admin/transaksi', label: 'Transaksi', icon: ReceiptText, end: false },
-  { to: '/admin/produk', label: 'Produk', icon: Package, end: false },
-  { to: '/admin/kategori', label: 'Kategori', icon: Tags, end: false },
-  { to: '/admin/pengaturan', label: 'Pengaturan', icon: Settings, end: false },
-];
+const OVERVIEW_ITEM = { to: '/admin', label: 'Ringkasan', mobileLabel: 'Ringkasan', icon: LayoutDashboard, end: true };
+const POS_ITEM = { to: '/admin/pos', label: 'Kasir (POS)', mobileLabel: 'Kasir', icon: Calculator, end: false };
+const ORDERS_ITEM = { to: '/admin/transaksi', label: 'Transaksi', mobileLabel: 'Transaksi', icon: ReceiptText, end: false };
+const PRODUCTS_ITEM = { to: '/admin/produk', label: 'Produk', mobileLabel: 'Produk', icon: Package, end: false };
+const PURCHASES_ITEM = { to: '/admin/pembelian', label: 'Pembelian (PO)', icon: Truck, end: false };
+const OPNAME_ITEM = { to: '/admin/stock-opname', label: 'Stock Opname', icon: ClipboardCheck, end: false };
+const REPORTS_ITEM = { to: '/admin/laporan', label: 'Laporan', icon: BarChart3, end: false };
+const CATEGORIES_ITEM = { to: '/admin/kategori', label: 'Kategori', icon: Tags, end: false };
+const SETTINGS_ITEM = { to: '/admin/pengaturan', label: 'Pengaturan', icon: Settings, end: false };
 
 const SATUAN_NAV_ITEM = {
   to: '/admin/satuan',
@@ -37,28 +44,75 @@ const WILAYAH_NAV_ITEM = {
 };
 
 export function AdminLayout({ children, initialPasswordModalOpen = false }) {
+  const location = useLocation();
   const [isPasswordModalOpen, setIsPasswordModalOpen] = useState(
     initialPasswordModalOpen
   );
+  const [isMoreOpen, setIsMoreOpen] = useState(false);
   const {
     role,
     activeVillage,
     signOut,
   } = useAuth();
 
-  const navItems = useMemo(() => {
+  const { sidebarItems, mobilePrimaryItems, mobileMoreItems } = useMemo(() => {
     if (role === 'super_admin') {
-      return [
-        BASE_NAV_ITEMS[0],
-        BASE_NAV_ITEMS[1],
-        BASE_NAV_ITEMS[2],
-        BASE_NAV_ITEMS[3],
-        SATUAN_NAV_ITEM,
-        WILAYAH_NAV_ITEM,
-      ];
+      return {
+        sidebarItems: [
+          OVERVIEW_ITEM,
+          ORDERS_ITEM,
+          PRODUCTS_ITEM,
+          PURCHASES_ITEM,
+          OPNAME_ITEM,
+          REPORTS_ITEM,
+          CATEGORIES_ITEM,
+          SATUAN_NAV_ITEM,
+          WILAYAH_NAV_ITEM,
+        ],
+        mobilePrimaryItems: [
+          OVERVIEW_ITEM,
+          ORDERS_ITEM,
+          PRODUCTS_ITEM,
+          CATEGORIES_ITEM,
+        ],
+        mobileMoreItems: [PURCHASES_ITEM, OPNAME_ITEM, REPORTS_ITEM, SATUAN_NAV_ITEM, WILAYAH_NAV_ITEM],
+      };
     }
-    return BASE_NAV_ITEMS;
+    return {
+      sidebarItems: [
+        OVERVIEW_ITEM,
+        POS_ITEM,
+        ORDERS_ITEM,
+        PRODUCTS_ITEM,
+        PURCHASES_ITEM,
+        OPNAME_ITEM,
+        REPORTS_ITEM,
+        CATEGORIES_ITEM,
+        SETTINGS_ITEM,
+      ],
+      mobilePrimaryItems: [
+        OVERVIEW_ITEM,
+        POS_ITEM,
+        ORDERS_ITEM,
+        PRODUCTS_ITEM,
+      ],
+      mobileMoreItems: [
+        PURCHASES_ITEM,
+        OPNAME_ITEM,
+        REPORTS_ITEM,
+        CATEGORIES_ITEM,
+        SETTINGS_ITEM,
+      ],
+    };
   }, [role]);
+
+  const isMoreActive = useMemo(
+    () =>
+      mobileMoreItems.some(
+        (item) => !item.comingSoon && location.pathname.startsWith(item.to)
+      ),
+    [location.pathname, mobileMoreItems]
+  );
 
   return (
     <div className="min-h-dvh bg-surface text-text">
@@ -110,8 +164,28 @@ export function AdminLayout({ children, initialPasswordModalOpen = false }) {
           className="hidden md:flex md:w-20 lg:w-[240px] md:shrink-0 md:flex-col md:border-r md:border-border md:bg-surface"
         >
           <nav className="flex flex-col gap-1 p-2 lg:p-3">
-            {navItems.map((item) => {
+            {sidebarItems.map((item) => {
               const Icon = item.icon;
+              if (item.comingSoon) {
+                return (
+                  <button
+                    key={item.to}
+                    type="button"
+                    disabled
+                    aria-disabled="true"
+                    title={`${item.label} (Segera)`}
+                    className="flex min-h-11 items-center justify-between rounded-lg text-text-3 opacity-60 cursor-not-allowed md:flex-col md:justify-center md:gap-1 md:px-1.5 md:py-2 md:text-[11px] lg:flex-row lg:justify-between lg:gap-2 lg:px-3.5 lg:py-2.5 lg:text-sm"
+                  >
+                    <span className="flex min-w-0 items-center md:flex-col md:gap-1 lg:flex-row lg:gap-3">
+                      <Icon className="h-5 w-5 shrink-0" aria-hidden="true" />
+                      <span className="max-w-full truncate">{item.label}</span>
+                    </span>
+                    <Badge variant="mute" className="hidden lg:inline-flex">
+                      Segera
+                    </Badge>
+                  </button>
+                );
+              }
               return (
                 <NavLink
                   key={item.to}
@@ -143,7 +217,7 @@ export function AdminLayout({ children, initialPasswordModalOpen = false }) {
         aria-label="Navigasi Bawah Admin"
         className="fixed inset-x-0 bottom-0 z-30 flex h-14 items-stretch border-t border-border bg-surface md:hidden"
       >
-        {navItems.map((item) => {
+        {mobilePrimaryItems.map((item) => {
           const Icon = item.icon;
           return (
             <NavLink
@@ -159,11 +233,74 @@ export function AdminLayout({ children, initialPasswordModalOpen = false }) {
               }
             >
               <Icon className="h-5 w-5 shrink-0" aria-hidden="true" />
-              <span className="max-w-full truncate">{item.label}</span>
+              <span className="max-w-full truncate">
+                {item.mobileLabel || item.label}
+              </span>
             </NavLink>
           );
         })}
+
+        <button
+          type="button"
+          onClick={() => setIsMoreOpen(true)}
+          aria-expanded={isMoreOpen}
+          className={`flex h-14 min-h-11 flex-1 flex-col items-center justify-center gap-0.5 px-0.5 text-[10px] sm:text-[11px] transition-colors outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary-600 cursor-pointer ${
+            isMoreActive
+              ? 'font-semibold text-primary-700'
+              : 'font-medium text-text-2 hover:text-text'
+          }`}
+        >
+          <MoreHorizontal className="h-5 w-5 shrink-0" aria-hidden="true" />
+          <span className="max-w-full truncate">Lainnya</span>
+        </button>
       </nav>
+
+      <Sheet
+        open={isMoreOpen}
+        onClose={() => setIsMoreOpen(false)}
+        title="Menu Lainnya"
+      >
+        <div className="space-y-1.5">
+          {mobileMoreItems.map((item) => {
+            const Icon = item.icon;
+            if (item.comingSoon) {
+              return (
+                <button
+                  key={item.to}
+                  type="button"
+                  disabled
+                  aria-disabled="true"
+                  className="flex min-h-11 w-full items-center justify-between rounded-lg border border-border bg-surface-3/40 px-3.5 py-2.5 text-sm text-text-3 opacity-70 cursor-not-allowed"
+                >
+                  <span className="flex items-center gap-3">
+                    <Icon className="h-5 w-5 shrink-0" aria-hidden="true" />
+                    <span className="font-medium">{item.label}</span>
+                  </span>
+                  <Badge variant="mute">Segera</Badge>
+                </button>
+              );
+            }
+            return (
+              <NavLink
+                key={item.to}
+                to={item.to}
+                end={item.end}
+                onClick={() => setIsMoreOpen(false)}
+                className={({ isActive }) =>
+                  `flex min-h-11 w-full items-center gap-3 rounded-lg border px-3.5 py-2.5 text-sm transition-colors ${
+                    isActive
+                      ? 'border-primary-700 bg-primary-50 font-semibold text-primary-700'
+                      : 'border-border bg-surface font-medium text-text hover:bg-surface-3'
+                  }`
+                }
+              >
+                <Icon className="h-5 w-5 shrink-0" aria-hidden="true" />
+                <span>{item.label}</span>
+              </NavLink>
+            );
+          })}
+        </div>
+      </Sheet>
 
       <ChangePasswordModal
         open={isPasswordModalOpen}

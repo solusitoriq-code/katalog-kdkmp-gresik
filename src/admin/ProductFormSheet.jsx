@@ -1,6 +1,6 @@
 import { useState, useId, useEffect, useMemo } from 'react';
 import { Camera, Trash2, Star, Package, ScanBarcode } from 'lucide-react';
-import { Button, Input, Select, Sheet, Num } from '../components/ui';
+import { Badge, Button, Input, Money, Num, Select, Sheet } from '../components/ui';
 import {
   PRODUCT_UNITS,
   PRODUCT_STOCK_OPTIONS,
@@ -9,9 +9,11 @@ import {
   deleteProductImage,
   createAdminProduct,
   updateAdminProduct,
+  adjustProductStock,
 } from '../lib/api';
 import { formatDigitsInput, parseFormattedInt } from '../lib/format';
 import { driveImageUrl } from '../lib/image';
+import { computeMarginPercent } from '../lib/inventory';
 import { BarcodeScannerModal } from './BarcodeScannerModal';
 
 const STANDARD_UNITS = PRODUCT_UNITS.filter((u) => u !== 'lainnya');
@@ -59,7 +61,7 @@ export function ProductFormSheet({
           setAvailableUnits(data);
         }
       })
-      .catch(() => {});
+      .catch(() => { });
     return () => {
       active = false;
     };
@@ -89,10 +91,24 @@ export function ProductFormSheet({
       ? formatDigitsInput(initialProduct.original_price)
       : ''
   );
+  const [costPriceInput, setCostPriceInput] = useState(() =>
+    initialProduct?.cost_price !== undefined && initialProduct?.cost_price !== null
+      ? formatDigitsInput(initialProduct.cost_price)
+      : '0'
+  );
   const [unitSelect, setUnitSelect] = useState(() => initUnit.unitSelect);
   const [customUnit, setCustomUnit] = useState(() => initUnit.customUnit);
   const [stockStatus, setStockStatus] = useState(
     () => initialProduct?.stock_status ?? 'ready'
+  );
+  const [trackStock, setTrackStock] = useState(() =>
+    isEdit ? Boolean(initialProduct?.track_stock) : true
+  );
+  const [stockQtyInput, setStockQtyInput] = useState(() =>
+    formatDigitsInput(initialProduct?.stock_qty ?? 0)
+  );
+  const [minStockInput, setMinStockInput] = useState(() =>
+    formatDigitsInput(initialProduct?.min_stock ?? 5)
   );
   const [isFeatured, setIsFeatured] = useState(() =>
     Boolean(initialProduct?.is_featured)
@@ -184,7 +200,7 @@ export function ProductFormSheet({
         villageId,
         isDemo,
         actorUserId,
-      }).catch(() => {});
+      }).catch(() => { });
     }
 
     const transformed = driveImageUrl(raw);
@@ -200,7 +216,7 @@ export function ProductFormSheet({
         villageId,
         isDemo,
         actorUserId,
-      }).catch(() => {});
+      }).catch(() => { });
     }
     setCompressionMeta(null);
     setExternalUrlInput('');
@@ -213,7 +229,7 @@ export function ProductFormSheet({
         villageId,
         isDemo,
         actorUserId,
-      }).catch(() => {});
+      }).catch(() => { });
     }
     onClose?.();
   };
@@ -245,6 +261,24 @@ export function ProductFormSheet({
         'Harga coret harus lebih besar dari harga jual.';
     }
 
+    const parsedCostPrice =
+      costPriceInput.trim() === '' ? 0 : parseFormattedInt(costPriceInput);
+    if (parsedCostPrice === null || parsedCostPrice < 0) {
+      nextErrors.cost_price = 'HPP tidak valid.';
+    }
+
+    const parsedStockQty =
+      stockQtyInput.trim() === '' ? 0 : parseFormattedInt(stockQtyInput);
+    if (trackStock && (parsedStockQty === null || parsedStockQty < 0)) {
+      nextErrors.stock_qty = 'Jumlah stok minimal 0.';
+    }
+
+    const parsedMinStock =
+      minStockInput.trim() === '' ? 0 : parseFormattedInt(minStockInput);
+    if (trackStock && (parsedMinStock === null || parsedMinStock < 0)) {
+      nextErrors.min_stock = 'Stok minimum minimal 0.';
+    }
+
     const resolvedUnit =
       unitSelect === 'lainnya'
         ? customUnit.trim() || 'lainnya'
@@ -266,8 +300,11 @@ export function ProductFormSheet({
         category_id: categoryId || null,
         price: parsedPrice,
         original_price: parsedOrig,
+        cost_price: parsedCostPrice ?? 0,
         unit: resolvedUnit,
         stock_status: stockStatus,
+        track_stock: trackStock,
+        min_stock: parsedMinStock ?? 5,
         is_featured: isFeatured,
         description: description.trim() || null,
         image_url: imageUrl.trim() ? driveImageUrl(imageUrl.trim()) : null,
@@ -280,11 +317,30 @@ export function ProductFormSheet({
           isDemo,
           actorUserId,
         });
+        const initialStockQty = Number(initialProduct?.stock_qty ?? 0);
+        const nextStockQty = parsedStockQty ?? 0;
+        if (trackStock && nextStockQty !== initialStockQty) {
+          const adj = await adjustProductStock(
+            initialProduct.id,
+            nextStockQty,
+            'Koreksi stok via form produk',
+            { villageId, isDemo, actorUserId }
+          );
+          if (adj?.product) {
+            saved = { ...saved, ...adj.product };
+          }
+        }
       } else {
-        saved = await createAdminProduct(payload, {
-          isDemo,
-          actorUserId,
-        });
+        saved = await createAdminProduct(
+          {
+            ...payload,
+            stock_qty: parsedStockQty ?? 0,
+          },
+          {
+            isDemo,
+            actorUserId,
+          }
+        );
       }
 
       setSessionUploadedUrl(null);
@@ -302,278 +358,383 @@ export function ProductFormSheet({
   return (
     <>
       <Sheet
-      open={open}
-      onClose={handleCancel}
-      title={isEdit ? 'Ubah Produk' : 'Tambah Produk'}
-      dialogOnLg
-      footer={
-        <div className="flex items-center justify-end gap-2">
-          <Button
-            type="button"
-            variant="secondary"
-            onClick={handleCancel}
-            disabled={isSubmitting || isUploading}
-          >
-            Batal
-          </Button>
-          <Button
-            type="submit"
-            form="admin-product-form"
-            variant="primary"
-            disabled={isSubmitting || isUploading}
-          >
-            {isSubmitting ? 'Menyimpan...' : 'Simpan Produk'}
-          </Button>
-        </div>
-      }
-    >
-      <form
-        id="admin-product-form"
-        onSubmit={handleSubmit}
-        noValidate
-        className="space-y-4"
-      >
-        {formError && (
-          <div
-            role="alert"
-            className="rounded-lg border border-primary-700 bg-primary-50 px-3 py-2 text-xs font-medium text-primary-700"
-          >
-            {formError}
-          </div>
-        )}
-
-        <Input
-          label="Nama Produk"
-          value={name}
-          onChange={(e) => {
-            setName(e.target.value);
-            if (errors.name) setErrors((prev) => ({ ...prev, name: '' }));
-          }}
-          error={errors.name}
-          placeholder="Contoh: Beras Pandan Wangi 5kg"
-          required
-        />
-
-        <Select
-          label="Kategori"
-          value={categoryId}
-          onChange={(e) => setCategoryId(e.target.value)}
-          options={categoryOptions}
-        />
-
-        <div className="space-y-1.5">
-          <label
-            htmlFor="product-form-barcode"
-            className="text-xs font-semibold text-text"
-          >
-            Barcode / Kode Produk (Opsional)
-          </label>
-          <div className="flex items-center gap-2">
-            <Input
-              id="product-form-barcode"
-              value={barcode}
-              onChange={(e) => setBarcode(e.target.value)}
-              placeholder="Contoh: 899100100001"
-              className="min-h-11 flex-1 font-mono tabular-nums text-xs md:text-sm"
-              aria-label="Barcode / Kode Produk (Opsional)"
-            />
+        open={open}
+        onClose={handleCancel}
+        title={isEdit ? 'Ubah Produk' : 'Tambah Produk'}
+        dialogOnLg
+        footer={
+          <div className="flex items-center justify-end gap-2">
             <Button
               type="button"
               variant="secondary"
-              size="sm"
-              onClick={() => setIsBarcodeScannerOpen(true)}
-              className="min-h-11 shrink-0 px-3 font-semibold flex items-center gap-1.5"
-              title="Pindai Barcode via Kamera"
-              aria-label="Pindai barcode via kamera"
+              onClick={handleCancel}
+              disabled={isSubmitting || isUploading}
             >
-              <ScanBarcode className="h-4 w-4 text-primary-700" aria-hidden="true" />
-              <span>Scan Barcode</span>
+              Batal
+            </Button>
+            <Button
+              type="submit"
+              form="admin-product-form"
+              variant="primary"
+              disabled={isSubmitting || isUploading}
+            >
+              {isSubmitting ? 'Menyimpan...' : 'Simpan Produk'}
             </Button>
           </div>
-        </div>
-
-        <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
-          <Input
-            label="Harga (Rp)"
-            type="text"
-            inputMode="numeric"
-            value={priceInput}
-            onChange={(e) => {
-              setPriceInput(formatDigitsInput(e.target.value));
-              if (errors.price) setErrors((prev) => ({ ...prev, price: '' }));
-            }}
-            error={errors.price}
-            placeholder="0"
-            className="tabular-nums text-right"
-            required
-          />
-
-          <Input
-            label="Harga Coret (Rp)"
-            type="text"
-            inputMode="numeric"
-            value={originalPriceInput}
-            onChange={(e) => {
-              setOriginalPriceInput(formatDigitsInput(e.target.value));
-              if (errors.original_price) {
-                setErrors((prev) => ({ ...prev, original_price: '' }));
-              }
-            }}
-            error={errors.original_price}
-            placeholder="Opsional"
-            className="tabular-nums text-right"
-          />
-        </div>
-
-        <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
-          <Select
-            label="Satuan"
-            value={unitSelect}
-            onChange={(e) => setUnitSelect(e.target.value)}
-            options={unitOptions}
-            error={errors.unit}
-          />
-
-          <Select
-            label="Stok"
-            value={stockStatus}
-            onChange={(e) => setStockStatus(e.target.value)}
-            options={PRODUCT_STOCK_OPTIONS}
-          />
-        </div>
-
-        {unitSelect === 'lainnya' && (
-          <Input
-            label="Satuan Lainnya"
-            value={customUnit}
-            onChange={(e) => setCustomUnit(e.target.value)}
-            placeholder="Contoh: bungkus, pouch, kotak"
-          />
-        )}
-
-        <div className="flex items-center justify-between rounded-lg border border-border bg-surface px-3.5 py-2.5">
-          <span className="inline-flex items-center gap-2 text-sm font-medium text-text">
-            <Star className="h-4 w-4 text-primary-700" aria-hidden="true" />
-            Produk Unggulan
-          </span>
-          <button
-            type="button"
-            role="switch"
-            aria-checked={isFeatured}
-            aria-label="Produk Unggulan"
-            onClick={() => setIsFeatured((prev) => !prev)}
-            className={`inline-flex min-h-11 min-w-16 items-center justify-center rounded-lg border px-3 py-1.5 text-xs font-semibold transition-colors cursor-pointer ${
-              isFeatured
-                ? 'border-primary-700 bg-primary-700 text-white'
-                : 'border-border bg-surface-3 text-text-2'
-            }`}
-          >
-            {isFeatured ? 'Aktif' : 'Nonaktif'}
-          </button>
-        </div>
-
-        <div>
-          <label
-            htmlFor={descId}
-            className="mb-1.5 block text-sm font-medium text-text"
-          >
-            Deskripsi
-          </label>
-          <textarea
-            id={descId}
-            rows={3}
-            value={description}
-            onChange={(e) => setDescription(e.target.value)}
-            placeholder="Deskripsi singkat produk"
-            className="w-full rounded-lg border border-border bg-surface px-3.5 py-2.5 text-sm text-text placeholder:text-text-3 outline-none transition focus:border-primary-700 focus:ring-1 focus:ring-primary-700"
-          />
-        </div>
-
-        <div className="space-y-3 rounded-xl border border-border bg-surface p-3.5">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <span className="text-sm font-medium text-text">Foto Produk</span>
-            <div className="flex items-center gap-2">
-              <label
-                htmlFor={fileInputId}
-                className="inline-flex min-h-11 items-center justify-center gap-2 rounded-lg border border-border bg-surface px-3 py-2 text-xs font-medium text-text transition-colors hover:bg-surface-3 cursor-pointer"
-              >
-                <Camera className="h-4 w-4 text-primary-700" aria-hidden="true" />
-                {isUploading ? 'Mengompres...' : 'Ambil / Pilih Foto'}
-              </label>
-              <input
-                id={fileInputId}
-                type="file"
-                accept="image/*"
-                capture="environment"
-                onChange={handleFileChange}
-                disabled={isUploading || isSubmitting}
-                className="sr-only"
-              />
-              {previewUrl && (
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="sm"
-                  onClick={handleRemovePhoto}
-                  aria-label="Hapus Foto"
-                >
-                  <Trash2 className="h-4 w-4 text-primary-700" aria-hidden="true" />
-                  Hapus Foto
-                </Button>
-              )}
-            </div>
-          </div>
-
-          {previewUrl ? (
-            <div className="flex items-center gap-3">
-              <img
-                src={previewUrl.split('#')[0]}
-                alt={name || 'Pratinjau foto produk'}
-                width="120"
-                height="90"
-                className="aspect-[4/3] h-20 w-28 shrink-0 rounded-lg border border-border bg-surface object-contain"
-              />
-              {compressionMeta && (
-                <div className="text-xs text-text-2">
-                  <div>
-                    WebP · <Num value={compressionMeta.width} />×
-                    <Num value={compressionMeta.height} /> px
-                  </div>
-                  <div>
-                    Ukuran: <Num value={compressionMeta.compressedSizeKb} /> KB
-                  </div>
-                </div>
-              )}
-            </div>
-          ) : (
-            <div className="flex h-20 items-center justify-center gap-2 rounded-lg border border-dashed border-border bg-surface-3 text-xs text-text-3">
-              <Package className="h-4 w-4" aria-hidden="true" />
-              <span>Belum ada foto</span>
+        }
+      >
+        <form
+          id="admin-product-form"
+          onSubmit={handleSubmit}
+          noValidate
+          className="space-y-4"
+        >
+          {formError && (
+            <div
+              role="alert"
+              className="rounded-lg border border-primary-700 bg-primary-50 px-3 py-2 text-xs font-medium text-primary-700"
+            >
+              {formError}
             </div>
           )}
 
           <Input
-            label="URL Foto (Alternatif)"
-            type="url"
-            value={externalUrlInput}
-            onChange={handleExternalUrlChange}
-            error={errors.image_url}
-            placeholder="https://drive.google.com/file/d/..."
+            label="Nama Produk"
+            value={name}
+            onChange={(e) => {
+              setName(e.target.value);
+              if (errors.name) setErrors((prev) => ({ ...prev, name: '' }));
+            }}
+            error={errors.name}
+            placeholder="Contoh: Beras Pandan Wangi 5kg"
+            required
           />
-        </div>
-      </form>
-    </Sheet>
-    <BarcodeScannerModal
-      open={isBarcodeScannerOpen}
-      onClose={() => setIsBarcodeScannerOpen(false)}
-      onScan={(scannedCode) => {
-        setBarcode(scannedCode);
-      }}
-      mode="raw"
-      title="Pindai Barcode Produk"
-    />
-  </>
-);
+
+          <Select
+            label="Kategori"
+            value={categoryId}
+            onChange={(e) => setCategoryId(e.target.value)}
+            options={categoryOptions}
+          />
+
+          <div className="space-y-1.5">
+            <label
+              htmlFor="product-form-barcode"
+              className="text-xs font-semibold text-text"
+            >
+              Barcode / Kode Produk (Opsional)
+            </label>
+            <div className="flex items-center gap-2">
+              <Input
+                id="product-form-barcode"
+                value={barcode}
+                onChange={(e) => setBarcode(e.target.value)}
+                placeholder="Contoh: 899100100001"
+                className="min-h-11 flex-1 font-mono tabular-nums text-xs md:text-sm"
+                aria-label="Barcode / Kode Produk (Opsional)"
+              />
+              <Button
+                type="button"
+                variant="secondary"
+                size="sm"
+                onClick={() => setIsBarcodeScannerOpen(true)}
+                className="min-h-11 shrink-0 px-3 font-semibold flex items-center gap-1.5"
+                title="Pindai Barcode via Kamera"
+                aria-label="Pindai barcode via kamera"
+              >
+                <ScanBarcode className="h-4 w-4 text-primary-700" aria-hidden="true" />
+                <span>Scan Barcode</span>
+              </Button>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+            <Input
+              label="Harga (Rp)"
+              type="text"
+              inputMode="numeric"
+              value={priceInput}
+              onChange={(e) => {
+                setPriceInput(formatDigitsInput(e.target.value));
+                if (errors.price) setErrors((prev) => ({ ...prev, price: '' }));
+              }}
+              error={errors.price}
+              placeholder="0"
+              className="tabular-nums text-right"
+              required
+            />
+
+            <Input
+              label="Harga Coret (Rp)"
+              type="text"
+              inputMode="numeric"
+              value={originalPriceInput}
+              onChange={(e) => {
+                setOriginalPriceInput(formatDigitsInput(e.target.value));
+                if (errors.original_price) {
+                  setErrors((prev) => ({ ...prev, original_price: '' }));
+                }
+              }}
+              error={errors.original_price}
+              placeholder="Opsional"
+              className="tabular-nums text-right"
+            />
+          </div>
+
+          {(() => {
+            const livePrice = parseFormattedInt(priceInput) ?? 0;
+            const liveCost = parseFormattedInt(costPriceInput) ?? 0;
+            const marginAmount = livePrice - liveCost;
+            const marginPercent = computeMarginPercent(livePrice, liveCost, {
+              decimals: 1,
+            });
+            const marginVariant =
+              marginAmount > 0 ? 'ok' : marginAmount < 0 ? 'primary' : 'mute';
+
+            return (
+              <div className="grid grid-cols-1 gap-3 md:grid-cols-2 md:items-end">
+                <Input
+                  label="Harga Beli / HPP (Rp)"
+                  type="text"
+                  inputMode="numeric"
+                  value={costPriceInput}
+                  onChange={(e) => {
+                    setCostPriceInput(formatDigitsInput(e.target.value));
+                    if (errors.cost_price) {
+                      setErrors((prev) => ({ ...prev, cost_price: '' }));
+                    }
+                  }}
+                  error={errors.cost_price}
+                  placeholder="0"
+                  className="tabular-nums text-right"
+                />
+
+                <div className="flex min-h-11 items-center justify-between gap-2 rounded-lg border border-border bg-surface-3 px-3.5 py-2 text-sm">
+                  <span className="font-medium text-text-2">Margin Laba</span>
+                  <div className="flex items-center gap-2">
+                    <Money value={marginAmount} className="font-bold text-text" />
+                    <Badge variant={marginVariant}>
+                      <Num value={marginPercent} suffix="%" />
+                    </Badge>
+                  </div>
+                </div>
+              </div>
+            );
+          })()}
+
+          <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+            <Select
+              label="Satuan"
+              value={unitSelect}
+              onChange={(e) => setUnitSelect(e.target.value)}
+              options={unitOptions}
+              error={errors.unit}
+            />
+
+            <Select
+              label="Stok"
+              value={stockStatus}
+              onChange={(e) => setStockStatus(e.target.value)}
+              options={PRODUCT_STOCK_OPTIONS}
+            />
+          </div>
+
+          {unitSelect === 'lainnya' && (
+            <Input
+              label="Satuan Lainnya"
+              value={customUnit}
+              onChange={(e) => setCustomUnit(e.target.value)}
+              placeholder="Contoh: bungkus, pouch, kotak"
+            />
+          )}
+
+          <div className="space-y-3 rounded-lg border border-border bg-surface px-3.5 py-2.5">
+            <div className="flex items-center justify-between gap-3">
+              <span className="text-sm font-semibold text-text">
+                Pantau Jumlah Stok
+              </span>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={trackStock}
+                aria-label="Pantau Jumlah Stok"
+                onClick={() => setTrackStock((prev) => !prev)}
+                className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer items-center rounded-full border transition-colors ${trackStock
+                  ? 'border-ok-700 bg-ok-700'
+                  : 'border-border bg-surface-3'
+                  }`}
+              >
+                <span
+                  className={`inline-block h-4 w-4 rounded-full bg-surface shadow-sm transition-transform ${trackStock ? 'translate-x-6' : 'translate-x-1'
+                    }`}
+                />
+              </button>
+            </div>
+
+            {trackStock && (
+              <div className="grid grid-cols-1 gap-3 border-t border-border pt-3 md:grid-cols-2">
+                <Input
+                  label="Jumlah Stok"
+                  type="text"
+                  inputMode="numeric"
+                  value={stockQtyInput}
+                  onChange={(e) => {
+                    const formatted = formatDigitsInput(e.target.value);
+                    setStockQtyInput(formatted);
+                    if (errors.stock_qty) {
+                      setErrors((prev) => ({ ...prev, stock_qty: '' }));
+                    }
+                    const parsed = parseFormattedInt(formatted) ?? 0;
+                    if (stockStatus !== 'pre-order') {
+                      setStockStatus(parsed > 0 ? 'ready' : 'habis');
+                    }
+                  }}
+                  error={errors.stock_qty}
+                  placeholder="0"
+                  className="tabular-nums text-right"
+                />
+
+                <Input
+                  label="Stok Minimum"
+                  type="text"
+                  inputMode="numeric"
+                  value={minStockInput}
+                  onChange={(e) => {
+                    setMinStockInput(formatDigitsInput(e.target.value));
+                    if (errors.min_stock) {
+                      setErrors((prev) => ({ ...prev, min_stock: '' }));
+                    }
+                  }}
+                  error={errors.min_stock}
+                  placeholder="5"
+                  className="tabular-nums text-right"
+                />
+              </div>
+            )}
+          </div>
+
+          <div className="flex items-center justify-between rounded-lg border border-border bg-surface px-3.5 py-2.5">
+            <span className="inline-flex items-center gap-2 text-sm font-medium text-text">
+              <Star className="h-4 w-4 text-primary-700" aria-hidden="true" />
+              Produk Unggulan
+            </span>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={isFeatured}
+              aria-label="Produk Unggulan"
+              onClick={() => setIsFeatured((prev) => !prev)}
+              className={`inline-flex min-h-11 min-w-16 items-center justify-center rounded-lg border px-3 py-1.5 text-xs font-semibold transition-colors cursor-pointer ${isFeatured
+                ? 'border-primary-700 bg-primary-700 text-white'
+                : 'border-border bg-surface-3 text-text-2'
+                }`}
+            >
+              {isFeatured ? 'Aktif' : 'Nonaktif'}
+            </button>
+          </div>
+
+          <div>
+            <label
+              htmlFor={descId}
+              className="mb-1.5 block text-sm font-medium text-text"
+            >
+              Deskripsi
+            </label>
+            <textarea
+              id={descId}
+              rows={3}
+              value={description}
+              onChange={(e) => setDescription(e.target.value)}
+              placeholder="Deskripsi singkat produk"
+              className="w-full rounded-lg border border-border bg-surface px-3.5 py-2.5 text-sm text-text placeholder:text-text-3 outline-none transition focus:border-primary-700 focus:ring-1 focus:ring-primary-700"
+            />
+          </div>
+
+          <div className="space-y-3 rounded-xl border border-border bg-surface p-3.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-sm font-medium text-text">Foto Produk</span>
+              <div className="flex items-center gap-2">
+                <label
+                  htmlFor={fileInputId}
+                  className="inline-flex min-h-11 items-center justify-center gap-2 rounded-lg border border-border bg-surface px-3 py-2 text-xs font-medium text-text transition-colors hover:bg-surface-3 cursor-pointer"
+                >
+                  <Camera className="h-4 w-4 text-primary-700" aria-hidden="true" />
+                  {isUploading ? 'Mengompres...' : 'Ambil / Pilih Foto'}
+                </label>
+                <input
+                  id={fileInputId}
+                  type="file"
+                  accept="image/*"
+                  capture="environment"
+                  onChange={handleFileChange}
+                  disabled={isUploading || isSubmitting}
+                  className="sr-only"
+                />
+                {previewUrl && (
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    onClick={handleRemovePhoto}
+                    aria-label="Hapus Foto"
+                  >
+                    <Trash2 className="h-4 w-4 text-primary-700" aria-hidden="true" />
+                    Hapus Foto
+                  </Button>
+                )}
+              </div>
+            </div>
+
+            {previewUrl ? (
+              <div className="flex items-center gap-3">
+                <img
+                  src={previewUrl.split('#')[0]}
+                  alt={name || 'Pratinjau foto produk'}
+                  width="120"
+                  height="90"
+                  className="aspect-[4/3] h-20 w-28 shrink-0 rounded-lg border border-border bg-surface object-contain"
+                />
+                {compressionMeta && (
+                  <div className="text-xs text-text-2">
+                    <div>
+                      WebP · <Num value={compressionMeta.width} />×
+                      <Num value={compressionMeta.height} /> px
+                    </div>
+                    <div>
+                      Ukuran: <Num value={compressionMeta.compressedSizeKb} /> KB
+                    </div>
+                  </div>
+                )}
+              </div>
+            ) : (
+              <div className="flex h-20 items-center justify-center gap-2 rounded-lg border border-dashed border-border bg-surface-3 text-xs text-text-3">
+                <Package className="h-4 w-4" aria-hidden="true" />
+                <span>Belum ada foto</span>
+              </div>
+            )}
+
+            <Input
+              label="URL Foto (Alternatif)"
+              type="url"
+              value={externalUrlInput}
+              onChange={handleExternalUrlChange}
+              error={errors.image_url}
+              placeholder="https://drive.google.com/file/d/..."
+            />
+          </div>
+        </form>
+      </Sheet>
+      <BarcodeScannerModal
+        open={isBarcodeScannerOpen}
+        onClose={() => setIsBarcodeScannerOpen(false)}
+        onScan={(scannedCode) => {
+          setBarcode(scannedCode);
+        }}
+        mode="raw"
+        title="Pindai Barcode Produk"
+      />
+    </>
+  );
 }
 
 export default ProductFormSheet;

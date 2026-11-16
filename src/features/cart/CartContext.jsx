@@ -6,6 +6,7 @@ import {
   useMemo,
   useCallback,
 } from 'react';
+import { getAvailableStockLimit } from '../../lib/inventory';
 import { resolveStockStatus } from '../catalog/productUtils';
 import {
   readCartFromStorage,
@@ -113,6 +114,41 @@ export function CartProvider({ villageId: propVillageId, products, children }) {
     });
   }, [activeVillageId, items]);
 
+  const productMap = useMemo(() => {
+    const map = new Map();
+    if (Array.isArray(products)) {
+      for (const product of products) {
+        if (product && product.id !== undefined && product.id !== null) {
+          map.set(String(product.id).trim(), product);
+        }
+      }
+    }
+    return map;
+  }, [products]);
+
+  const resolveCatalogProduct = useCallback(
+    (productOrId) => {
+      if (!productOrId) return null;
+      if (typeof productOrId === 'object') {
+        const pid = String(productOrId.id ?? productOrId.productId ?? '').trim();
+        const fromCatalog = pid ? productMap.get(pid) : null;
+        return fromCatalog ? { ...productOrId, ...fromCatalog } : productOrId;
+      }
+      const pid = String(productOrId).trim();
+      return pid ? productMap.get(pid) ?? null : null;
+    },
+    [productMap]
+  );
+
+  const getItemMaxQty = useCallback(
+    (productOrId) => {
+      const target = resolveCatalogProduct(productOrId);
+      if (!target) return Infinity;
+      return getAvailableStockLimit(target);
+    },
+    [resolveCatalogProduct]
+  );
+
   const getItemQty = useCallback(
     (productId) => {
       const pid = String(productId ?? '').trim();
@@ -127,22 +163,40 @@ export function CartProvider({ villageId: propVillageId, products, children }) {
     (product, addQty = 1) => {
       if (!activeVillageId || !product) return false;
 
-      const stockKey = resolveStockStatus(product.stock_status);
-      if (stockKey === 'habis') return false;
+      const targetProduct = resolveCatalogProduct(product);
+      if (!targetProduct) return false;
 
-      const pid = String(product.id ?? product.productId ?? '').trim();
+      const stockKey = resolveStockStatus(targetProduct.stock_status);
+      const maxLimit = getAvailableStockLimit(targetProduct);
+      if (stockKey === 'habis' || maxLimit <= 0) return false;
+
+      const pid = String(
+        targetProduct.id ?? product.id ?? product.productId ?? ''
+      ).trim();
       if (!pid) return false;
 
+      const currentQty = getItemQty(pid);
+      if (Number.isFinite(maxLimit) && currentQty >= maxLimit) {
+        return false;
+      }
+
       const delta = Math.max(1, Math.floor(Number(addQty ?? 1)));
-      const name = String(product.name ?? '').trim();
-      const unit = String(product.unit ?? '').trim();
-      const price = Math.max(0, Math.round(Number(product.price ?? 0)));
+      const name = String(targetProduct.name ?? product.name ?? '').trim();
+      const unit = String(targetProduct.unit ?? product.unit ?? '').trim();
+      const price = Math.max(
+        0,
+        Math.round(Number(targetProduct.price ?? product.price ?? 0))
+      );
 
       updateVillageItems((prevItems) => {
         const existingIndex = prevItems.findIndex(
           (item) => item.productId === pid
         );
         if (existingIndex === -1) {
+          const initialQty = Number.isFinite(maxLimit)
+            ? Math.min(delta, maxLimit)
+            : delta;
+          if (initialQty <= 0) return prevItems;
           return [
             ...prevItems,
             {
@@ -150,27 +204,29 @@ export function CartProvider({ villageId: propVillageId, products, children }) {
               name,
               unit,
               price,
-              qty: delta,
+              qty: initialQty,
             },
           ];
         }
 
-        return prevItems.map((item, idx) =>
-          idx === existingIndex
-            ? {
-                ...item,
-                name: name || item.name,
-                unit: unit || item.unit,
-                price,
-                qty: item.qty + delta,
-              }
-            : item
-        );
+        return prevItems.map((item, idx) => {
+          if (idx !== existingIndex) return item;
+          const nextQty = Number.isFinite(maxLimit)
+            ? Math.min(item.qty + delta, maxLimit)
+            : item.qty + delta;
+          return {
+            ...item,
+            name: name || item.name,
+            unit: unit || item.unit,
+            price,
+            qty: nextQty,
+          };
+        });
       });
 
       return true;
     },
-    [activeVillageId, updateVillageItems]
+    [activeVillageId, getItemQty, resolveCatalogProduct, updateVillageItems]
   );
 
   const incrementItem = useCallback(
@@ -184,26 +240,36 @@ export function CartProvider({ villageId: propVillageId, products, children }) {
       const pid = String(productOrId).trim();
       if (!pid) return false;
 
-      if (Array.isArray(products)) {
-        const catalogProduct = products.find(
-          (p) => String(p?.id ?? '').trim() === pid
-        );
-        if (
-          catalogProduct &&
-          resolveStockStatus(catalogProduct.stock_status) === 'habis'
-        ) {
-          return false;
-        }
+      const catalogProduct = resolveCatalogProduct(pid);
+      if (
+        catalogProduct &&
+        resolveStockStatus(catalogProduct.stock_status) === 'habis'
+      ) {
+        return false;
+      }
+
+      const maxLimit = catalogProduct
+        ? getAvailableStockLimit(catalogProduct)
+        : Infinity;
+      if (maxLimit <= 0) return false;
+
+      const currentQty = getItemQty(pid);
+      if (Number.isFinite(maxLimit) && currentQty >= maxLimit) {
+        return false;
       }
 
       updateVillageItems((prevItems) =>
-        prevItems.map((item) =>
-          item.productId === pid ? { ...item, qty: item.qty + 1 } : item
-        )
+        prevItems.map((item) => {
+          if (item.productId !== pid) return item;
+          const nextQty = Number.isFinite(maxLimit)
+            ? Math.min(item.qty + 1, maxLimit)
+            : item.qty + 1;
+          return { ...item, qty: nextQty };
+        })
       );
       return true;
     },
-    [activeVillageId, addItem, products, updateVillageItems]
+    [activeVillageId, addItem, getItemQty, resolveCatalogProduct, updateVillageItems]
   );
 
   const decrementItem = useCallback(
@@ -232,17 +298,26 @@ export function CartProvider({ villageId: propVillageId, products, children }) {
       const pid = String(productId ?? '').trim();
       if (!pid) return;
 
+      const catalogProduct = resolveCatalogProduct(pid);
+      const maxLimit = catalogProduct
+        ? getAvailableStockLimit(catalogProduct)
+        : Infinity;
+
       const parsedQty = Math.floor(Number(nextQty ?? 0));
+      const clampedQty = Number.isFinite(maxLimit)
+        ? Math.min(parsedQty, maxLimit)
+        : parsedQty;
+
       updateVillageItems((prevItems) => {
-        if (!Number.isFinite(parsedQty) || parsedQty <= 0) {
+        if (!Number.isFinite(clampedQty) || clampedQty <= 0) {
           return prevItems.filter((item) => item.productId !== pid);
         }
         return prevItems.map((item) =>
-          item.productId === pid ? { ...item, qty: parsedQty } : item
+          item.productId === pid ? { ...item, qty: clampedQty } : item
         );
       });
     },
-    [activeVillageId, updateVillageItems]
+    [activeVillageId, resolveCatalogProduct, updateVillageItems]
   );
 
   const removeItem = useCallback(
@@ -297,6 +372,7 @@ export function CartProvider({ villageId: propVillageId, products, children }) {
       revalidationNotice,
       dismissNotice,
       getItemQty,
+      getItemMaxQty,
       addItem,
       incrementItem,
       decrementItem,
@@ -313,6 +389,7 @@ export function CartProvider({ villageId: propVillageId, products, children }) {
       revalidationNotice,
       dismissNotice,
       getItemQty,
+      getItemMaxQty,
       addItem,
       incrementItem,
       decrementItem,

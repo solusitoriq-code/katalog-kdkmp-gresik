@@ -1,4 +1,5 @@
-import { formatRupiah, formatDateTime } from './format';
+import { formatRupiah, formatDate, formatDateTime } from './format';
+import { computeDeliveryFee } from './inventory';
 
 export function normalizePhone(rawPhone) {
   if (rawPhone === null || rawPhone === undefined) return '';
@@ -64,7 +65,13 @@ function resolvePaymentLabel(buyer = {}) {
   return rawPayment;
 }
 
-export function buildOrderMessage({ village, items = [], buyer = {}, now } = {}) {
+export function buildOrderMessage({
+  village,
+  items = [],
+  buyer = {},
+  deliveryFee,
+  now,
+} = {}) {
   const businessName =
     typeof village === 'string' && village.trim()
       ? village.trim()
@@ -118,12 +125,29 @@ export function buildOrderMessage({ village, items = [], buyer = {}, now } = {})
     }
   }
 
+  const resolvedFee =
+    deliveryFee !== undefined && deliveryFee !== null
+      ? Math.max(0, Math.round(Number(deliveryFee) || 0))
+      : village && typeof village === 'object'
+        ? computeDeliveryFee({
+            itemsTotal: total,
+            deliveryMethod: buyer?.deliveryMethod ?? buyer?.delivery,
+            village,
+          })
+        : 0;
+
+  const totalLines = [`Total Belanja : ${formatRupiah(total)}`];
+  if (resolvedFee > 0) {
+    totalLines.push(`Ongkir        : ${formatRupiah(resolvedFee)}`);
+    totalLines.push(`Total Akhir   : ${formatRupiah(total + resolvedFee)}`);
+  }
+
   return [
     `Halo ${businessName}, saya ingin memesan:`,
     '```',
     ...itemLines,
     '```',
-    `Total Belanja : ${formatRupiah(total)}`,
+    ...totalLines,
     '',
     '*Data Pengiriman:*',
     ...shippingLines,
@@ -135,5 +159,50 @@ export function buildOrderMessage({ village, items = [], buyer = {}, now } = {})
 export function buildWaUrl(phone, message = '') {
   const cleanPhone = normalizePhone(phone);
   return `https://wa.me/${cleanPhone}?text=${encodeURIComponent(String(message))}`;
+}
+
+export function buildPoMessage({ village, po, supplier, items = [] } = {}) {
+  const businessName = String(village?.business_name || 'KDKMP').trim() || 'KDKMP';
+  const supplierName = String(supplier?.name || po?.supplier?.name || 'Supplier').trim();
+  const poNumber = String(po?.po_number || '').trim();
+  const safeItems = Array.isArray(items) && items.length > 0
+    ? items
+    : Array.isArray(po?.items)
+      ? po.items
+      : [];
+
+  const total = safeItems.reduce(
+    (sum, item) => sum + (Number(item.qty_ordered ?? item.qty ?? 0) * Number(item.unit_cost ?? 0)),
+    0
+  );
+
+  const lines = [
+    `Pesanan Pembelian (PO)${poNumber ? ` *${poNumber}*` : ''}`,
+    `Dari   : ${businessName}`,
+    `Kepada : ${supplierName}`,
+  ];
+  if (po?.purchase_date) {
+    lines.push(`Tanggal: ${formatDate(po.purchase_date)}`);
+  }
+  if (po?.due_date) {
+    lines.push(`Tempo  : ${formatDate(po.due_date)}`);
+  }
+  lines.push('');
+  lines.push('*Daftar Barang:*');
+  for (const item of safeItems) {
+    const qty = Math.max(0, Math.round(Number(item.qty_ordered ?? item.qty ?? 0)));
+    const cost = Math.max(0, Math.round(Number(item.unit_cost ?? 0)));
+    const name = String(item.product_name || item.name || 'Produk').trim();
+    const unit = String(item.product_unit || item.unit || '').trim();
+    const unitPart = unit ? ` ${unit}` : '';
+    lines.push(`- ${qty}${unitPart} ${name} @ ${formatRupiah(cost)} = ${formatRupiah(qty * cost)}`);
+  }
+  lines.push('');
+  lines.push(`Total PO: *${formatRupiah(total || Number(po?.total_amount ?? 0))}*`);
+  if (po?.note) {
+    lines.push(`Catatan : ${String(po.note).trim()}`);
+  }
+  lines.push('Mohon konfirmasi jadwal pengiriman. Terima kasih.');
+  return lines.join('\n');
 }
 

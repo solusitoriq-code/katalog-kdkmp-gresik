@@ -1,3 +1,6 @@
+import { computeDeliveryFee } from '../../lib/inventory';
+import { calculateCartTotals } from '../cart/cartUtils';
+
 export const BUYER_STORAGE_KEY = 'kdkmp:buyer';
 
 export const DELIVERY_OPTIONS = [
@@ -123,6 +126,37 @@ export function validateCheckoutForm(buyer = {}) {
   return {
     isValid: Object.keys(errors).length === 0,
     errors,
+  };
+}
+
+export function computeOrderPricing({
+  items = [],
+  itemsTotal,
+  deliveryMethod = 'Diantar',
+  deliveryFee,
+  freeDeliveryMin,
+  village = null,
+} = {}) {
+  const resolvedItemsTotal =
+    itemsTotal !== undefined && itemsTotal !== null
+      ? Math.max(0, Math.round(Number(itemsTotal) || 0))
+      : calculateCartTotals(items).totalPrice;
+
+  const normalizedMethod = normalizeDeliveryOption(deliveryMethod);
+  const fee = computeDeliveryFee({
+    itemsTotal: resolvedItemsTotal,
+    deliveryMethod: normalizedMethod,
+    deliveryFee,
+    freeDeliveryMin,
+    village,
+  });
+
+  return {
+    itemsTotal: resolvedItemsTotal,
+    deliveryFee: fee,
+    grandTotal: resolvedItemsTotal + fee,
+    isFreeDelivery: fee === 0,
+    isPickup: normalizedMethod === 'Ambil di Koperasi',
   };
 }
 

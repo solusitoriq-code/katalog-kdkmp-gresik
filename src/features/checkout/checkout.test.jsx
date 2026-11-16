@@ -2,15 +2,27 @@ import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { buildOrderMessage, buildWaUrl } from '../../lib/whatsapp';
 import {
+  getAdminOrders,
+  getVillageStats,
+  recordOrderLog,
+  createOrder,
+  resetDemoAdminData,
+} from '../../lib/api';
+import {
   BUYER_STORAGE_KEY,
   readBuyerFromStorage,
   writeBuyerToStorage,
   validateCheckoutForm,
+  computeOrderPricing,
   openWhatsAppUrl,
   CheckoutSheet,
   CheckoutOrderSummary,
   CheckoutClosedNotice,
+  submitCheckoutOrder,
 } from './index';
+import { revalidateCartItems } from '../cart/cartUtils';
+import { QtyStepper } from '../cart/QtyStepper';
+import { getAvailableStockLimit } from '../../lib/inventory';
 
 function createMemoryStorage() {
   const map = new Map();
@@ -310,6 +322,339 @@ describe('Checkout & WhatsApp (S07)', () => {
     expect(resFallback.method).toBe('location.href');
     expect(mockBlockedWin.open).toHaveBeenCalledOnce();
     expect(mockBlockedWin.location.href).toBe(waUrl);
+  });
+
+  it('writes only 1 order_logs entry and 1 orders row with sum(qty) items_count on public checkout (F2-01 Bug 4 & 5)', async () => {
+    resetDemoAdminData();
+    const demoGolokanId = SAMPLE_VILLAGE.id;
+
+    const beforeStats = await getVillageStats(demoGolokanId, 7, { isDemo: true });
+    const beforeOrders = await getAdminOrders(
+      { villageId: demoGolokanId, pageSize: 100 },
+      { isDemo: true }
+    );
+
+    const mockOpenWa = vi.fn(() => ({ method: 'window.open' }));
+    const res = submitCheckoutOrder({
+      village: { ...SAMPLE_VILLAGE, id: demoGolokanId },
+      items: [
+        { productId: '00000000-0000-4000-8002-352509200801', name: 'Beras Pandan', qty: 2, price: 72000, unit: 'sak' },
+        { productId: '00000000-0000-4000-8002-352509200804', name: 'Minyak 2L', qty: 3, price: 35000, unit: 'pouch' },
+      ],
+      buyer: {
+        name: 'Ibu Regresi Checkout',
+        address: 'RT 01 RW 01 Golokan',
+        phone: '081234567800',
+        deliveryMethod: 'Diantar',
+        paymentMethod: 'COD',
+      },
+      note: 'Jangan dibanting',
+      onRecordOrderLog: (payload) => recordOrderLog(payload, { isDemo: true }),
+      onCreateOrder: (payload) => createOrder(payload, { isDemo: true }),
+      onOpenWa: mockOpenWa,
+    });
+
+    await new Promise((resolve) => setTimeout(resolve, 25));
+
+    expect(mockOpenWa).toHaveBeenCalledOnce();
+    expect(res.totalItems).toBe(5);
+
+    const afterStats = await getVillageStats(demoGolokanId, 7, { isDemo: true });
+    expect(afterStats.summary.checkout_count).toBe(beforeStats.summary.checkout_count + 1);
+
+    const afterOrders = await getAdminOrders(
+      { villageId: demoGolokanId, pageSize: 100 },
+      { isDemo: true }
+    );
+    expect(afterOrders.total).toBe(beforeOrders.total + 1);
+
+    const createdOrder = afterOrders.orders.find(
+      (o) => o.customer_name === 'Ibu Regresi Checkout'
+    );
+    expect(createdOrder).toBeTruthy();
+    expect(createdOrder.items_count).toBe(5);
+    expect(afterOrders.orders.filter((o) => o.customer_name === 'Pelanggan WA')).toHaveLength(
+      beforeOrders.orders.filter((o) => o.customer_name === 'Pelanggan WA').length
+    );
+  });
+
+  it('calls order_logs.insert once (max 100) and orders.insert once (unclamped > 100) in Supabase checkout flow', async () => {
+    vi.resetModules();
+    const orderLogsInserts = [];
+    const ordersInserts = [];
+
+    vi.doMock('../../lib/supabase', () => ({
+      isDemoMode: () => false,
+      supabase: {
+        from: (table) => {
+          if (table === 'order_logs') {
+            return {
+              insert: (payload) => {
+                orderLogsInserts.push(payload);
+                return {
+                  select: () => ({
+                    single: async () => ({ data: { id: 'log-1' }, error: null }),
+                  }),
+                };
+              },
+            };
+          }
+          if (table === 'orders') {
+            return {
+              insert: (payload) => {
+                ordersInserts.push(payload);
+                return {
+                  select: () => ({
+                    single: async () => ({ data: { id: 'ord-1', ...payload }, error: null }),
+                  }),
+                };
+              },
+            };
+          }
+          throw new Error(`Unexpected table: ${table}`);
+        },
+      },
+    }));
+
+    try {
+      const { submitCheckoutOrder: submitFresh } = await import('./checkoutSubmit');
+      const result = submitFresh({
+        village: SAMPLE_VILLAGE,
+        items: [{ productId: 'p-bulk', name: 'Air Mineral', qty: 120, price: 3000, unit: 'botol' }],
+        buyer: {
+          name: 'Pak Haji',
+          address: 'Balai Desa',
+          deliveryMethod: 'Diantar',
+          paymentMethod: 'COD',
+        },
+        onOpenWa: vi.fn(() => ({ method: 'window.open' })),
+      });
+
+      await new Promise((resolve) => setTimeout(resolve, 25));
+
+      expect(result.totalItems).toBe(120);
+      expect(orderLogsInserts).toHaveLength(1);
+      expect(orderLogsInserts[0].items_count).toBe(100);
+      expect(ordersInserts).toHaveLength(1);
+      expect(ordersInserts[0].items_count).toBe(120);
+    } finally {
+      vi.doUnmock('../../lib/supabase');
+      vi.resetModules();
+    }
+  });
+
+  it('computes order pricing and renders Ongkir + Total Akhir in CheckoutOrderSummary (F2-03)', () => {
+    const village = {
+      ...SAMPLE_VILLAGE,
+      delivery_fee: 5000,
+      free_delivery_min: 50000,
+    };
+    const smallItems = [{ productId: 'p-minyak', name: 'Minyak Goreng', unit: 'pouch', price: 35000, qty: 1 }];
+
+    const diantarBelowMin = computeOrderPricing({
+      items: smallItems,
+      deliveryMethod: 'Diantar',
+      village,
+    });
+    expect(diantarBelowMin).toEqual({
+      itemsTotal: 35000,
+      deliveryFee: 5000,
+      grandTotal: 40000,
+      isFreeDelivery: false,
+      isPickup: false,
+    });
+
+    const pickupBelowMin = computeOrderPricing({
+      items: smallItems,
+      deliveryMethod: 'Ambil di Koperasi',
+      village,
+    });
+    expect(pickupBelowMin).toEqual({
+      itemsTotal: 35000,
+      deliveryFee: 0,
+      grandTotal: 35000,
+      isFreeDelivery: true,
+      isPickup: true,
+    });
+
+    const diantarAboveMin = computeOrderPricing({
+      items: SAMPLE_ITEMS,
+      deliveryMethod: 'Diantar',
+      village,
+    });
+    expect(diantarAboveMin).toEqual({
+      itemsTotal: 159500,
+      deliveryFee: 0,
+      grandTotal: 159500,
+      isFreeDelivery: true,
+      isPickup: false,
+    });
+
+    const feeSummaryHtml = renderToStaticMarkup(
+      <CheckoutOrderSummary
+        items={smallItems}
+        village={village}
+        deliveryMethod="Diantar"
+      />
+    );
+    expect(feeSummaryHtml).toContain('Subtotal');
+    expect(feeSummaryHtml).toContain('Ongkir');
+    expect(feeSummaryHtml).toContain('Rp 5.000');
+    expect(feeSummaryHtml).toContain('Total Akhir');
+    expect(feeSummaryHtml).toContain('Rp 40.000');
+
+    const freeSummaryHtml = renderToStaticMarkup(
+      <CheckoutOrderSummary
+        items={smallItems}
+        village={village}
+        deliveryMethod="Ambil di Koperasi"
+      />
+    );
+    expect(freeSummaryHtml).toContain('Ongkir');
+    expect(freeSummaryHtml).toContain('(Gratis)');
+    expect(freeSummaryHtml).toContain('Rp 0');
+    expect(freeSummaryHtml).toContain('Rp 35.000');
+  });
+
+  it('shows Tutup Sementara notice with note even during opening hours (F2-03)', () => {
+    const htmlWithNote = renderToStaticMarkup(
+      <CheckoutClosedNotice
+        village={{
+          ...SAMPLE_VILLAGE,
+          is_temp_closed: true,
+          temp_close_note: 'Rapat pengurus koperasi',
+        }}
+        now="10:00"
+      />
+    );
+    expect(htmlWithNote).toContain('Tutup Sementara: Rapat pengurus koperasi');
+
+    const htmlNoNote = renderToStaticMarkup(
+      <CheckoutClosedNotice
+        village={{
+          ...SAMPLE_VILLAGE,
+          is_temp_closed: true,
+          temp_close_note: null,
+        }}
+        now="10:00"
+      />
+    );
+    expect(htmlNoNote).toContain('Koperasi tutup sementara.');
+  });
+
+  it('includes delivery fee in submitCheckoutOrder WA message and total (F2-03)', async () => {
+    resetDemoAdminData();
+    const demoGolokanId = SAMPLE_VILLAGE.id;
+    const beforeOrders = await getAdminOrders(
+      { villageId: demoGolokanId, pageSize: 100 },
+      { isDemo: true }
+    );
+
+    const mockOpenWa = vi.fn(() => ({ method: 'window.open' }));
+    const result = submitCheckoutOrder({
+      village: {
+        ...SAMPLE_VILLAGE,
+        delivery_fee: 5000,
+        free_delivery_min: 100000,
+      },
+      items: [
+        {
+          productId: 'demo-p-1',
+          name: 'Beras 2kg',
+          unit: 'kantong',
+          price: 30000,
+          qty: 1,
+        },
+      ],
+      buyer: {
+        name: 'Ibu Ongkir Test',
+        address: 'RT 02 RW 01',
+        deliveryMethod: 'Diantar',
+        paymentMethod: 'COD',
+      },
+      now: '2026-11-15T10:00:00+07:00',
+      onRecordOrderLog: (payload) => recordOrderLog(payload, { isDemo: true }),
+      onCreateOrder: (payload) => createOrder(payload, { isDemo: true }),
+      onOpenWa: mockOpenWa,
+    });
+
+    expect(result.deliveryFee).toBe(5000);
+    expect(result.grandTotal).toBe(35000);
+    expect(result.message).toContain('Ongkir');
+    expect(result.message).toContain('Rp 5.000');
+    expect(result.message).toContain('Total Akhir');
+    expect(result.message).toContain('Rp 35.000');
+
+    await new Promise((resolve) => setTimeout(resolve, 25));
+
+    const afterOrders = await getAdminOrders(
+      { villageId: demoGolokanId, pageSize: 100 },
+      { isDemo: true }
+    );
+    const created = afterOrders.orders.find(
+      (o) => o.customer_name === 'Ibu Ongkir Test'
+    );
+    expect(created).toBeTruthy();
+    expect(created.total).toBe(35000);
+    expect(afterOrders.total).toBe(beforeOrders.total + 1);
+  });
+
+  it('enforces public stock_qty ceiling in revalidateCartItems, getAvailableStockLimit, and QtyStepper (F2-03)', () => {
+    expect(
+      getAvailableStockLimit({
+        track_stock: true,
+        stock_status: 'ready',
+        stock_qty: 3,
+      })
+    ).toBe(3);
+
+    expect(
+      getAvailableStockLimit({
+        track_stock: true,
+        stock_status: 'pre-order',
+        stock_qty: 0,
+      })
+    ).toBe(Infinity);
+
+    expect(
+      getAvailableStockLimit({
+        track_stock: false,
+        stock_status: 'ready',
+        stock_qty: 0,
+      })
+    ).toBe(Infinity);
+
+    const revalidated = revalidateCartItems(
+      [
+        { productId: 'p-tracked', name: 'Gula', unit: 'kg', price: 16000, qty: 5 },
+        { productId: 'p-empty', name: 'Telur', unit: 'kg', price: 28000, qty: 2 },
+        { productId: 'p-po', name: 'Parcel', unit: 'paket', price: 90000, qty: 4 },
+      ],
+      [
+        { id: 'p-tracked', name: 'Gula', unit: 'kg', price: 16000, track_stock: true, stock_qty: 2, stock_status: 'ready' },
+        { id: 'p-empty', name: 'Telur', unit: 'kg', price: 28000, track_stock: true, stock_qty: 0, stock_status: 'habis' },
+        { id: 'p-po', name: 'Parcel', unit: 'paket', price: 90000, track_stock: true, stock_qty: 0, stock_status: 'pre-order' },
+      ]
+    );
+
+    expect(revalidated.items).toHaveLength(2);
+    expect(revalidated.items[0].qty).toBe(2);
+    expect(revalidated.items[1].qty).toBe(4);
+    expect(revalidated.qtyAdjustedCount).toBe(1);
+    expect(revalidated.removedCount).toBe(1);
+    expect(revalidated.notice).toContain('stok');
+
+    const stepperAtLimitHtml = renderToStaticMarkup(
+      <QtyStepper
+        qty={3}
+        incrementDisabled
+        onIncrement={() => {}}
+        onDecrement={() => {}}
+      />
+    );
+    expect(stepperAtLimitHtml).toMatch(
+      /(?=[^>]*aria-label="Tambah produk")(?=[^>]*disabled="")/
+    );
   });
 });
 

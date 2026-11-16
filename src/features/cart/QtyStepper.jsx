@@ -6,6 +6,7 @@ export function QtyStepper({
   onDecrement,
   onIncrement,
   disabled = false,
+  incrementDisabled = false,
   fullWidth = false,
   className = '',
 }) {
@@ -34,7 +35,7 @@ export function QtyStepper({
 
       <button
         type="button"
-        disabled={disabled}
+        disabled={disabled || incrementDisabled}
         onClick={onIncrement}
         aria-label={`Tambah ${name}`}
         className="inline-flex h-11 min-h-11 w-11 min-w-11 shrink-0 items-center justify-center text-base font-bold text-primary-700 transition-colors hover:bg-primary-50 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary-600 outline-none disabled:pointer-events-none disabled:opacity-50 cursor-pointer select-none"

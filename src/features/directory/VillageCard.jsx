@@ -21,7 +21,11 @@ export function VillageCard({ village, now, onSelect, className = '' }) {
   const storeStatus = getStoreStatus(
     village.opening_hour,
     village.closing_hour,
-    now
+    now,
+    {
+      isTempClosed: village.is_temp_closed,
+      tempCloseNote: village.temp_close_note,
+    }
   );
   const productCount = Number(village.product_count ?? 0);
 

@@ -24,12 +24,19 @@ export function StoreHeader({ village, now }) {
   const storeStatus = getStoreStatus(
     village.opening_hour,
     village.closing_hour,
-    now
+    now,
+    {
+      isTempClosed: village.is_temp_closed,
+      tempCloseNote: village.temp_close_note,
+    }
   );
 
+  const deliveryFee = Number(village.delivery_fee ?? 0);
+  const hasDeliveryFee = Number.isFinite(deliveryFee) && deliveryFee > 0;
   const freeDeliveryMin = Number(village.free_delivery_min ?? 0);
   const hasFreeDelivery = Number.isFinite(freeDeliveryMin) && freeDeliveryMin > 0;
   const deliveryNote = String(village.delivery_note ?? '').trim();
+  const hasDeliveryMeta = hasDeliveryFee || hasFreeDelivery || Boolean(deliveryNote);
 
   const waHref = village.whatsapp_number
     ? buildWaUrl(
@@ -78,8 +85,32 @@ export function StoreHeader({ village, now }) {
             </Badge>
           </div>
 
-          {(hasFreeDelivery || deliveryNote) && (
+          {storeStatus.isTempClosed && storeStatus.tempCloseNote && (
+            <p
+              role="status"
+              title={storeStatus.tempCloseNote}
+              className="truncate rounded-md border border-warn-700/25 bg-warn-50 px-2.5 py-1 text-xs font-medium text-warn-700"
+            >
+              {storeStatus.tempCloseNote}
+            </p>
+          )}
+
+          {hasDeliveryMeta && (
             <div className="flex min-w-0 flex-col gap-0.5 text-xs text-text-2 md:flex-row md:flex-wrap md:items-baseline md:gap-x-2 md:gap-y-0.5">
+              {hasDeliveryFee && (
+                <span className="shrink-0">
+                  Ongkir{' '}
+                  <Money
+                    value={deliveryFee}
+                    className="font-semibold text-text"
+                  />
+                </span>
+              )}
+              {hasDeliveryFee && (hasFreeDelivery || deliveryNote) && (
+                <span aria-hidden="true" className="hidden text-text-3 md:inline">
+                  ·
+                </span>
+              )}
               {hasFreeDelivery && (
                 <span className="shrink-0">
                   Gratis ongkir min.{' '}

@@ -11,13 +11,41 @@ import {
   swapCategoryOrder,
 } from './adminProductUtils';
 import { ProductFormSheet } from './ProductFormSheet';
+import { StockCardSheet } from './StockCardSheet';
 import {
+  AdminSettingsPage,
   buildVillageCatalogUrl,
   generateCatalogQrDataUrl,
 } from './AdminSettingsPage';
 import { AdminWilayahPage } from './AdminWilayahPage';
 import { AdminUnitsPage } from './AdminUnitsPage';
 import { AdminOrdersPage, OrderDetailsSheet, OrderFormSheet } from './AdminOrdersPage';
+import { AdminProductsPage } from './AdminProductsPage';
+import { AdminPosPage } from './AdminPosPage';
+import { PosReceiptModal } from './PosReceiptModal';
+import { CashShiftSheet } from './CashShiftSheet';
+import { AdminPurchaseOrdersPage } from './AdminPurchaseOrdersPage';
+import { PurchaseOrderFormPage } from './PurchaseOrderFormPage';
+import { PoReceiveSheet } from './PoReceiveSheet';
+import { SuppliersSheet } from './SuppliersSheet';
+import { AdminStockOpnamePage } from './AdminStockOpnamePage';
+import { StockOpnameWorkPage } from './StockOpnameWorkPage';
+import { AdminReportsPage } from './AdminReportsPage';
+import { buildOperationalReportCsv } from '../lib/reportCsv';
+import { getJakartaTodayDateString, shiftIsoDate } from '../lib/inventory';
+import { buildPoMessage } from '../lib/whatsapp';
+import {
+  computePosLineTotals,
+  computePosCartSummary,
+  computeCashChange,
+  buildQuickCashSuggestions,
+  buildCashShiftSummary,
+  buildPosReceiptWaMessage,
+  loadHeldPosOrders,
+  saveHeldPosOrder,
+  removeHeldPosOrder,
+} from './posUtils';
+import { computeOrderItemsCount } from './adminOrderUtils';
 import { BarcodeScannerModal } from './BarcodeScannerModal';
 import { ChangePasswordModal } from './ChangePasswordModal';
 import {
@@ -32,10 +60,13 @@ import {
   createAdminCategory,
   updateAdminCategory,
   moveAdminCategory,
+  reorderAdminCategories,
   deleteAdminCategory,
   getAdminProducts,
   createAdminProduct,
   updateAdminProduct,
+  adjustProductStock,
+  getProductStockMovements,
   batchUpdateAdminProductPrices,
   deleteAdminProduct,
   uploadProductImage,
@@ -74,10 +105,43 @@ import {
   createOrder,
   getAdminOrders,
   updateAdminOrderStatus,
+  transitionOrderStatus,
+  createPosOrder,
+  getActiveCashShift,
+  listCashShifts,
+  openCashShift,
+  addCashDrawerLog,
+  getCashDrawerLogs,
+  closeCashShift,
   updateAdminOrder,
   deleteAdminOrder,
   ORDER_STATUSES,
   resetDemoOrders,
+  resetDemoCashShifts,
+  getAdminSuppliers,
+  createAdminSupplier,
+  updateAdminSupplier,
+  deleteAdminSupplier,
+  getAdminPurchaseOrders,
+  getAdminPurchaseOrderById,
+  createAdminPurchaseOrder,
+  updateAdminPurchaseOrder,
+  cancelAdminPurchaseOrder,
+  deleteAdminPurchaseOrder,
+  receivePurchaseOrder,
+  createDirectPurchase,
+  returnPurchaseOrderItems,
+  recordPoPayment,
+  resetDemoSuppliersAndPOs,
+  getAdminStockOpnames,
+  getAdminStockOpnameById,
+  createStockOpnameSession,
+  saveOpnameCounts,
+  finalizeStockOpname,
+  cancelStockOpnameSession,
+  deleteStockOpnameSession,
+  resetDemoStockOpnames,
+  getOperationalReport,
 } from '../lib/api';
 import {
   DEMO_VILLAGE_DIRECTORY,
@@ -3094,7 +3158,10 @@ describe('Admin: CRUD Transaksi / Orders (S14)', () => {
 
   it('supports deleteAdminOrder and restricts cross-tenant deletion', async () => {
     const list = await getAdminOrders({ villageId: GOLOKAN.id }, { isDemo: true });
-    const target = list.orders[list.orders.length - 1];
+    const target = [...list.orders]
+      .reverse()
+      .find((o) => o.status === 'pending' || o.status === 'processing');
+    expect(target).toBeTruthy();
 
     // Manager Sukorejo dilarang menghapus order Golokan
     await expect(
@@ -3615,4 +3682,2906 @@ describe('Admin: CRUD Transaksi / Orders (S14)', () => {
     });
   });
 });
+
+describe('F2-01 · Regresi Bug Fix Fase 1', () => {
+  beforeEach(() => {
+    resetDemoAdminData();
+  });
+
+  it('passes currentPage to Pagination across AdminProductsPage, AdminCategoriesPage, AdminUnitsPage, and totalItems/pageSize in AdminOrdersPage', () => {
+    const golokanAuthState = {
+      isLoading: false,
+      session: {
+        is_demo: true,
+        user: { id: ADMIN_GOLOKAN_ID, email: 'golokan@kdkmp-gresik.id' },
+      },
+      admin: {
+        user_id: ADMIN_GOLOKAN_ID,
+        role: 'village_admin',
+        village_id: GOLOKAN.id,
+      },
+      villages: [GOLOKAN],
+    };
+
+    const superAdminAuthState = {
+      isLoading: false,
+      session: {
+        is_demo: true,
+        user: { id: SUPER_ADMIN_USER_ID, email: 'superadmin@kdkmp-gresik.id' },
+      },
+      admin: { user_id: SUPER_ADMIN_USER_ID, role: 'super_admin' },
+      villages: [GOLOKAN],
+    };
+
+    const sampleProducts = Array.from({ length: 12 }, (_, i) => ({
+      id: `prod-reg-${i + 1}`,
+      village_id: GOLOKAN.id,
+      name: `Produk Regresi ${i + 1}`,
+      price: 10000 + i * 500,
+      unit: 'pcs',
+      stock_status: 'ready',
+      is_featured: false,
+    }));
+
+    // 1a. AdminProductsPage normal mode page 2
+    const prodP2Html = renderToStaticMarkup(
+      <MemoryRouter initialEntries={['/admin/produk']}>
+        <Routes>
+          <Route
+            path="/admin/*"
+            element={
+              <AdminApp
+                initialAuthState={golokanAuthState}
+                initialProducts={sampleProducts}
+                initialCategories={[]}
+                initialProductPage={2}
+              />
+            }
+          />
+        </Routes>
+      </MemoryRouter>
+    );
+    expect(prodP2Html).toContain('aria-current="page" aria-label="Halaman 2"');
+
+    // 1b. AdminProductsPage quickPriceMode page 2
+    const prodQuickP2Html = renderToStaticMarkup(
+      <MemoryRouter initialEntries={['/admin/produk']}>
+        <AuthProvider initialState={golokanAuthState}>
+          <AdminProductsPage
+            initialProducts={sampleProducts}
+            initialCategories={[]}
+            initialQuickPriceMode={true}
+            initialPage={2}
+          />
+        </AuthProvider>
+      </MemoryRouter>
+    );
+    expect(prodQuickP2Html).toContain('Harga Produk Regresi 12');
+    expect(prodQuickP2Html).toContain('aria-current="page" aria-label="Halaman 2"');
+
+    // 2. AdminCategoriesPage page 2
+    const sampleCategories = Array.from({ length: 12 }, (_, i) => ({
+      id: `cat-reg-${i + 1}`,
+      name: `Kategori Regresi ${i + 1}`,
+      sort_order: i + 1,
+    }));
+    const catP2Html = renderToStaticMarkup(
+      <MemoryRouter initialEntries={['/admin/kategori']}>
+        <Routes>
+          <Route
+            path="/admin/*"
+            element={
+              <AdminApp
+                initialAuthState={superAdminAuthState}
+                initialCategories={sampleCategories}
+                initialProducts={[]}
+                initialCategoryPage={2}
+              />
+            }
+          />
+        </Routes>
+      </MemoryRouter>
+    );
+    expect(catP2Html).toContain('aria-current="page" aria-label="Halaman 2"');
+
+    // 3. AdminUnitsPage page 2
+    const sampleUnits = Array.from({ length: 14 }, (_, i) => ({
+      id: `unit-reg-${i + 1}`,
+      name: `Satuan Regresi ${i + 1}`,
+      sort_order: i + 1,
+    }));
+    const unitP2Html = renderToStaticMarkup(
+      <MemoryRouter initialEntries={['/admin/satuan']}>
+        <Routes>
+          <Route
+            path="/admin/*"
+            element={
+              <AdminApp
+                initialAuthState={superAdminAuthState}
+                initialUnits={sampleUnits}
+                initialUnitPage={2}
+              />
+            }
+          />
+        </Routes>
+      </MemoryRouter>
+    );
+    expect(unitP2Html).toContain('aria-current="page" aria-label="Halaman 2"');
+
+    // 4. AdminOrdersPage page 2 includes totalItems & pageSize
+    const sampleOrders = Array.from({ length: 15 }, (_, i) => ({
+      id: `ord-reg-${i + 1}`,
+      order_number: `ORD-20261115-${String(i + 1).padStart(3, '0')}`,
+      village_id: GOLOKAN.id,
+      customer_name: `Pemesan ${i + 1}`,
+      delivery_method: 'Diantar',
+      payment_method: 'COD',
+      items_count: 2,
+      total: 50000,
+      status: 'pending',
+      created_at: '2026-11-15T08:00:00Z',
+    }));
+    const ordersP2Html = renderToStaticMarkup(
+      <MemoryRouter initialEntries={['/admin/transaksi']}>
+        <AdminOrdersPage initialOrders={sampleOrders} initialPage={2} />
+      </MemoryRouter>
+    );
+    expect(ordersP2Html).toContain('aria-current="page" aria-label="Halaman 2"');
+    expect(ordersP2Html).toContain('Menampilkan');
+    expect(ordersP2Html).toContain('>11<');
+    expect(ordersP2Html).toContain('>15<');
+    expect(ordersP2Html).toContain('dari');
+    expect(ordersP2Html).toContain('data');
+  });
+
+  it('supports super_admin global categories (villageId = null) in demo mode and updates Supabase categories by id without .eq(village_id)', async () => {
+    // 1. Demo mode global category creation & reorder with villageId = null
+    const createdGlobal = await createAdminCategory(
+      { villageId: null, name: 'Peralatan Rumah Tangga' },
+      { demo: true, isSuperAdmin: true, actorUserId: SUPER_ADMIN_USER_ID }
+    );
+    expect(createdGlobal.village_id).toBeNull();
+
+    const golokanCats = await getAdminCategories(GOLOKAN.id, {
+      demo: true,
+      actorUserId: ADMIN_GOLOKAN_ID,
+    });
+    const sukorejoCats = await getAdminCategories(SUKOREJO.id, {
+      demo: true,
+      actorUserId: ADMIN_SUKOREJO_ID,
+    });
+    expect(golokanCats.some((c) => c.id === createdGlobal.id)).toBe(true);
+    expect(sukorejoCats.some((c) => c.id === createdGlobal.id)).toBe(true);
+
+    const allBeforeReorder = await getAdminCategories(null, {
+      demo: true,
+      isSuperAdmin: true,
+      actorUserId: SUPER_ADMIN_USER_ID,
+    });
+    const reversedIds = [...allBeforeReorder].reverse().map((c) => c.id);
+    const reordered = await reorderAdminCategories(null, reversedIds, {
+      demo: true,
+      isSuperAdmin: true,
+      actorUserId: SUPER_ADMIN_USER_ID,
+    });
+    expect(reordered[0].id).toBe(reversedIds[0]);
+
+    // 2. Supabase branch: createAdminCategory inserts village_id: null, reorderAdminCategories never filters by village_id,
+    // updateAdminProduct selects barcode, and createOrder skips order_logs & does not clamp items_count > 100
+    vi.resetModules();
+    const categoryInserts = [];
+    const reorderUpdateFilters = [];
+    const productSelectClauses = [];
+    const orderLogsCalls = [];
+    const orderInserts = [];
+    const storedCats = [
+      { id: 'cat-1', village_id: null, name: 'Sembako', sort_order: 1, created_at: '2026-11-01T00:00:00Z' },
+      { id: 'cat-2', village_id: null, name: 'Minuman', sort_order: 2, created_at: '2026-11-01T00:00:00Z' },
+    ];
+
+    vi.doMock('../lib/supabase', () => ({
+      isDemoMode: () => false,
+      supabase: {
+        from: (table) => {
+          if (table === 'categories') {
+            return {
+              select: () => ({
+                order: () => ({
+                  order: async () => ({ data: [...storedCats], error: null }),
+                }),
+              }),
+              insert: (payload) => {
+                categoryInserts.push(payload);
+                const row = { id: 'cat-new', ...payload, created_at: '2026-11-15T00:00:00Z' };
+                storedCats.push(row);
+                return {
+                  select: () => ({
+                    single: async () => ({ data: row, error: null }),
+                  }),
+                };
+              },
+              update: (payload) => {
+                const filterCalls = [];
+                const chain = {
+                  eq: (col, val) => {
+                    filterCalls.push({ col, val });
+                    if (col === 'village_id') {
+                      return chain;
+                    }
+                    return Object.assign(Promise.resolve({ error: null }), { eq: chain.eq });
+                  },
+                };
+                reorderUpdateFilters.push({ payload, filterCalls });
+                return chain;
+              },
+            };
+          }
+          if (table === 'products') {
+            return {
+              update: (payload) => {
+                const chain = {
+                  eq: () => chain,
+                  select: (selectStr) => {
+                    productSelectClauses.push(selectStr);
+                    return {
+                      single: async () => ({
+                        data: {
+                          id: 'prod-sb-1',
+                          village_id: GOLOKAN.id,
+                          category_id: null,
+                          name: 'Produk Barcode',
+                          barcode: payload.barcode ?? '8991234567890',
+                          price: 15000,
+                          unit: 'pcs',
+                          stock_status: 'ready',
+                          categories: null,
+                          villages: { id: GOLOKAN.id, name: 'Golokan', business_name: 'KDKMP Desa Golokan' },
+                        },
+                        error: null,
+                      }),
+                    };
+                  },
+                };
+                return chain;
+              },
+            };
+          }
+          if (table === 'order_logs') {
+            orderLogsCalls.push(true);
+            return {
+              insert: () => ({
+                select: () => ({ single: async () => ({ data: { id: 'log-x' }, error: null }) }),
+              }),
+            };
+          }
+          if (table === 'orders') {
+            return {
+              insert: (payload) => {
+                orderInserts.push(payload);
+                return {
+                  select: () => ({
+                    single: async () => ({ data: { id: 'ord-sb-1', ...payload }, error: null }),
+                  }),
+                };
+              },
+            };
+          }
+          throw new Error(`Unexpected table: ${table}`);
+        },
+      },
+    }));
+
+    try {
+      const freshApi = await import('../lib/api');
+
+      const dbCat = await freshApi.createAdminCategory(
+        { villageId: null, name: 'Alat Tulis' },
+        { isSuperAdmin: true }
+      );
+      expect(categoryInserts).toHaveLength(1);
+      expect(categoryInserts[0].village_id).toBeNull();
+      expect(dbCat.name).toBe('Alat Tulis');
+
+      await freshApi.reorderAdminCategories(null, ['cat-2', 'cat-1'], {
+        isSuperAdmin: true,
+      });
+      expect(reorderUpdateFilters).toHaveLength(2);
+      for (const call of reorderUpdateFilters) {
+        expect(call.filterCalls.some((f) => f.col === 'village_id')).toBe(false);
+        expect(call.filterCalls.some((f) => f.col === 'id')).toBe(true);
+      }
+
+      const updatedProd = await freshApi.updateAdminProduct(
+        'prod-sb-1',
+        { barcode: '8998887776665' },
+        { villageId: GOLOKAN.id }
+      );
+      expect(productSelectClauses[0]).toContain('barcode');
+      expect(productSelectClauses[0]).toContain('villages(');
+      expect(updatedProd.barcode).toBe('8998887776665');
+
+      const createdOrder = await freshApi.createOrder({
+        villageId: GOLOKAN.id,
+        customerName: 'Pembeli Grosir',
+        items: [{ product_id: 'prod-sb-1', name: 'Beras', qty: 145, price: 70000, unit: 'sak' }],
+      });
+      expect(orderLogsCalls).toHaveLength(0);
+      expect(orderInserts).toHaveLength(1);
+      expect(orderInserts[0].items_count).toBe(145);
+      expect(createdOrder.items_count).toBe(145);
+    } finally {
+      vi.doUnmock('../lib/supabase');
+      vi.resetModules();
+    }
+  });
+
+  it('uses "Ambil di Koperasi" option in AdminOrderFormPage and enforces Super Admin read-only & terminal status locks on orders', async () => {
+    const formHtml = renderToStaticMarkup(
+      <MemoryRouter>
+        <OrderFormSheet
+          open={true}
+          order={null}
+          onClose={() => {}}
+          onSave={() => {}}
+          products={[]}
+          defaultVillageId={GOLOKAN.id}
+        />
+      </MemoryRouter>
+    );
+    expect(formHtml).toContain('value="Ambil di Koperasi">Ambil di Koperasi</option>');
+    expect(formHtml).not.toContain('value="Ambil Sendiri"');
+    expect(
+      computeOrderItemsCount([
+        { product_id: 'p1', qty: 3 },
+        { product_id: 'p2', qty: 105 },
+      ])
+    ).toBe(108);
+
+    // Enforce terminal status locks & super_admin read-only in demo orders (aligned with 0012_fix_orders_rls_and_locks.sql)
+    resetDemoOrders();
+    const allOrders = await getAdminOrders(
+      { villageId: GOLOKAN.id, isSuperAdmin: true, pageSize: 50 },
+      { isDemo: true }
+    );
+    const pendingOrder = allOrders.orders.find((o) => o.status === 'pending');
+    const completedOrder = allOrders.orders.find((o) => o.status === 'completed');
+    const cancelledOrder = allOrders.orders.find((o) => o.status === 'cancelled');
+
+    expect(pendingOrder).toBeTruthy();
+    expect(completedOrder).toBeTruthy();
+    expect(cancelledOrder).toBeTruthy();
+
+    await expect(
+      updateAdminOrderStatus(pendingOrder.id, 'processing', {
+        isDemo: true,
+        isSuperAdmin: true,
+        actorUserId: SUPER_ADMIN_USER_ID,
+      })
+    ).rejects.toThrow(/Akses ditolak/);
+
+    await expect(
+      updateAdminOrder(pendingOrder.id, { note: 'Edit terlarang' }, {
+        isDemo: true,
+        isSuperAdmin: true,
+        actorUserId: SUPER_ADMIN_USER_ID,
+      })
+    ).rejects.toThrow(/Akses ditolak/);
+
+    await expect(
+      deleteAdminOrder(pendingOrder.id, {
+        isDemo: true,
+        isSuperAdmin: true,
+        actorUserId: SUPER_ADMIN_USER_ID,
+      })
+    ).rejects.toThrow(/Akses ditolak/);
+
+    await expect(
+      updateAdminOrderStatus(completedOrder.id, 'pending', {
+        isDemo: true,
+        villageId: GOLOKAN.id,
+      })
+    ).rejects.toThrow(/selesai atau dibatalkan/i);
+
+    await expect(
+      updateAdminOrder(completedOrder.id, { note: 'Ubah completed' }, {
+        isDemo: true,
+        villageId: GOLOKAN.id,
+      })
+    ).rejects.toThrow(/selesai atau dibatalkan/i);
+
+    await expect(
+      deleteAdminOrder(completedOrder.id, {
+        isDemo: true,
+        villageId: GOLOKAN.id,
+      })
+    ).rejects.toThrow(/selesai atau dibatalkan/i);
+
+    await expect(
+      updateAdminOrderStatus(cancelledOrder.id, 'pending', {
+        isDemo: true,
+        villageId: GOLOKAN.id,
+      })
+    ).rejects.toThrow(/selesai atau dibatalkan/i);
+
+    await expect(
+      deleteAdminOrder(cancelledOrder.id, {
+        isDemo: true,
+        villageId: GOLOKAN.id,
+      })
+    ).rejects.toThrow(/selesai atau dibatalkan/i);
+  });
+});
+
+describe('Operasional Kondisi Koperasi & Manajemen Stok UI (F2-03)', () => {
+  beforeEach(() => {
+    resetDemoAdminData();
+  });
+
+  const GOLOKAN_VILLAGE = DEMO_VILLAGE_DIRECTORY.find(
+    (v) => v.slug === 'golokan'
+  );
+  const DEMO_GOLOKAN_ADMIN_ID = '00000000-0000-4000-9000-352509200800';
+  const GOLOKAN_MANAGER_AUTH = {
+    isLoading: false,
+    session: {
+      is_demo: true,
+      user: { id: DEMO_GOLOKAN_ADMIN_ID, email: 'golokan@demo.kdkmp.id' },
+    },
+    admin: {
+      id: DEMO_GOLOKAN_ADMIN_ID,
+      role: 'village_admin',
+      village_id: GOLOKAN_VILLAGE.id,
+      name: 'Admin Golokan',
+    },
+    villages: [GOLOKAN_VILLAGE],
+  };
+
+  it('renders Tutup Sementara switch, note input (max 120), Tarif Ongkir Dasar, and live StoreHeader preview in AdminSettingsPage', () => {
+    const html = renderToStaticMarkup(
+      <MemoryRouter initialEntries={['/admin/pengaturan']}>
+        <AuthProvider initialState={GOLOKAN_MANAGER_AUTH}>
+          <AdminSettingsPage
+            initialVillage={{
+              ...GOLOKAN_VILLAGE,
+              is_temp_closed: true,
+              temp_close_note: 'Sedang stok opname bulanan',
+              delivery_fee: 5000,
+              free_delivery_min: 100000,
+            }}
+            initialQrDataUrl="data:image/png;base64,iVBORw0KGgo="
+          />
+        </AuthProvider>
+      </MemoryRouter>
+    );
+
+    expect(html).toContain('Tutup Sementara');
+    expect(html).toContain('aria-label="Tutup Sementara"');
+    expect(html).toContain('Catatan Tutup Sementara');
+    expect(html).toContain('maxLength="120"');
+    expect(html).toContain('Sedang stok opname bulanan');
+    expect(html).toContain('Tarif Ongkir Dasar (Rp)');
+    expect(html).toContain('5.000');
+    // Live StoreHeader preview includes both status & delivery fee
+    expect(html).toContain('Ongkir');
+    expect(html).toContain('Rp 5.000');
+  });
+
+  it('persists is_temp_closed, temp_close_note, and delivery_fee via updateAdminVillageSettings', async () => {
+    const updated = await updateAdminVillageSettings(
+      GOLOKAN_VILLAGE.id,
+      {
+        business_name: GOLOKAN_VILLAGE.business_name,
+        whatsapp_number: '6281234567801',
+        opening_hour: '07:00',
+        closing_hour: '20:00',
+        is_temp_closed: true,
+        temp_close_note: 'Rapat pengurus desa',
+        delivery_fee: 6500,
+        free_delivery_min: 75000,
+      },
+      { isDemo: true, actorUserId: DEMO_GOLOKAN_ADMIN_ID }
+    );
+
+    expect(updated.is_temp_closed).toBe(true);
+    expect(updated.temp_close_note).toBe('Rapat pengurus desa');
+    expect(updated.delivery_fee).toBe(6500);
+    expect(updated.free_delivery_min).toBe(75000);
+
+    const catalog = await getVillageCatalog('sidayu', 'golokan', {
+      demo: true,
+      force: true,
+    });
+    expect(catalog.village.is_temp_closed).toBe(true);
+    expect(catalog.village.temp_close_note).toBe('Rapat pengurus desa');
+    expect(catalog.village.delivery_fee).toBe(6500);
+  });
+
+  it('renders HPP input, Margin Laba preview (<Money> + <Num>), and track_stock/qty/min inputs in ProductFormSheet', () => {
+    const html = renderToStaticMarkup(
+      <ProductFormSheet
+        open
+        onClose={() => {}}
+        villageId={GOLOKAN_VILLAGE.id}
+        isDemo
+        initialProduct={{
+          id: 'prod-margin-1',
+          village_id: GOLOKAN_VILLAGE.id,
+          name: 'Minyak Goreng 2L',
+          price: 40000,
+          cost_price: 32000,
+          unit: 'pouch',
+          stock_status: 'ready',
+          track_stock: true,
+          stock_qty: 12,
+          min_stock: 4,
+        }}
+      />
+    );
+
+    expect(html).toContain('Harga Beli / HPP (Rp)');
+    expect(html).toContain('Margin Laba');
+    expect(html).toContain('Rp 8.000');
+    expect(html).toMatch(/20([,.]0)?%/);
+    expect(html).toContain('Pantau Jumlah Stok');
+    expect(html).toContain('aria-label="Pantau Jumlah Stok"');
+    expect(html).toContain('Jumlah Stok');
+    expect(html).toContain('Stok Minimum');
+  });
+
+  it('supports Stok Menipis filter, stock qty badge, and Kartu Stok button on AdminProductsPage', () => {
+    const sampleProducts = [
+      {
+        id: 'p-low',
+        village_id: GOLOKAN_VILLAGE.id,
+        name: 'Gula Pasir Menipis',
+        price: 17500,
+        unit: 'kg',
+        stock_status: 'ready',
+        track_stock: true,
+        stock_qty: 3,
+        min_stock: 5,
+      },
+      {
+        id: 'p-ok',
+        village_id: GOLOKAN_VILLAGE.id,
+        name: 'Beras Stok Aman',
+        price: 72000,
+        unit: 'karung',
+        stock_status: 'ready',
+        track_stock: true,
+        stock_qty: 25,
+        min_stock: 5,
+      },
+      {
+        id: 'p-untracked',
+        village_id: GOLOKAN_VILLAGE.id,
+        name: 'Air Galon Tidak Dipantau',
+        price: 6000,
+        unit: 'galon',
+        stock_status: 'ready',
+        track_stock: false,
+        stock_qty: 0,
+        min_stock: 5,
+      },
+    ];
+
+    const allHtml = renderToStaticMarkup(
+      <MemoryRouter initialEntries={['/admin/produk']}>
+        <AuthProvider initialState={GOLOKAN_MANAGER_AUTH}>
+          <AdminProductsPage
+            initialProducts={sampleProducts}
+            initialCategories={[]}
+          />
+        </AuthProvider>
+      </MemoryRouter>
+    );
+
+    expect(allHtml).toContain('Stok Menipis');
+    expect(allHtml).toContain('value="low_stock"');
+    expect(allHtml).toContain('Gula Pasir Menipis');
+    expect(allHtml).toContain('Beras Stok Aman');
+    expect(allHtml).toContain('Air Galon Tidak Dipantau');
+    expect(allHtml).toContain('Kartu Stok');
+    // Tracked product shows Stok qty badge, no conflicting Saklar stok toggle
+    expect(allHtml).toContain('Stok <span class="tabular-nums">3</span>');
+    expect(allHtml).not.toContain('Saklar stok Gula Pasir Menipis');
+    // Untracked product keeps Saklar stok toggle
+    expect(allHtml).toContain('Saklar stok Air Galon Tidak Dipantau');
+
+    const lowOnlyHtml = renderToStaticMarkup(
+      <MemoryRouter initialEntries={['/admin/produk']}>
+        <AuthProvider initialState={GOLOKAN_MANAGER_AUTH}>
+          <AdminProductsPage
+            initialProducts={sampleProducts}
+            initialCategories={[]}
+            initialStockFilter="low_stock"
+          />
+        </AuthProvider>
+      </MemoryRouter>
+    );
+
+    expect(lowOnlyHtml).toContain('Gula Pasir Menipis');
+    expect(lowOnlyHtml).not.toContain('Beras Stok Aman');
+    expect(lowOnlyHtml).not.toContain('Air Galon Tidak Dipantau');
+  });
+
+  it('renders StockCardSheet controls + movement history (and hides controls in readOnly) and persists adjustProductStock', async () => {
+    const product = {
+      id: 'prod-card-1',
+      village_id: GOLOKAN_VILLAGE.id,
+      name: 'Gula Pasir 1kg',
+      unit: 'kg',
+      stock_status: 'ready',
+      track_stock: true,
+      stock_qty: 4,
+      min_stock: 5,
+    };
+    const movements = [
+      {
+        id: 'mov-1',
+        product_id: 'prod-card-1',
+        movement_type: 'po_receive',
+        qty_before: 0,
+        qty_delta: 6,
+        qty_after: 6,
+        unit_cost: 14000,
+        note: 'Terima dari distributor',
+        created_at: '2026-11-15T08:30:00+07:00',
+      },
+      {
+        id: 'mov-2',
+        product_id: 'prod-card-1',
+        movement_type: 'sale_pos',
+        qty_before: 6,
+        qty_delta: -2,
+        qty_after: 4,
+        unit_cost: 14000,
+        note: 'Penjualan kasir',
+        created_at: '2026-11-15T09:15:00+07:00',
+      },
+    ];
+
+    const editableHtml = renderToStaticMarkup(
+      <StockCardSheet
+        open
+        onClose={() => {}}
+        product={product}
+        villageId={GOLOKAN_VILLAGE.id}
+        isDemo
+        initialMovements={movements}
+      />
+    );
+
+    expect(editableHtml).toContain('Kartu Stok');
+    expect(editableHtml).toContain('Gula Pasir 1kg');
+    expect(editableHtml).toContain('Stok Menipis');
+    expect(editableHtml).toContain('Koreksi Non-Pembelian');
+    expect(editableHtml).toContain('aria-label="Kurangi 1 stok"');
+    expect(editableHtml).toContain('aria-label="Tambah 5 stok"');
+    expect(editableHtml).toContain('Simpan Koreksi');
+    expect(editableHtml).toContain('Terima PO');
+    expect(editableHtml).toContain('Penjualan');
+    expect(editableHtml).toContain('Rp 14.000');
+    expect(editableHtml).toContain('15/11/2026');
+
+    const readOnlyHtml = renderToStaticMarkup(
+      <StockCardSheet
+        open
+        onClose={() => {}}
+        product={product}
+        villageId={GOLOKAN_VILLAGE.id}
+        isDemo
+        readOnly
+        initialMovements={movements}
+      />
+    );
+
+    expect(readOnlyHtml).not.toContain('Koreksi Non-Pembelian');
+    expect(readOnlyHtml).not.toContain('Simpan Koreksi');
+    expect(readOnlyHtml).toContain('Terima PO');
+
+    const demoProds = await getAdminProducts(GOLOKAN_VILLAGE.id, {
+      isDemo: true,
+    });
+    const firstProd = demoProds[0];
+    await updateAdminProduct(
+      firstProd.id,
+      { track_stock: true, min_stock: 5 },
+      {
+        villageId: GOLOKAN_VILLAGE.id,
+        isDemo: true,
+        actorUserId: DEMO_GOLOKAN_ADMIN_ID,
+      }
+    );
+
+    const zeroed = await adjustProductStock(
+      firstProd.id,
+      0,
+      'Kosongkan stok uji',
+      {
+        villageId: GOLOKAN_VILLAGE.id,
+        isDemo: true,
+        actorUserId: DEMO_GOLOKAN_ADMIN_ID,
+      }
+    );
+    expect(zeroed.product.stock_qty).toBe(0);
+    expect(zeroed.product.stock_status).toBe('habis');
+    expect(zeroed.movement.movement_type).toBe('manual_adjust');
+
+    const restocked = await adjustProductStock(
+      firstProd.id,
+      10,
+      'Restok uji F2-03',
+      {
+        villageId: GOLOKAN_VILLAGE.id,
+        isDemo: true,
+        actorUserId: DEMO_GOLOKAN_ADMIN_ID,
+      }
+    );
+    expect(restocked.product.stock_qty).toBe(10);
+    expect(restocked.product.stock_status).toBe('ready');
+
+    const history = await getProductStockMovements(firstProd.id, 10, {
+      villageId: GOLOKAN_VILLAGE.id,
+      isDemo: true,
+    });
+    expect(history.length).toBeGreaterThanOrEqual(2);
+    expect(history[0].note).toBe('Restok uji F2-03');
+  });
+});
+
+describe('POS Kasir, Shift Opsional, Struk & Atomic Order Transition (F2-04)', () => {
+  const F204_ADMIN_ID = '00000000-0000-4000-9000-352509200800';
+
+  beforeEach(() => {
+    resetDemoAdminData();
+    resetDemoCashShifts();
+    resetDemoOrders();
+  });
+
+  it('computes POS line totals, discounts, cash change, quick denominations, WA receipt, and localStorage holds', () => {
+    const line = computePosLineTotals({ qty: 2, price: 15000, discount_amount: 5000 });
+    expect(line).toEqual({
+      qty: 2,
+      price: 15000,
+      gross: 30000,
+      discount_amount: 5000,
+      line_total: 25000,
+    });
+
+    const summary = computePosCartSummary({
+      items: [
+        { qty: 2, price: 15000, discount_amount: 2000 },
+        { qty: 1, price: 20000, discount_amount: 0 },
+      ],
+      orderDiscount: 3000,
+      deliveryFee: 5000,
+    });
+    expect(summary).toEqual({
+      itemsCount: 3,
+      subtotal: 50000,
+      itemsDiscount: 2000,
+      orderDiscount: 3000,
+      discountTotal: 5000,
+      deliveryFee: 5000,
+      total: 50000,
+    });
+
+    const cashOk = computeCashChange({ total: 50000, cashTendered: 100000, paymentMethod: 'Tunai' });
+    expect(cashOk).toEqual({ isCash: true, valid: true, tendered: 100000, change: 50000, shortfall: 0 });
+
+    const cashShort = computeCashChange({ total: 50000, cashTendered: 20000, paymentMethod: 'Tunai' });
+    expect(cashShort).toEqual({ isCash: true, valid: false, tendered: 20000, change: 0, shortfall: 30000 });
+
+    const nonCash = computeCashChange({ total: 50000, cashTendered: null, paymentMethod: 'Transfer / QRIS' });
+    expect(nonCash).toEqual({ isCash: false, valid: true, tendered: null, change: 0, shortfall: 0 });
+
+    const suggestions = buildQuickCashSuggestions(37000);
+    expect(suggestions[0]).toBe(37000);
+    expect(suggestions).toContain(40000);
+    expect(suggestions).toContain(50000);
+    expect(suggestions).toContain(100000);
+
+    const receiptMsg = buildPosReceiptWaMessage({
+      village: { business_name: 'KDKMP Desa Golokan' },
+      order: {
+        order_number: 'POS-20261115-ABCD',
+        created_at: '2026-11-15T06:00:00.000Z',
+        customer_name: 'Ibu Aminah',
+        subtotal: 50000,
+        discount_amount: 5000,
+        delivery_fee: 0,
+        total: 45000,
+        payment_method: 'Tunai',
+        cash_tendered: 50000,
+        change_amount: 5000,
+        items: [{ name: 'Beras 5kg', qty: 1, price: 50000, discount_amount: 5000, unit: 'sak' }],
+      },
+    });
+    expect(receiptMsg).toContain('KDKMP Desa Golokan');
+    expect(receiptMsg).toContain('POS-20261115-ABCD');
+    expect(receiptMsg).toContain('Rp 45.000');
+    expect(receiptMsg).toContain('Kembali: Rp 5.000');
+    expect(receiptMsg).not.toMatch(/BUMDes|Toko/);
+
+    // Hold orders localStorage (skip silently when window absent in node env, verify safely when available)
+    const heldBefore = loadHeldPosOrders(GOLOKAN.id);
+    expect(Array.isArray(heldBefore)).toBe(true);
+    if (typeof window !== 'undefined' && window.localStorage) {
+      const saved = saveHeldPosOrder(GOLOKAN.id, {
+        id: 'hold-test-1',
+        label: 'Antrean 1',
+        items: [{ product_id: 'p1', qty: 2, price: 10000 }],
+      });
+      expect(saved.some((h) => h.id === 'hold-test-1')).toBe(true);
+      const afterRemove = removeHeldPosOrder(GOLOKAN.id, 'hold-test-1');
+      expect(afterRemove.some((h) => h.id === 'hold-test-1')).toBe(false);
+    }
+  });
+
+  it('creates POS orders with atomic stock deduction, HPP snapshot, optional shift link, and rejects insufficient stock/cash', async () => {
+    const prods = await getAdminProducts(GOLOKAN.id, { isDemo: true });
+    const tracked = prods[0];
+    const preOrderProd = prods.find((p) => p.stock_status === 'pre-order') || prods[1];
+
+    await updateAdminProduct(
+      tracked.id,
+      { track_stock: true, stock_qty: 5, min_stock: 1, cost_price: 58000, price: 72000 },
+      { villageId: GOLOKAN.id, isDemo: true, actorUserId: F204_ADMIN_ID }
+    );
+
+    // 1. Tolak jika stok kurang (minta 6 padahal tersedia 5)
+    await expect(
+      createPosOrder(
+        {
+          villageId: GOLOKAN.id,
+          items: [{ product_id: tracked.id, qty: 6, discount_amount: 0 }],
+          paymentMethod: 'Tunai',
+          cashTendered: 500000,
+        },
+        { isDemo: true, actorUserId: F204_ADMIN_ID }
+      )
+    ).rejects.toThrow(/tidak mencukupi/i);
+
+    // Stok tetap 5 setelah rollback/tolak
+    const prodsAfterReject = await getAdminProducts(GOLOKAN.id, { isDemo: true });
+    expect(prodsAfterReject.find((p) => p.id === tracked.id).stock_qty).toBe(5);
+
+    // 2. Tolak jika nominal tunai kurang
+    await expect(
+      createPosOrder(
+        {
+          villageId: GOLOKAN.id,
+          items: [{ product_id: tracked.id, qty: 2, discount_amount: 0 }],
+          paymentMethod: 'Tunai',
+          cashTendered: 100000,
+        },
+        { isDemo: true, actorUserId: F204_ADMIN_ID }
+      )
+    ).rejects.toThrow(/kurang/i);
+
+    // 3. Tolak super_admin
+    await expect(
+      createPosOrder(
+        {
+          villageId: GOLOKAN.id,
+          items: [{ product_id: tracked.id, qty: 1 }],
+          paymentMethod: 'Transfer / QRIS',
+        },
+        { isDemo: true, isSuperAdmin: true, actorUserId: SUPER_ADMIN_USER_ID }
+      )
+    ).rejects.toThrow(/Akses ditolak/i);
+
+    // 4. Transaksi POS valid TANPA shift (shift bersifat opsional) + HPP snapshot & diskon
+    const posNoShift = await createPosOrder(
+      {
+        villageId: GOLOKAN.id,
+        items: [
+          { product_id: tracked.id, qty: 2, discount_amount: 2000 },
+          { product_id: preOrderProd.id, qty: 1, discount_amount: 0 },
+        ],
+        discountAmount: 2000,
+        paymentMethod: 'Tunai',
+        cashTendered: 200000,
+      },
+      { isDemo: true, actorUserId: F204_ADMIN_ID }
+    );
+
+    const expectedTotal =
+      72000 * 2 - 2000 + Math.round(Number(preOrderProd.price || 0)) - 2000;
+    expect(posNoShift.channel).toBe('pos');
+    expect(posNoShift.shift_id).toBeNull();
+    expect(posNoShift.stock_deducted).toBe(true);
+    expect(posNoShift.payment_status).toBe('paid');
+    expect(posNoShift.discount_amount).toBe(4000);
+    expect(posNoShift.total).toBe(expectedTotal);
+    expect(posNoShift.change_amount).toBe(200000 - expectedTotal);
+    expect(posNoShift.items[0].cost_price).toBe(58000);
+    expect(posNoShift.cost_total).toBe(
+      58000 * 2 + Math.round(Number(preOrderProd.cost_price || 0))
+    );
+
+    // Stok terpotong & tercatat di stock_movements (sale_pos)
+    const afterDeduction = await getAdminProducts(GOLOKAN.id, { isDemo: true });
+    expect(afterDeduction.find((p) => p.id === tracked.id).stock_qty).toBe(3);
+
+    const movements = await getProductStockMovements(tracked.id, 10, {
+      villageId: GOLOKAN.id,
+      isDemo: true,
+    });
+    expect(movements[0].movement_type).toBe('sale_pos');
+    expect(movements[0].qty_before).toBe(5);
+    expect(movements[0].qty_delta).toBe(-2);
+    expect(movements[0].qty_after).toBe(3);
+  });
+
+  it('handles transitionOrderStatus atomic stock deduction/restoration and cash shift reconciliation', async () => {
+    const prods = await getAdminProducts(GOLOKAN.id, { isDemo: true });
+    const prod = prods[0];
+
+    await updateAdminProduct(
+      prod.id,
+      { track_stock: true, stock_qty: 10, price: 70000, cost_price: 55000 },
+      { villageId: GOLOKAN.id, isDemo: true, actorUserId: F204_ADMIN_ID }
+    );
+
+    // Buat order katalog WA berstatus pending (belum memotong stok)
+    const waOrder = await createOrder(
+      {
+        villageId: GOLOKAN.id,
+        customerName: 'Pak Hendra',
+        items: [{ product_id: prod.id, name: prod.name, qty: 3, price: 70000, unit: prod.unit }],
+        total: 210000,
+        status: 'pending',
+      },
+      { isDemo: true }
+    );
+    expect(waOrder.stock_deducted).toBe(false);
+    expect((await getAdminProducts(GOLOKAN.id, { isDemo: true })).find((p) => p.id === prod.id).stock_qty).toBe(10);
+
+    // pending -> processing memotong stok (10 -> 7)
+    const processingOrder = await transitionOrderStatus(waOrder.id, 'processing', {
+      isDemo: true,
+      villageId: GOLOKAN.id,
+      actorUserId: F204_ADMIN_ID,
+    });
+    expect(processingOrder.status).toBe('processing');
+    expect(processingOrder.stock_deducted).toBe(true);
+    expect((await getAdminProducts(GOLOKAN.id, { isDemo: true })).find((p) => p.id === prod.id).stock_qty).toBe(7);
+
+    // processing -> cancelled memulihkan stok (7 -> 10) + sale_cancel
+    const cancelledOrder = await transitionOrderStatus(waOrder.id, 'cancelled', {
+      isDemo: true,
+      villageId: GOLOKAN.id,
+      actorUserId: F204_ADMIN_ID,
+    });
+    expect(cancelledOrder.status).toBe('cancelled');
+    expect(cancelledOrder.stock_deducted).toBe(false);
+    expect((await getAdminProducts(GOLOKAN.id, { isDemo: true })).find((p) => p.id === prod.id).stock_qty).toBe(10);
+
+    const mvs = await getProductStockMovements(prod.id, 10, { villageId: GOLOKAN.id, isDemo: true });
+    expect(mvs[0].movement_type).toBe('sale_cancel');
+    expect(mvs[0].qty_delta).toBe(3);
+
+    // Terminal lock menolak perubahan status lanjutan
+    await expect(
+      transitionOrderStatus(waOrder.id, 'completed', {
+        isDemo: true,
+        villageId: GOLOKAN.id,
+        actorUserId: F204_ADMIN_ID,
+      })
+    ).rejects.toThrow(/tidak dapat diubah/i);
+
+    // Shift Kasir: buka -> mutasi laci -> POS tunai (kembalian) & QRIS -> tutup & selisih
+    const shift = await openCashShift(
+      { villageId: GOLOKAN.id, openingCash: 100000, note: 'Shift pagi' },
+      { isDemo: true, actorUserId: F204_ADMIN_ID }
+    );
+    expect(shift.status).toBe('open');
+    expect((await getActiveCashShift(GOLOKAN.id, { isDemo: true })).id).toBe(shift.id);
+
+    // Tolak buka shift kedua bersamaan
+    await expect(
+      openCashShift({ villageId: GOLOKAN.id, openingCash: 50000 }, { isDemo: true })
+    ).rejects.toThrow(/aktif/i);
+
+    await addCashDrawerLog(
+      { shiftId: shift.id, type: 'in', amount: 25000, category: 'kembalian', note: 'Receh' },
+      { isDemo: true, villageId: GOLOKAN.id, actorUserId: F204_ADMIN_ID }
+    );
+    await addCashDrawerLog(
+      { shiftId: shift.id, type: 'out', amount: 15000, category: 'operasional', note: 'Plastik' },
+      { isDemo: true, villageId: GOLOKAN.id, actorUserId: F204_ADMIN_ID }
+    );
+
+    const posCash = await createPosOrder(
+      {
+        villageId: GOLOKAN.id,
+        items: [{ product_id: prod.id, qty: 1 }],
+        paymentMethod: 'Tunai',
+        cashTendered: 100000,
+      },
+      { isDemo: true, actorUserId: F204_ADMIN_ID }
+    );
+    expect(posCash.shift_id).toBe(shift.id);
+
+    const posQris = await createPosOrder(
+      {
+        villageId: GOLOKAN.id,
+        items: [{ product_id: prod.id, qty: 1 }],
+        paymentMethod: 'Transfer / QRIS',
+      },
+      { isDemo: true, actorUserId: F204_ADMIN_ID }
+    );
+    expect(posQris.shift_id).toBe(shift.id);
+
+    // Expected cash = 100.000 (modal) + 70.000 (tunai bersih, QRIS tidak masuk laci) + 25.000 (in) - 15.000 (out) = 180.000
+    const shiftSummary = buildCashShiftSummary({
+      shift,
+      orders: [posCash, posQris],
+      drawerLogs: await getCashDrawerLogs({ shiftId: shift.id, villageId: GOLOKAN.id }, { isDemo: true }),
+    });
+    expect(shiftSummary.expectedCash).toBe(180000);
+
+    const closedShift = await closeCashShift(
+      { shiftId: shift.id, actualCash: 175000, note: 'Kurang receh' },
+      { isDemo: true, villageId: GOLOKAN.id, actorUserId: F204_ADMIN_ID }
+    );
+    expect(closedShift.status).toBe('closed');
+    expect(closedShift.expected_cash).toBe(180000);
+    expect(closedShift.actual_cash).toBe(175000);
+    expect(closedShift.diff_cash).toBe(-5000);
+    expect(await getActiveCashShift(GOLOKAN.id, { isDemo: true })).toBeNull();
+    expect((await listCashShifts({ villageId: GOLOKAN.id }, { isDemo: true })).length).toBe(1);
+  });
+
+  it('calls atomic Supabase RPCs when not in demo mode', async () => {
+    const rpcCalls = [];
+    vi.resetModules();
+    vi.doMock('../lib/supabase', () => ({
+      isDemoMode: () => false,
+      supabase: {
+        rpc: vi.fn(async (fnName, args) => {
+          rpcCalls.push({ fnName, args });
+          return { data: { id: 'rpc-ok', fn: fnName }, error: null };
+        }),
+      },
+    }));
+
+    try {
+      const liveApi = await import('../lib/api');
+      await liveApi.createPosOrder(
+        {
+          villageId: GOLOKAN.id,
+          items: [{ product_id: 'prod-1', qty: 2, discount_amount: 0 }],
+          paymentMethod: 'Tunai',
+          cashTendered: 50000,
+        },
+        { isDemo: false }
+      );
+      await liveApi.transitionOrderStatus('order-1', 'processing', { isDemo: false });
+      await liveApi.openCashShift({ villageId: GOLOKAN.id, openingCash: 100000 }, { isDemo: false });
+      await liveApi.addCashDrawerLog({ shiftId: 'shift-1', type: 'out', amount: 10000 }, { isDemo: false });
+      await liveApi.closeCashShift({ shiftId: 'shift-1', actualCash: 150000 }, { isDemo: false });
+
+      expect(rpcCalls.map((c) => c.fnName)).toEqual([
+        'create_pos_order',
+        'transition_order_status',
+        'open_cash_shift',
+        'add_cash_drawer_log',
+        'close_cash_shift',
+      ]);
+      expect(rpcCalls[0].args.p_village_id).toBe(GOLOKAN.id);
+      expect(rpcCalls[1].args).toEqual({ p_order_id: 'order-1', p_next_status: 'processing' });
+    } finally {
+      vi.doUnmock('../lib/supabase');
+      vi.resetModules();
+    }
+  });
+
+  it('renders AdminPosPage, PosReceiptModal, CashShiftSheet, and AdminLayout mobile drawer <= 5 items with >= 44px touch targets', () => {
+    const posProducts = [
+      {
+        id: 'p1',
+        name: 'Beras Pandan Wangi 5kg',
+        category_id: 'cat-sembako',
+        category_name: 'Sembako',
+        price: 72000,
+        unit: 'sak',
+        barcode: '8991234560001',
+        is_featured: true,
+        track_stock: true,
+        stock_qty: 12,
+        min_stock: 3,
+        stock_status: 'ready',
+      },
+      {
+        id: 'p2',
+        name: 'Minyak Goreng 2L',
+        category_id: 'cat-sembako',
+        category_name: 'Sembako',
+        price: 36000,
+        unit: 'botol',
+        barcode: '8991234560002',
+        is_featured: false,
+        track_stock: true,
+        stock_qty: 0,
+        min_stock: 2,
+        stock_status: 'habis',
+      },
+    ];
+
+    const posHtml = renderToStaticMarkup(
+      <MemoryRouter initialEntries={['/admin/pos']}>
+        <Routes>
+          <Route
+            path="/admin/*"
+            element={
+              <AdminApp
+                initialAuthState={{
+                  isLoading: false,
+                  session: {
+                    is_demo: true,
+                    user: { id: F204_ADMIN_ID, email: 'golokan@kdkmp-gresik.id' },
+                  },
+                  admin: {
+                    user_id: F204_ADMIN_ID,
+                    role: 'village_admin',
+                    village_id: GOLOKAN.id,
+                  },
+                  villages: [GOLOKAN],
+                }}
+                initialProducts={posProducts}
+                initialVillage={GOLOKAN}
+                initialPosShift={null}
+              />
+            }
+          />
+        </Routes>
+      </MemoryRouter>
+    );
+
+    expect(posHtml).toContain('Kasir (POS)');
+    expect(posHtml).toContain('aria-label="Cari produk atau scan barcode"');
+    expect(posHtml).toContain('aria-label="Scan barcode dengan kamera"');
+    expect(posHtml).toContain('aria-label="Filter kategori produk"');
+    expect(posHtml).toContain('Semua Kategori');
+    expect(posHtml).toContain('Beras Pandan Wangi 5kg');
+    expect(posHtml).toContain('Rp 72.000');
+    expect(posHtml).toContain('Keranjang POS kosong.');
+    expect(posHtml).toContain('Shift Kasir');
+    expect(posHtml).toContain('Ditahan');
+    expect(posHtml).toContain('Sembako');
+    expect(posHtml).toContain('Sembunyikan Habis');
+    expect(posHtml).toContain('aria-pressed="true"');
+    expect(posHtml).toContain('overflow-x-auto');
+    expect(posHtml).toContain('hidden lg:block');
+    // Produk habis tersembunyi di grid default dan produk unggulan tidak diduplikasi ke Produk Lainnya
+    expect(posHtml).not.toContain('Minyak Goreng 2L');
+    expect(posHtml).not.toContain('Produk Lainnya');
+
+    // Bottom nav mobile: maksimal 5 item (4 link utama + 1 tombol Lainnya)
+    const bottomNavMatch = posHtml.match(/<nav aria-label="Navigasi Bawah Admin"[\s\S]*?<\/nav>/);
+    expect(bottomNavMatch).toBeTruthy();
+    const bottomNavHtml = bottomNavMatch[0];
+    const bottomLinkCount = (bottomNavHtml.match(/<a /g) || []).length;
+    const bottomBtnCount = (bottomNavHtml.match(/<button /g) || []).length;
+    expect(bottomLinkCount + bottomBtnCount).toBe(5);
+    expect(bottomNavHtml).toContain('Lainnya');
+    expect(bottomNavHtml).toContain('min-h-11');
+
+    // Sidebar desktop memuat seluruh menu termasuk Pembelian (PO), Stock Opname, Laporan, Kategori, Pengaturan
+    expect(posHtml).toContain('Pembelian (PO)');
+    expect(posHtml).toContain('Stock Opname');
+    expect(posHtml).toContain('Laporan');
+    expect(posHtml).not.toMatch(/BUMDes|Toko/);
+
+    // Guard super_admin di /admin/pos
+    const blockedSuperPos = renderToStaticMarkup(
+      <MemoryRouter initialEntries={['/admin/pos']}>
+        <Routes>
+          <Route
+            path="/admin/*"
+            element={
+              <AdminApp
+                initialAuthState={{
+                  isLoading: false,
+                  session: {
+                    is_demo: true,
+                    user: { id: SUPER_ADMIN_USER_ID, email: 'superadmin@kdkmp-gresik.id' },
+                  },
+                  admin: { user_id: SUPER_ADMIN_USER_ID, role: 'super_admin', village_id: null },
+                  villages: [GOLOKAN],
+                }}
+              />
+            }
+          />
+        </Routes>
+      </MemoryRouter>
+    );
+    expect(blockedSuperPos).not.toContain('Keranjang POS kosong.');
+
+    // PosReceiptModal renders 58mm/80mm & formatted Money
+    const receiptHtml = renderToStaticMarkup(
+      <PosReceiptModal
+        open
+        onClose={() => {}}
+        village={GOLOKAN}
+        order={{
+          id: 'ord-pos-1',
+          order_number: 'POS-20261115-0001',
+          created_at: '2026-11-15T06:30:00.000Z',
+          customer_name: 'Pelanggan Umum',
+          subtotal: 72000,
+          discount_amount: 2000,
+          delivery_fee: 0,
+          total: 70000,
+          payment_method: 'Tunai',
+          cash_tendered: 100000,
+          change_amount: 30000,
+          items: [
+            {
+              product_id: 'p1',
+              name: 'Beras Pandan Wangi 5kg',
+              qty: 1,
+              price: 72000,
+              discount_amount: 2000,
+              unit: 'sak',
+            },
+          ],
+        }}
+      />
+    );
+    expect(receiptHtml).toContain('id="pos-receipt-printable"');
+    expect(receiptHtml).toContain('data-paper="58"');
+    expect(receiptHtml).toContain('58mm');
+    expect(receiptHtml).toContain('80mm');
+    expect(receiptHtml).toContain('POS-20261115-0001');
+    expect(receiptHtml).toContain('Rp 70.000');
+    expect(receiptHtml).toContain('Rp 30.000');
+    expect(receiptHtml).toContain('Cetak Struk');
+    expect(receiptHtml).toContain('Kirim ke WA');
+
+    // CashShiftSheet renders Buka Shift & active shift reconciliation views
+    const closedShiftSheetHtml = renderToStaticMarkup(
+      <CashShiftSheet
+        open
+        onClose={() => {}}
+        villageId={GOLOKAN.id}
+        activeShift={null}
+        initialHistory={[]}
+        initialDrawerLogs={[]}
+      />
+    );
+    expect(closedShiftSheetHtml).toContain('Buka Shift Kasir');
+    expect(closedShiftSheetHtml).toContain('Modal Awal Laci');
+
+    const openShiftSheetHtml = renderToStaticMarkup(
+      <CashShiftSheet
+        open
+        onClose={() => {}}
+        villageId={GOLOKAN.id}
+        activeShift={{
+          id: 'shift-ui-1',
+          village_id: GOLOKAN.id,
+          opened_at: '2026-11-15T01:00:00.000Z',
+          opening_cash: 100000,
+          status: 'open',
+        }}
+        orders={[
+          {
+            id: 'o1',
+            shift_id: 'shift-ui-1',
+            status: 'completed',
+            payment_status: 'paid',
+            payment_method: 'Tunai',
+            total: 70000,
+          },
+        ]}
+        initialHistory={[]}
+        initialDrawerLogs={[
+          {
+            id: 'dl-1',
+            shift_id: 'shift-ui-1',
+            type: 'in',
+            amount: 25000,
+            category: 'kembalian',
+            note: 'Uang receh',
+            created_at: '2026-11-15T01:10:00.000Z',
+          },
+        ]}
+      />
+    );
+    expect(openShiftSheetHtml).toContain('Shift Aktif');
+    expect(openShiftSheetHtml).toContain('Rp 195.000');
+    expect(openShiftSheetHtml).toContain('Kas Masuk / Keluar');
+    expect(openShiftSheetHtml).toContain('Tutup Shift');
+
+    // Standalone AdminPosPage renders cleanly, caps > 24 non-featured items, uses Select categories + mobile Cart Sheet
+    const largeCatalog = [
+      posProducts[0],
+      ...Array.from({ length: 28 }, (_, i) => ({
+        id: `extra-${i + 1}`,
+        name: `Barang Reguler ${i + 1}`,
+        category_id: 'cat-minuman',
+        category_name: 'Minuman',
+        price: 10000 + i * 500,
+        unit: 'pcs',
+        is_featured: false,
+        track_stock: true,
+        stock_qty: 10,
+        min_stock: 2,
+        stock_status: 'ready',
+      })),
+    ];
+
+    const standalonePosHtml = renderToStaticMarkup(
+      <MemoryRouter>
+        <AdminPosPage
+          defaultVillageId={GOLOKAN.id}
+          initialProducts={largeCatalog}
+          initialVillage={GOLOKAN}
+          initialShift={null}
+          initialCartItems={[
+            { product_id: 'p1', name: 'Beras Pandan Wangi 5kg', price: 72000, qty: 2, unit: 'sak', discount_amount: 0 },
+          ]}
+          initialCartSheetOpen
+        />
+      </MemoryRouter>
+    );
+    expect(standalonePosHtml).toContain('Beras Pandan Wangi 5kg');
+    expect(standalonePosHtml).toContain('Produk Lainnya');
+    expect(standalonePosHtml).toContain('Minuman');
+    expect(standalonePosHtml).toContain('Semua Kategori');
+    expect(standalonePosHtml).toContain('Barang Reguler 24');
+    expect(standalonePosHtml).not.toContain('Barang Reguler 25');
+    expect(standalonePosHtml).toContain('Tampilkan lebih banyak');
+    expect(standalonePosHtml).toContain('Buka Keranjang');
+    expect(standalonePosHtml).toContain('lg:max-h-80 lg:overflow-y-auto');
+    expect(standalonePosHtml).toContain('id="desktop-pos-order-discount"');
+    expect(standalonePosHtml).toContain('id="mobile-pos-order-discount"');
+    expect(standalonePosHtml).toContain('role="dialog"');
+    expect(standalonePosHtml).toContain('Rp 144.000');
+  });
+});
+
+describe('Supplier, Purchase Order & Moving Average HPP (F2-05)', () => {
+  const F205_ADMIN_ID = '00000000-0000-4000-9000-352509200800';
+
+  beforeEach(() => {
+    resetDemoAdminData();
+    resetDemoSuppliersAndPOs();
+  });
+
+  it('supports supplier CRUD with tenant isolation and super_admin read-only enforcement', async () => {
+    const initialList = await getAdminSuppliers(
+      { villageId: GOLOKAN.id },
+      { isDemo: true, actorUserId: F205_ADMIN_ID }
+    );
+    expect(initialList.length).toBeGreaterThanOrEqual(2);
+    expect(initialList.every((s) => s.village_id === GOLOKAN.id)).toBe(true);
+
+    // Reject invalid WA phone
+    await expect(
+      createAdminSupplier(
+        GOLOKAN.id,
+        { name: 'CV Test Invalid', phone: '123' },
+        { isDemo: true, actorUserId: F205_ADMIN_ID }
+      )
+    ).rejects.toThrow();
+
+    // Super admin is read-only
+    await expect(
+      createAdminSupplier(
+        GOLOKAN.id,
+        { name: 'CV Super Blocked', phone: '08123456789' },
+        { isDemo: true, isSuperAdmin: true, actorUserId: SUPER_ADMIN_USER_ID }
+      )
+    ).rejects.toThrow(/Super Admin/i);
+
+    const created = await createAdminSupplier(
+      GOLOKAN.id,
+      {
+        name: 'UD Makmur Jaya',
+        phone: '081223344556',
+        address: 'Jl. Pahlawan Sidayu',
+        payment_term_days: 14,
+        note: 'Supplier gula & tepung',
+        is_po_agrinas: true,
+      },
+      { isDemo: true, actorUserId: F205_ADMIN_ID }
+    );
+    expect(created.name).toBe('UD Makmur Jaya');
+    expect(created.payment_term_days).toBe(14);
+    expect(created.is_po_agrinas).toBe(true);
+
+    // Quick slide/switch toggle update for is_po_agrinas only
+    const toggledOff = await updateAdminSupplier(
+      created.id,
+      { is_po_agrinas: false },
+      { isDemo: true, villageId: GOLOKAN.id, actorUserId: F205_ADMIN_ID }
+    );
+    expect(toggledOff.is_po_agrinas).toBe(false);
+    expect(toggledOff.name).toBe('UD Makmur Jaya');
+
+    // Cross-village manager cannot edit another village's supplier
+    await expect(
+      updateAdminSupplier(
+        created.id,
+        { name: 'Dibajak' },
+        { isDemo: true, villageId: SUKOREJO.id }
+      )
+    ).rejects.toThrow(/Akses ditolak/i);
+
+    const updated = await updateAdminSupplier(
+      created.id,
+      { name: 'UD Makmur Sejahtera', payment_term_days: 21, isPOAgrinas: true },
+      { isDemo: true, villageId: GOLOKAN.id, actorUserId: F205_ADMIN_ID }
+    );
+    expect(updated.name).toBe('UD Makmur Sejahtera');
+    expect(updated.payment_term_days).toBe(21);
+    expect(updated.is_po_agrinas).toBe(true);
+
+    await deleteAdminSupplier(created.id, {
+      isDemo: true,
+      villageId: GOLOKAN.id,
+      actorUserId: F205_ADMIN_ID,
+    });
+    const afterDel = await getAdminSuppliers({ villageId: GOLOKAN.id }, { isDemo: true });
+    expect(afterDel.some((s) => s.id === created.id)).toBe(false);
+  });
+
+  it('runs PO draft -> ordered -> partial & full receive with exact Moving Average HPP, backdate, payment & return', async () => {
+    const products = getDemoAdminProductsByVillageId(GOLOKAN.id);
+    const pBeras = products[0]; // stock_qty=20, cost_price=64000
+    const pTelur = products[2]; // stock_qty=4, cost_price=24500
+    const suppliers = await getAdminSuppliers({ villageId: GOLOKAN.id }, { isDemo: true });
+    const sup = suppliers.find((s) => s.payment_term_days === 7);
+
+    // 1. Create Draft PO
+    const draftPo = await createAdminPurchaseOrder(
+      GOLOKAN.id,
+      {
+        supplier_id: sup.id,
+        purchase_date: '2026-11-10',
+        status: 'draft',
+        note: 'PO awal',
+        items: [
+          { product_id: pBeras.id, qty_ordered: 10, unit_cost: 70000 },
+          { product_id: pTelur.id, qty_ordered: 6, unit_cost: 26000 },
+        ],
+      },
+      { isDemo: true, actorUserId: F205_ADMIN_ID }
+    );
+    expect(draftPo.status).toBe('draft');
+    expect(draftPo.payment_status).toBe('unpaid');
+    expect(draftPo.due_date).toBe('2026-11-17');
+    expect(draftPo.total_amount).toBe(10 * 70000 + 6 * 26000);
+
+    // Build WA message helper check
+    const waText = buildPoMessage({
+      village: GOLOKAN,
+      po: draftPo,
+      supplier: sup,
+      items: draftPo.items,
+    });
+    expect(waText).toContain(draftPo.po_number);
+    expect(waText).toContain(pBeras.name);
+    expect(waText).toContain('Rp 856.000');
+
+    // Update draft -> ordered
+    const orderedPo = await updateAdminPurchaseOrder(
+      draftPo.id,
+      { status: 'ordered' },
+      { isDemo: true, villageId: GOLOKAN.id, actorUserId: F205_ADMIN_ID }
+    );
+    expect(orderedPo.status).toBe('ordered');
+    expect(orderedPo.ordered_at).toBeTruthy();
+
+    // Reject over-receive
+    await expect(
+      receivePurchaseOrder(
+        orderedPo.id,
+        [{ product_id: pBeras.id, qty_now: 11, unit_cost: 70000 }],
+        { purchaseDate: '2026-11-11' },
+        { isDemo: true, villageId: GOLOKAN.id, actorUserId: F205_ADMIN_ID }
+      )
+    ).rejects.toThrow(/melebihi/i);
+
+    // 2. Partial receive with backdated purchase_date (5 karung beras @ 70.000)
+    // Old stock=20 @ 64.000; new batch=5 @ 70.000
+    // Moving Avg = ROUND((20*64000 + 5*70000) / 25) = ROUND(1630000 / 25) = 65200
+    const partialPo = await receivePurchaseOrder(
+      orderedPo.id,
+      [{ product_id: pBeras.id, qty_now: 5, unit_cost: 70000 }],
+      { purchaseDate: '2026-11-12', note: 'Batch 1' },
+      { isDemo: true, villageId: GOLOKAN.id, actorUserId: F205_ADMIN_ID }
+    );
+    expect(partialPo.status).toBe('partial');
+    expect(partialPo.purchase_date).toBe('2026-11-12');
+    expect(partialPo.due_date).toBe('2026-11-19'); // shifted +7 days automatically from backdated date
+
+    const afterBatch1 = getDemoAdminProductsByVillageId(GOLOKAN.id);
+    const berasAfter1 = afterBatch1.find((p) => p.id === pBeras.id);
+    expect(berasAfter1.stock_qty).toBe(25);
+    expect(berasAfter1.cost_price).toBe(65200);
+
+    const movements1 = await getProductStockMovements(pBeras.id, { isDemo: true });
+    expect(movements1[0]).toMatchObject({
+      movement_type: 'po_receive',
+      qty_before: 20,
+      qty_delta: 5,
+      qty_after: 25,
+      unit_cost: 70000,
+    });
+
+    // 3. Receive remaining (5 beras @ 73.000 + 6 telur @ 26.000)
+    // Beras: old=25 @ 65.200; in=5 @ 73.000 => (1630000 + 365000) / 30 = 1995000 / 30 = 66500
+    // Telur: old=4 @ 24.500; in=6 @ 26.000 => (98000 + 156000) / 10 = 254000 / 10 = 25400
+    const receivedPo = await receivePurchaseOrder(
+      orderedPo.id,
+      [
+        { product_id: pBeras.id, qty_now: 5, unit_cost: 73000 },
+        { product_id: pTelur.id, qty_now: 6, unit_cost: 26000 },
+      ],
+      { purchaseDate: '2026-11-12', note: 'Batch 2' },
+      { isDemo: true, villageId: GOLOKAN.id, actorUserId: F205_ADMIN_ID }
+    );
+    expect(receivedPo.status).toBe('received');
+    expect(receivedPo.received_at).toBeTruthy();
+
+    const afterBatch2 = getDemoAdminProductsByVillageId(GOLOKAN.id);
+    expect(afterBatch2.find((p) => p.id === pBeras.id).stock_qty).toBe(30);
+    expect(afterBatch2.find((p) => p.id === pBeras.id).cost_price).toBe(66500);
+    expect(afterBatch2.find((p) => p.id === pTelur.id).stock_qty).toBe(10);
+    expect(afterBatch2.find((p) => p.id === pTelur.id).cost_price).toBe(25400);
+
+    // 4. Record partial payment then overpayment guard then full payment
+    const partialPayPo = await recordPoPayment(
+      receivedPo.id,
+      300000,
+      'Cicilan tahap 1',
+      { isDemo: true, villageId: GOLOKAN.id }
+    );
+    expect(partialPayPo.paid_amount).toBe(300000);
+    expect(partialPayPo.payment_status).toBe('partial');
+
+    await expect(
+      recordPoPayment(
+        receivedPo.id,
+        partialPayPo.total_amount + 1000,
+        'Kelebihan',
+        { isDemo: true, villageId: GOLOKAN.id }
+      )
+    ).rejects.toThrow(/melebihi/i);
+
+    // 5. Supplier return (2 karung beras) -> deducts stock, lowers bill, logs po_return
+    const preReturnTotal = partialPayPo.total_amount;
+    const berasItemUnitCost = partialPayPo.items.find((it) => it.product_id === pBeras.id).unit_cost;
+    const returnedPo = await returnPurchaseOrderItems(
+      receivedPo.id,
+      [{ product_id: pBeras.id, qty_return: 2 }],
+      'Karung sobek',
+      { isDemo: true, villageId: GOLOKAN.id, actorUserId: F205_ADMIN_ID }
+    );
+    expect(returnedPo.total_amount).toBe(preReturnTotal - 2 * berasItemUnitCost);
+    expect(getDemoAdminProductsByVillageId(GOLOKAN.id).find((p) => p.id === pBeras.id).stock_qty).toBe(28);
+
+    const movementsAfterReturn = await getProductStockMovements(pBeras.id, { isDemo: true });
+    expect(movementsAfterReturn[0]).toMatchObject({
+      movement_type: 'po_return',
+      qty_before: 30,
+      qty_delta: -2,
+      qty_after: 28,
+      note: 'Karung sobek',
+    });
+
+    // Reject returning more than received
+    await expect(
+      returnPurchaseOrderItems(
+        receivedPo.id,
+        [{ product_id: pBeras.id, qty_return: 9 }],
+        'Over return',
+        { isDemo: true, villageId: GOLOKAN.id }
+      )
+    ).rejects.toThrow(/melebihi/i);
+
+    // Pay exact remaining debt -> payment_status becomes paid
+    const remaining = returnedPo.total_amount - returnedPo.paid_amount;
+    const paidPo = await recordPoPayment(
+      receivedPo.id,
+      remaining,
+      'Pelunasan',
+      { isDemo: true, villageId: GOLOKAN.id }
+    );
+    expect(paidPo.payment_status).toBe('paid');
+    expect(paidPo.paid_amount).toBe(paidPo.total_amount);
+  });
+
+  it('creates 1-step Direct Cash Purchase (Pembelian Langsung), handles zero-stock HPP reset & draft delete', async () => {
+    const products = getDemoAdminProductsByVillageId(GOLOKAN.id);
+    const pMinyakHabis = products.find((p) => p.stock_qty === 0 && p.track_stock);
+    expect(pMinyakHabis).toBeTruthy();
+    expect(pMinyakHabis.stock_qty).toBe(0);
+
+    // Direct purchase on 0-stock product: Moving Avg sets cost_price directly to incoming unit_cost and restores stock_status='ready'
+    const directPo = await createDirectPurchase(
+      GOLOKAN.id,
+      {
+        supplierId: null,
+        purchaseDate: '2026-11-05',
+        note: 'Beli tunai di pasar grosir',
+        items: [{ product_id: pMinyakHabis.id, qty: 8, unit_cost: 32500 }],
+      },
+      { isDemo: true, actorUserId: F205_ADMIN_ID }
+    );
+    expect(directPo.status).toBe('received');
+    expect(directPo.payment_status).toBe('paid');
+    expect(directPo.purchase_date).toBe('2026-11-05');
+    expect(directPo.total_amount).toBe(8 * 32500);
+    expect(directPo.paid_amount).toBe(8 * 32500);
+
+    const updatedProd = getDemoAdminProductsByVillageId(GOLOKAN.id).find((p) => p.id === pMinyakHabis.id);
+    expect(updatedProd.stock_qty).toBe(8);
+    expect(updatedProd.cost_price).toBe(32500);
+    expect(updatedProd.stock_status).toBe('ready');
+
+    // Draft -> cancel -> delete flow
+    const draft = await createAdminPurchaseOrder(
+      GOLOKAN.id,
+      {
+        status: 'draft',
+        items: [{ product_id: pMinyakHabis.id, qty_ordered: 2, unit_cost: 32500 }],
+      },
+      { isDemo: true, actorUserId: F205_ADMIN_ID }
+    );
+    const cancelled = await cancelAdminPurchaseOrder(draft.id, { isDemo: true, villageId: GOLOKAN.id });
+    expect(cancelled.status).toBe('cancelled');
+    await deleteAdminPurchaseOrder(draft.id, { isDemo: true, villageId: GOLOKAN.id });
+    expect(await getAdminPurchaseOrderById(draft.id, { isDemo: true })).toBeNull();
+  });
+
+  it('renders /admin/pembelian, /admin/pembelian/tambah, /admin/pembelian/:poId, PoReceiveSheet, SuppliersSheet & product shortcuts', async () => {
+    const products = getDemoAdminProductsByVillageId(GOLOKAN.id);
+    const suppliers = await getAdminSuppliers({ villageId: GOLOKAN.id }, { isDemo: true });
+    const listRes = await getAdminPurchaseOrders({ villageId: GOLOKAN.id }, { isDemo: true });
+
+    // 1. Village admin /admin/pembelian route & overdue badge
+    const poListHtml = renderToStaticMarkup(
+      <MemoryRouter initialEntries={['/admin/pembelian']}>
+        <Routes>
+          <Route
+            path="/admin/*"
+            element={
+              <AdminApp
+                initialAuthState={{
+                  isLoading: false,
+                  session: { is_demo: true, user: { id: F205_ADMIN_ID, email: 'golokan@kdkmp-gresik.id' } },
+                  admin: { user_id: F205_ADMIN_ID, role: 'village_admin', village_id: GOLOKAN.id },
+                  villages: [GOLOKAN],
+                }}
+                initialPurchaseOrders={listRes.purchaseOrders}
+                initialSuppliers={suppliers}
+              />
+            }
+          />
+        </Routes>
+      </MemoryRouter>
+    );
+    expect(poListHtml).toContain('Pembelian &amp; PO');
+    expect(poListHtml).toContain('Data Supplier');
+    expect(poListHtml).toContain('Catat Pembelian');
+    expect(poListHtml).toContain('PO-20261106-DEMO01');
+    expect(poListHtml).toContain('UD Berkah Pangan Sidayu');
+    expect(poListHtml).toContain('Rp 320.000');
+    expect(poListHtml).toContain('Terlambat');
+    expect(poListHtml).toContain('Dipesan');
+    expect(poListHtml).toContain('Parsial');
+
+    // 2. Super Admin read-only /admin/pembelian and blocked /admin/pembelian/tambah
+    const saListHtml = renderToStaticMarkup(
+      <MemoryRouter initialEntries={['/admin/pembelian']}>
+        <Routes>
+          <Route
+            path="/admin/*"
+            element={
+              <AdminApp
+                initialAuthState={{
+                  isLoading: false,
+                  session: { is_demo: true, user: { id: SUPER_ADMIN_USER_ID, email: 'super@kdkmp-gresik.id' } },
+                  admin: { user_id: SUPER_ADMIN_USER_ID, role: 'super_admin', village_id: null },
+                  villages: [GOLOKAN, SUKOREJO],
+                }}
+                initialPurchaseOrders={listRes.purchaseOrders}
+                initialSuppliers={suppliers}
+              />
+            }
+          />
+        </Routes>
+      </MemoryRouter>
+    );
+    expect(saListHtml).toContain('Pembelian (PO)');
+    expect(saListHtml).toContain('Semua KDKMP');
+    expect(saListHtml).not.toContain('href="/admin/pembelian/tambah"');
+
+    const saCreateBlockedHtml = renderToStaticMarkup(
+      <MemoryRouter initialEntries={['/admin/pembelian/tambah']}>
+        <Routes>
+          <Route
+            path="/admin/*"
+            element={
+              <AdminApp
+                initialAuthState={{
+                  isLoading: false,
+                  session: { is_demo: true, user: { id: SUPER_ADMIN_USER_ID, email: 'super@kdkmp-gresik.id' } },
+                  admin: { user_id: SUPER_ADMIN_USER_ID, role: 'super_admin', village_id: null },
+                  villages: [GOLOKAN, SUKOREJO],
+                }}
+              />
+            }
+          />
+        </Routes>
+      </MemoryRouter>
+    );
+    expect(saCreateBlockedHtml).not.toContain('PO Bertahap');
+
+    // 3. Create PO form route & mode toggle + direct mode option
+    const createHtml = renderToStaticMarkup(
+      <MemoryRouter initialEntries={['/admin/pembelian/tambah?product=' + products[0].id]}>
+        <Routes>
+          <Route
+            path="/admin/*"
+            element={
+              <AdminApp
+                initialAuthState={{
+                  isLoading: false,
+                  session: { is_demo: true, user: { id: F205_ADMIN_ID, email: 'golokan@kdkmp-gresik.id' } },
+                  admin: { user_id: F205_ADMIN_ID, role: 'village_admin', village_id: GOLOKAN.id },
+                  villages: [GOLOKAN],
+                }}
+                initialProducts={products}
+                initialSuppliers={suppliers}
+              />
+            }
+          />
+        </Routes>
+      </MemoryRouter>
+    );
+    expect(createHtml).toContain('PO Bertahap');
+    expect(createHtml).toContain('Pembelian Langsung (Tunai)');
+    expect(createHtml).toContain('Tanggal Nota / Pembelian');
+    expect(createHtml).toContain('Scan Barcode');
+    expect(createHtml).toContain('Simpan Draft');
+    expect(createHtml).toContain('Pesan ke Supplier');
+    expect(createHtml).toContain(products[0].name);
+
+    // 4. PO detail route (received unpaid PO)
+    const samplePo =
+      listRes.purchaseOrders.find(
+        (p) => p.status === 'received' && p.payment_status === 'unpaid'
+      ) || listRes.purchaseOrders[0];
+    const detailHtml = renderToStaticMarkup(
+      <MemoryRouter initialEntries={[`/admin/pembelian/${samplePo.id}`]}>
+        <Routes>
+          <Route
+            path="/admin/*"
+            element={
+              <AdminApp
+                initialAuthState={{
+                  isLoading: false,
+                  session: { is_demo: true, user: { id: F205_ADMIN_ID, email: 'golokan@kdkmp-gresik.id' } },
+                  admin: { user_id: F205_ADMIN_ID, role: 'village_admin', village_id: GOLOKAN.id },
+                  villages: [GOLOKAN],
+                }}
+                initialPurchaseOrder={samplePo}
+                initialProducts={products}
+                initialSuppliers={suppliers}
+              />
+            }
+          />
+        </Routes>
+      </MemoryRouter>
+    );
+    expect(detailHtml).toContain(samplePo.po_number);
+    expect(detailHtml).toContain('Bayar Hutang');
+    expect(detailHtml).toContain('Retur Supplier');
+    expect(detailHtml).toContain('Kirim WA Supplier');
+
+    // 5. PoReceiveSheet & SuppliersSheet SSR
+    const orderedPo = listRes.purchaseOrders.find((p) => p.status === 'ordered');
+    const receiveSheetHtml = renderToStaticMarkup(
+      <PoReceiveSheet open onClose={() => {}} po={orderedPo} initialTab="receive" />
+    );
+    expect(receiveSheetHtml).toContain('Terima Barang');
+    expect(receiveSheetHtml).toContain('Tanggal Nota / Terima');
+    expect(receiveSheetHtml).toContain('HPP Lama:');
+    expect(receiveSheetHtml).toContain('HPP Baru:');
+    expect(receiveSheetHtml).toContain('Simpan Penerimaan');
+
+    const suppliersSheetHtml = renderToStaticMarkup(
+      <SuppliersSheet
+        open
+        onClose={() => {}}
+        villageId={GOLOKAN.id}
+        initialSuppliers={suppliers}
+      />
+    );
+    expect(suppliersSheetHtml).toContain('Data Supplier');
+    expect(suppliersSheetHtml).toContain('UD Berkah Pangan Sidayu');
+    expect(suppliersSheetHtml).toContain('CV Ternak Maju Gresik');
+    expect(suppliersSheetHtml).toContain('Tempo 7 hr');
+    expect(suppliersSheetHtml).toContain('Tambah Supplier');
+    expect(suppliersSheetHtml).toContain('PO Agrinas');
+    expect(suppliersSheetHtml).toContain('Supplier Lain');
+    expect(suppliersSheetHtml).toContain('role="switch"');
+    expect(suppliersSheetHtml).toContain('aria-label="PO Agrinas CV Ternak Maju Gresik"');
+    expect(suppliersSheetHtml).toContain('aria-label="PO Agrinas UD Berkah Pangan Sidayu"');
+    expect(suppliersSheetHtml).toContain('aria-checked="true"');
+    expect(suppliersSheetHtml).toContain('aria-checked="false"');
+
+    const suppliersFormHtml = renderToStaticMarkup(
+      <SuppliersSheet
+        open
+        defaultStartCreating
+        onClose={() => {}}
+        villageId={GOLOKAN.id}
+        initialSuppliers={suppliers}
+      />
+    );
+    expect(suppliersFormHtml).toContain('Supplier Baru');
+    expect(suppliersFormHtml).toContain('aria-label="PO Agrinas"');
+    expect(suppliersFormHtml).toContain('role="switch"');
+
+    const suppliersReadOnlyHtml = renderToStaticMarkup(
+      <SuppliersSheet
+        open
+        readOnly
+        onClose={() => {}}
+        villageId={GOLOKAN.id}
+        initialSuppliers={suppliers}
+      />
+    );
+    expect(suppliersReadOnlyHtml).toContain('PO Agrinas');
+    expect(suppliersReadOnlyHtml).toContain('Supplier Lain');
+    expect(suppliersReadOnlyHtml).not.toContain('role="switch"');
+
+    // 6. StockCardSheet & AdminProductsPage shortcuts
+    const stockSheetHtml = renderToStaticMarkup(
+      <StockCardSheet
+        open
+        onClose={() => {}}
+        product={products[0]}
+        villageId={GOLOKAN.id}
+        isDemo
+        initialMovements={[]}
+      />
+    );
+    expect(stockSheetHtml).toContain('Catat Pembelian');
+    expect(stockSheetHtml).toContain(`/admin/pembelian/tambah?product=${products[0].id}`);
+
+    const productsPageHtml = renderToStaticMarkup(
+      <MemoryRouter initialEntries={['/admin/produk']}>
+        <AuthProvider
+          initialState={{
+            isLoading: false,
+            session: { is_demo: true, user: { id: F205_ADMIN_ID } },
+            admin: { user_id: F205_ADMIN_ID, role: 'village_admin', village_id: GOLOKAN.id },
+            villages: [GOLOKAN],
+          }}
+        >
+          <AdminProductsPage initialProducts={products} initialCategories={[]} />
+        </AuthProvider>
+      </MemoryRouter>
+    );
+    expect(productsPageHtml).toContain('Catat Pembelian');
+    expect(productsPageHtml).toContain('href="/admin/pembelian/tambah"');
+
+    // 7. Standalone AdminPurchaseOrdersPage (empty state) & PurchaseOrderFormPage (direct mode)
+    const emptyPoListHtml = renderToStaticMarkup(
+      <MemoryRouter>
+        <AdminPurchaseOrdersPage initialPurchaseOrders={[]} initialSuppliers={[]} />
+      </MemoryRouter>
+    );
+    expect(emptyPoListHtml).toContain('Belum ada catatan pembelian atau PO.');
+
+    const directFormHtml = renderToStaticMarkup(
+      <MemoryRouter>
+        <PurchaseOrderFormPage
+          defaultVillageId={GOLOKAN.id}
+          initialMode="direct"
+          initialProducts={products}
+          initialSuppliers={suppliers}
+          initialPo={{
+            id: 'po-direct-draft',
+            po_number: 'PO-DRAFT-1',
+            village_id: GOLOKAN.id,
+            status: 'draft',
+            purchase_date: '2026-11-15',
+            items: [
+              {
+                id: 'poi-1',
+                product_id: products[0].id,
+                product_name: products[0].name,
+                product_unit: products[0].unit,
+                current_stock_qty: products[0].stock_qty,
+                current_cost_price: products[0].cost_price,
+                qty_ordered: 2,
+                unit_cost: 65000,
+              },
+            ],
+          }}
+        />
+      </MemoryRouter>
+    );
+    expect(directFormHtml).toContain('PO-DRAFT-1');
+    expect(directFormHtml).toContain('Batalkan PO');
+  });
+});
+
+describe('Stock Opname Multi-Tenant & Hitung Fisik (F2-06)', () => {
+  const F206_ADMIN_ID = '00000000-0000-4000-9000-352509200800';
+
+  beforeEach(() => {
+    resetDemoAdminData();
+  });
+
+  const makeManagerAuth = () => ({
+    isLoading: false,
+    session: {
+      is_demo: true,
+      user: { id: F206_ADMIN_ID, email: 'admin.golokan@kdkmp.id' },
+    },
+    admin: {
+      user_id: F206_ADMIN_ID,
+      role: 'village_admin',
+      village_id: GOLOKAN.id,
+      full_name: 'Manager Golokan',
+    },
+    villages: [GOLOKAN],
+    activeVillageId: GOLOKAN.id,
+  });
+
+  const makeSuperAuth = () => ({
+    isLoading: false,
+    session: {
+      is_demo: true,
+      user: { id: SUPER_ADMIN_USER_ID, email: 'superadmin@kdkmp.id' },
+    },
+    admin: {
+      user_id: SUPER_ADMIN_USER_ID,
+      role: 'super_admin',
+      village_id: null,
+      full_name: 'Super Admin Gresik',
+    },
+    villages: [GOLOKAN, SUKOREJO],
+    activeVillageId: GOLOKAN.id,
+  });
+
+  it('supports all 4 opname scope types (all, category, low_stock, selected) accurately', async () => {
+    const products = await getAdminProducts(GOLOKAN.id, {
+      isDemo: true,
+      actorUserId: F206_ADMIN_ID,
+    });
+    const categories = await getAdminCategories(GOLOKAN.id, {
+      isDemo: true,
+      actorUserId: F206_ADMIN_ID,
+    });
+
+    // 1. all
+    const allSession = await createStockOpnameSession(
+      GOLOKAN.id,
+      { scopeType: 'all', note: 'Opname penuh' },
+      { isDemo: true, actorUserId: F206_ADMIN_ID }
+    );
+    expect(allSession.status).toBe('draft');
+    expect(allSession.opname_number).toMatch(/^OPN-/);
+    expect(allSession.items).toHaveLength(products.length);
+    expect(allSession.items.every((it) => it.physical_qty === null)).toBe(true);
+
+    // 2. category
+    const targetCat = categories.find((c) => products.some((p) => p.category_id === c.id));
+    const expectedCatCount = products.filter((p) => p.category_id === targetCat.id).length;
+    const catSession = await createStockOpnameSession(
+      GOLOKAN.id,
+      { scopeType: 'category', categoryId: targetCat.id },
+      { isDemo: true, actorUserId: F206_ADMIN_ID }
+    );
+    expect(catSession.category_id).toBe(targetCat.id);
+    expect(catSession.items).toHaveLength(expectedCatCount);
+
+    // 3. low_stock
+    const lowSession = await createStockOpnameSession(
+      GOLOKAN.id,
+      { scopeType: 'low_stock' },
+      { isDemo: true, actorUserId: F206_ADMIN_ID }
+    );
+    expect(lowSession.scope_type).toBe('low_stock');
+    expect(lowSession.items.length).toBeGreaterThan(0);
+
+    // 4. selected (and validation on empty productIds)
+    await expect(
+      createStockOpnameSession(
+        GOLOKAN.id,
+        { scopeType: 'selected', productIds: [] },
+        { isDemo: true, actorUserId: F206_ADMIN_ID }
+      )
+    ).rejects.toThrow(/minimal 1 produk/i);
+
+    const picked = [products[0].id, products[1].id];
+    const selSession = await createStockOpnameSession(
+      GOLOKAN.id,
+      { scopeType: 'selected', productIds: picked },
+      { isDemo: true, actorUserId: F206_ADMIN_ID }
+    );
+    expect(selSession.items).toHaveLength(2);
+    expect(new Set(selSession.items.map((it) => it.product_id))).toEqual(new Set(picked));
+  });
+
+  it('saves draft counts, validates reasons & completeness, finalizes stock + opname ledger, and permanently locks session', async () => {
+    const products = await getAdminProducts(GOLOKAN.id, {
+      isDemo: true,
+      actorUserId: F206_ADMIN_ID,
+    });
+    const prodA = products[0];
+    const prodB = products[1];
+
+    // Pastikan stok awal terdefinisi jelas
+    await updateAdminProduct(
+      prodA.id,
+      { stock_qty: 10, cost_price: 50000, track_stock: true },
+      { demo: true, actorUserId: F206_ADMIN_ID }
+    );
+    await updateAdminProduct(
+      prodB.id,
+      { stock_qty: 5, cost_price: 20000, track_stock: true },
+      { demo: true, actorUserId: F206_ADMIN_ID }
+    );
+
+    const session = await createStockOpnameSession(
+      GOLOKAN.id,
+      { scopeType: 'selected', productIds: [prodA.id, prodB.id], note: 'Cek akhir pekan' },
+      { isDemo: true, actorUserId: F206_ADMIN_ID }
+    );
+
+    const itemA = session.items.find((it) => it.product_id === prodA.id);
+    const itemB = session.items.find((it) => it.product_id === prodB.id);
+
+    // Finalisasi sebelum semua dihitung harus ditolak
+    await saveOpnameCounts(
+      session.id,
+      [{ item_id: itemA.id, physical_qty: 8, reason: 'rusak', note: '2 rusak' }],
+      { isDemo: true, villageId: GOLOKAN.id, actorUserId: F206_ADMIN_ID }
+    );
+    await expect(
+      finalizeStockOpname(session.id, {
+        isDemo: true,
+        villageId: GOLOKAN.id,
+        actorUserId: F206_ADMIN_ID,
+      })
+    ).rejects.toThrow(/belum diisi jumlah fisiknya/i);
+
+    // Simpan prodB dengan selisih +2 tanpa alasan -> finalisasi harus ditolak
+    const draftMissingReason = await saveOpnameCounts(
+      session.id,
+      [{ item_id: itemB.id, physical_qty: 7, reason: 'none' }],
+      { isDemo: true, villageId: GOLOKAN.id, actorUserId: F206_ADMIN_ID }
+    );
+    expect(draftMissingReason.total_diff_qty).toBe(0); // -2 + 2 = 0
+    expect(draftMissingReason.total_diff_value).toBe(-2 * 50000 + 2 * 20000); // -60000
+
+    await expect(
+      finalizeStockOpname(session.id, {
+        isDemo: true,
+        villageId: GOLOKAN.id,
+        actorUserId: F206_ADMIN_ID,
+      })
+    ).rejects.toThrow(/Alasan selisih wajib dipilih/i);
+
+    // Lengkapi alasan & finalisasi
+    await saveOpnameCounts(
+      session.id,
+      [{ item_id: itemB.id, physical_qty: 7, reason: 'salah_input', note: 'Selisih hitung awal' }],
+      { isDemo: true, villageId: GOLOKAN.id, actorUserId: F206_ADMIN_ID }
+    );
+
+    const finalized = await finalizeStockOpname(session.id, {
+      isDemo: true,
+      villageId: GOLOKAN.id,
+      actorUserId: F206_ADMIN_ID,
+    });
+    expect(finalized.status).toBe('finalized');
+    expect(finalized.finalized_at).toBeTruthy();
+
+    // Stok produk terbarui = physical_qty
+    const updatedProducts = await getAdminProducts(GOLOKAN.id, {
+      isDemo: true,
+      actorUserId: F206_ADMIN_ID,
+    });
+    const afterA = updatedProducts.find((p) => p.id === prodA.id);
+    const afterB = updatedProducts.find((p) => p.id === prodB.id);
+    expect(afterA.stock_qty).toBe(8);
+    expect(afterB.stock_qty).toBe(7);
+
+    // Kartu stok mencatat movement_type === 'opname'
+    const movesA = await getProductStockMovements(prodA.id, 10, {
+      villageId: GOLOKAN.id,
+      isDemo: true,
+    });
+    expect(movesA[0].movement_type).toBe('opname');
+    expect(movesA[0].qty_before).toBe(10);
+    expect(movesA[0].qty_delta).toBe(-2);
+    expect(movesA[0].qty_after).toBe(8);
+    expect(movesA[0].ref_table).toBe('stock_opnames');
+    expect(movesA[0].ref_id).toBe(session.id);
+
+    const movesB = await getProductStockMovements(prodB.id, 10, {
+      villageId: GOLOKAN.id,
+      isDemo: true,
+    });
+    expect(movesB[0].movement_type).toBe('opname');
+    expect(movesB[0].qty_before).toBe(5);
+    expect(movesB[0].qty_delta).toBe(2);
+    expect(movesB[0].qty_after).toBe(7);
+
+    // Kunci permanen: semua mutasi pada sesi finalized ditolak
+    await expect(
+      saveOpnameCounts(
+        session.id,
+        [{ item_id: itemA.id, physical_qty: 10, reason: 'none' }],
+        { isDemo: true, villageId: GOLOKAN.id, actorUserId: F206_ADMIN_ID }
+      )
+    ).rejects.toThrow(/terkunci/i);
+
+    await expect(
+      finalizeStockOpname(session.id, {
+        isDemo: true,
+        villageId: GOLOKAN.id,
+        actorUserId: F206_ADMIN_ID,
+      })
+    ).rejects.toThrow(/terkunci/i);
+
+    await expect(
+      cancelStockOpnameSession(session.id, {
+        isDemo: true,
+        villageId: GOLOKAN.id,
+        actorUserId: F206_ADMIN_ID,
+      })
+    ).rejects.toThrow(/terkunci/i);
+
+    await expect(
+      deleteStockOpnameSession(session.id, {
+        isDemo: true,
+        villageId: GOLOKAN.id,
+        actorUserId: F206_ADMIN_ID,
+      })
+    ).rejects.toThrow(/draft/i);
+  });
+
+  it('enforces multi-tenant isolation, draft cancel/delete, and Super Admin read-only access', async () => {
+    // Super Admin bisa baca lintas KDKMP
+    const allForSuper = await getAdminStockOpnames(
+      { villageId: 'all', isSuperAdmin: true },
+      { isDemo: true, actorUserId: SUPER_ADMIN_USER_ID, isSuperAdmin: true }
+    );
+    expect(allForSuper.stockOpnames.some((so) => so.village_id === GOLOKAN.id)).toBe(true);
+    expect(allForSuper.stockOpnames.some((so) => so.village_id === SUKOREJO.id)).toBe(true);
+
+    // Super Admin ditolak untuk semua mutasi
+    await expect(
+      createStockOpnameSession(
+        GOLOKAN.id,
+        { scopeType: 'all' },
+        { isDemo: true, actorUserId: SUPER_ADMIN_USER_ID, isSuperAdmin: true }
+      )
+    ).rejects.toThrow(/Akses ditolak/i);
+
+    const sukorejoOpname = allForSuper.stockOpnames.find((so) => so.village_id === SUKOREJO.id);
+    const forbiddenForGolokan = await getAdminStockOpnameById(sukorejoOpname.id, {
+      isDemo: true,
+      villageId: GOLOKAN.id,
+      actorUserId: F206_ADMIN_ID,
+      isSuperAdmin: false,
+    });
+    expect(forbiddenForGolokan).toBeNull();
+
+    // Cancel & delete draft berfungsi untuk manager desa pemilik
+    const products = await getAdminProducts(GOLOKAN.id, {
+      isDemo: true,
+      actorUserId: F206_ADMIN_ID,
+    });
+    const draftCancel = await createStockOpnameSession(
+      GOLOKAN.id,
+      { scopeType: 'selected', productIds: [products[0].id] },
+      { isDemo: true, actorUserId: F206_ADMIN_ID }
+    );
+    const cancelled = await cancelStockOpnameSession(draftCancel.id, {
+      isDemo: true,
+      villageId: GOLOKAN.id,
+      actorUserId: F206_ADMIN_ID,
+    });
+    expect(cancelled.status).toBe('cancelled');
+    await expect(
+      saveOpnameCounts(
+        cancelled.id,
+        [{ item_id: cancelled.items[0].id, physical_qty: 1, reason: 'rusak' }],
+        { isDemo: true, villageId: GOLOKAN.id, actorUserId: F206_ADMIN_ID }
+      )
+    ).rejects.toThrow(/terkunci/i);
+
+    const draftDelete = await createStockOpnameSession(
+      GOLOKAN.id,
+      { scopeType: 'selected', productIds: [products[1].id] },
+      { isDemo: true, actorUserId: F206_ADMIN_ID }
+    );
+    await deleteStockOpnameSession(draftDelete.id, {
+      isDemo: true,
+      villageId: GOLOKAN.id,
+      actorUserId: F206_ADMIN_ID,
+    });
+    const removed = await getAdminStockOpnameById(draftDelete.id, {
+      isDemo: true,
+      villageId: GOLOKAN.id,
+      actorUserId: F206_ADMIN_ID,
+    });
+    expect(removed).toBeNull();
+
+    // resetDemoStockOpnames mengembalikan ke kondisi awal
+    resetDemoStockOpnames();
+    const afterReset = await getAdminStockOpnames(
+      { villageId: GOLOKAN.id },
+      { isDemo: true, actorUserId: F206_ADMIN_ID }
+    );
+    expect(afterReset.stockOpnames.some((so) => so.opname_number === 'OPN-20261112-DEMO01')).toBe(true);
+  });
+
+  it('invokes atomic Supabase Stock Opname RPCs cleanly in live mode', async () => {
+    const rpcCalls = [];
+    const mockOpnameRow = {
+      id: 'so-live-1',
+      opname_number: 'OPN-20261115-000001',
+      village_id: GOLOKAN.id,
+      kdkmp_name: 'KDKMP Desa Golokan',
+      scope_type: 'all',
+      category_id: null,
+      category_name: null,
+      status: 'draft',
+      total_items: 1,
+      total_diff_qty: -2,
+      total_diff_value: -20000,
+      note: 'Audit rak',
+      created_at: '2026-11-15T08:00:00Z',
+      updated_at: '2026-11-15T08:10:00Z',
+      items: [
+        {
+          id: 'soi-live-1',
+          opname_id: 'so-live-1',
+          product_id: 'prod-1',
+          product_name: 'Beras 5kg',
+          product_unit: 'zak',
+          product_barcode: '899000111222',
+          system_qty: 10,
+          physical_qty: 8,
+          diff_qty: -2,
+          unit_cost: 10000,
+          diff_value: -20000,
+          reason: 'rusak',
+          note: null,
+        },
+      ],
+    };
+
+    const mockRpc = vi.fn(async (fnName, args) => {
+      rpcCalls.push({ fnName, args });
+      if (fnName === 'finalize_stock_opname') {
+        return {
+          data: { ...mockOpnameRow, status: 'finalized', finalized_at: '2026-11-15T09:00:00Z' },
+          error: null,
+        };
+      }
+      return { data: mockOpnameRow, error: null };
+    });
+
+    vi.resetModules();
+    vi.doMock('../lib/supabase', () => ({
+      supabase: { rpc: mockRpc },
+      isSupabaseConfigured: () => true,
+      isDemoMode: () => false,
+    }));
+
+    try {
+      const liveApi = await import('../lib/api');
+      const created = await liveApi.createStockOpnameSession(
+        GOLOKAN.id,
+        { scopeType: 'selected', productIds: ['prod-1'], note: 'Audit rak' },
+        { isDemo: false }
+      );
+      expect(created.opname_number).toBe('OPN-20261115-000001');
+
+      await liveApi.saveOpnameCounts(
+        'so-live-1',
+        [{ item_id: 'soi-live-1', product_id: 'prod-1', physical_qty: 8, reason: 'rusak' }],
+        { isDemo: false }
+      );
+      const finalized = await liveApi.finalizeStockOpname('so-live-1', { isDemo: false });
+      expect(finalized.status).toBe('finalized');
+
+      expect(rpcCalls.map((c) => c.fnName)).toEqual([
+        'create_stock_opname_session',
+        'save_opname_counts',
+        'finalize_stock_opname',
+      ]);
+      expect(rpcCalls[0].args).toEqual({
+        p_village_id: GOLOKAN.id,
+        p_scope_type: 'selected',
+        p_category_id: null,
+        p_product_ids: ['prod-1'],
+        p_note: 'Audit rak',
+      });
+      expect(rpcCalls[2].args).toEqual({ p_opname_id: 'so-live-1' });
+    } finally {
+      vi.doUnmock('../lib/supabase');
+      vi.resetModules();
+    }
+  });
+
+  it('renders AdminStockOpnamePage, StockOpnameWorkPage, AdminProductsPage shortcut, and respects RBAC + R1-R4', async () => {
+    const { stockOpnames } = await getAdminStockOpnames(
+      { villageId: GOLOKAN.id },
+      { isDemo: true, actorUserId: F206_ADMIN_ID }
+    );
+    const { stockOpnames: allOpnames } = await getAdminStockOpnames(
+      { villageId: 'all', isSuperAdmin: true },
+      { isDemo: true, actorUserId: SUPER_ADMIN_USER_ID, isSuperAdmin: true }
+    );
+
+    // 1. Manager /admin/stock-opname route + mobile nav <= 5 items
+    const listHtml = renderToStaticMarkup(
+      <MemoryRouter initialEntries={['/admin/stock-opname']}>
+        <Routes>
+          <Route
+            path="/admin/*"
+            element={
+              <AdminApp
+                initialAuthState={makeManagerAuth()}
+                initialStockOpnames={stockOpnames}
+              />
+            }
+          />
+        </Routes>
+      </MemoryRouter>
+    );
+    expect(listHtml).toContain('Stock Opname');
+    expect(listHtml).toContain('Buat Sesi Opname');
+    expect(listHtml).toContain('OPN-20261112-DEMO01');
+    expect(listHtml).toContain('Hitung Fisik');
+    expect(listHtml).toContain('tabular-nums');
+    expect(listHtml).not.toMatch(/bg-gradient-|bg-linear-|linear-gradient|from-/i);
+
+    const mobileNavMatch = listHtml.match(
+      /<nav[^>]*aria-label="Navigasi Bawah Admin"[^>]*>([\s\S]*?)<\/nav>/
+    );
+    expect(mobileNavMatch).toBeTruthy();
+    const bottomButtons = (mobileNavMatch[1].match(/<(a|button)\b/g) || []).length;
+    expect(bottomButtons).toBe(5);
+
+    // 2. Super Admin read-only view on /admin/stock-opname
+    const superListHtml = renderToStaticMarkup(
+      <MemoryRouter initialEntries={['/admin/stock-opname']}>
+        <Routes>
+          <Route
+            path="/admin/*"
+            element={
+              <AdminApp
+                initialAuthState={makeSuperAuth()}
+                initialStockOpnames={allOpnames}
+              />
+            }
+          />
+        </Routes>
+      </MemoryRouter>
+    );
+    expect(superListHtml).toContain('Mode baca-saja untuk Super Admin.');
+    expect(superListHtml).toContain('Semua KDKMP');
+    expect(superListHtml).not.toContain('Buat Sesi Opname');
+
+    // 3. StockOpnameWorkPage draft & finalized views
+    const draftOpname = stockOpnames.find((so) => so.status === 'draft');
+    const draftWorkHtml = renderToStaticMarkup(
+      <MemoryRouter initialEntries={[`/admin/stock-opname/${draftOpname.id}`]}>
+        <Routes>
+          <Route
+            path="/admin/*"
+            element={
+              <AdminApp
+                initialAuthState={makeManagerAuth()}
+                initialStockOpname={draftOpname}
+              />
+            }
+          />
+        </Routes>
+      </MemoryRouter>
+    );
+    expect(draftWorkHtml).toContain(draftOpname.opname_number);
+    expect(draftWorkHtml).toContain('Scan barcode atau cari produk...');
+    expect(draftWorkHtml).toContain('Scan Barcode');
+    expect(draftWorkHtml).toContain('Samakan Sisa = Sistem');
+    expect(draftWorkHtml).toContain('Simpan Draft');
+    expect(draftWorkHtml).toContain('Selesaikan Opname');
+
+    const finalizedOpname = stockOpnames.find((so) => so.status === 'finalized');
+    const finalizedWorkHtml = renderToStaticMarkup(
+      <MemoryRouter initialEntries={[`/admin/stock-opname/${finalizedOpname.id}`]}>
+        <Routes>
+          <Route
+            path="/admin/*"
+            element={
+              <AdminApp
+                initialAuthState={makeManagerAuth()}
+                initialStockOpname={finalizedOpname}
+              />
+            }
+          />
+        </Routes>
+      </MemoryRouter>
+    );
+    expect(finalizedWorkHtml).toContain('terkunci permanen');
+    expect(finalizedWorkHtml).toContain('Rusak');
+    expect(finalizedWorkHtml).not.toContain('Selesaikan Opname');
+    expect(finalizedWorkHtml).not.toContain('Simpan Draft');
+
+    // Direct standalone render with diff_qty !== 0 + missing reason validation cue
+    const customDraft = {
+      ...draftOpname,
+      items: [
+        {
+          id: 'item-custom-1',
+          product_id: 'prod-custom-1',
+          product_name: 'Minyak Goreng 2L',
+          product_unit: 'pouch',
+          product_barcode: '899111222333',
+          category_name: 'Sembako',
+          system_qty: 12,
+          physical_qty: 10,
+          diff_qty: -2,
+          unit_cost: 32000,
+          diff_value: -64000,
+          reason: 'rusak',
+          note: '2 pouch bocor',
+        },
+      ],
+    };
+    const standaloneHtml = renderToStaticMarkup(
+      <AuthProvider initialState={makeManagerAuth()}>
+        <StockOpnameWorkPage initialOpname={customDraft} />
+      </AuthProvider>
+    );
+    expect(standaloneHtml).toContain('Minyak Goreng 2L');
+    expect(standaloneHtml).toContain('Alasan Selisih');
+    expect(standaloneHtml).toContain('-Rp 64.000');
+
+    // 4. Shortcut Stock Opname di AdminProductsPage
+    const prods = await getAdminProducts(GOLOKAN.id, {
+      isDemo: true,
+      actorUserId: F206_ADMIN_ID,
+    });
+    const managerProdsHtml = renderToStaticMarkup(
+      <MemoryRouter initialEntries={['/admin/produk']}>
+        <AuthProvider initialState={makeManagerAuth()}>
+          <AdminProductsPage initialProducts={prods} initialCategories={[]} />
+        </AuthProvider>
+      </MemoryRouter>
+    );
+    expect(managerProdsHtml).toContain('href="/admin/stock-opname"');
+    expect(managerProdsHtml).toContain('Stock Opname');
+
+    const standaloneListHtml = renderToStaticMarkup(
+      <AdminStockOpnamePage initialStockOpnames={stockOpnames} />
+    );
+    expect(standaloneListHtml).toContain('OPN-20261112-DEMO01');
+
+    const superProdsHtml = renderToStaticMarkup(
+      <MemoryRouter initialEntries={['/admin/produk']}>
+        <AuthProvider initialState={makeSuperAuth()}>
+          <AdminProductsPage initialProducts={prods} initialCategories={[]} />
+        </AuthProvider>
+      </MemoryRouter>
+    );
+    expect(superProdsHtml).not.toContain('href="/admin/stock-opname"');
+  });
+});
+
+describe('F2-07: Laporan Terpadu, Pembaruan Ringkasan & QA', () => {
+  const F207_MANAGER_ID = '00000000-0000-4000-9000-352509200800';
+  const F207_SUKOREJO_ID = '00000000-0000-4000-9000-352509200100';
+
+  const makeGolokanAuth = () => ({
+    isLoading: false,
+    session: {
+      is_demo: true,
+      user: { id: F207_MANAGER_ID, email: 'golokan@kdkmp-gresik.id' },
+    },
+    admin: {
+      user_id: F207_MANAGER_ID,
+      role: 'village_admin',
+      village_id: GOLOKAN.id,
+    },
+    villages: [GOLOKAN],
+  });
+
+  const makeSuperAuth = () => ({
+    isLoading: false,
+    session: {
+      is_demo: true,
+      user: { id: SUPER_ADMIN_USER_ID, email: 'superadmin@kdkmp-gresik.id' },
+    },
+    admin: { user_id: SUPER_ADMIN_USER_ID, role: 'super_admin' },
+    villages: [GOLOKAN, SUKOREJO],
+  });
+
+  beforeEach(() => {
+    resetDemoAdminData();
+    resetDemoOrders();
+    resetDemoCashShifts();
+    resetDemoSuppliersAndPOs();
+    resetDemoStockOpnames();
+  });
+
+  it('enforces RBAC and returns accurate server-parity aggregations across all 5 report sections', async () => {
+    const todayStr = getJakartaTodayDateString();
+    const weekStart = shiftIsoDate(todayStr, -6);
+    const monthStart = shiftIsoDate(todayStr, -29);
+
+    // 1. RBAC: village_admin tidak boleh meminta laporan lintas KDKMP atau KDKMP lain
+    await expect(
+      getOperationalReport(
+        { villageId: null, from: todayStr, to: todayStr, section: 'sales' },
+        { isDemo: true, actorUserId: F207_MANAGER_ID }
+      )
+    ).rejects.toThrow(/Akses ditolak/i);
+
+    await expect(
+      getOperationalReport(
+        { villageId: SUKOREJO.id, from: todayStr, to: todayStr, section: 'sales' },
+        { isDemo: true, actorUserId: F207_MANAGER_ID }
+      )
+    ).rejects.toThrow(/Akses ditolak/i);
+
+    // 2. Validasi tanggal & section
+    await expect(
+      getOperationalReport(
+        { villageId: GOLOKAN.id, from: '2026-11-15', to: '2026-11-10', section: 'sales' },
+        { isDemo: true, actorUserId: F207_MANAGER_ID }
+      )
+    ).rejects.toThrow(/Tanggal awal/i);
+
+    await expect(
+      getOperationalReport(
+        { villageId: GOLOKAN.id, section: 'unknown_section' },
+        { isDemo: true, actorUserId: F207_MANAGER_ID }
+      )
+    ).rejects.toThrow(/tidak valid/i);
+
+    // 3. Tambah transaksi POS + tutup shift + finalisasi opname -> pastikan langsung teragregasi
+    const prods = await getAdminProducts(GOLOKAN.id, { isDemo: true });
+    const tracked = prods.find((p) => p.track_stock && p.stock_qty >= 5);
+
+    const shift = await openCashShift(
+      { villageId: GOLOKAN.id, openingCash: 100000, note: 'Shift Pagi' },
+      { isDemo: true, actorUserId: F207_MANAGER_ID }
+    );
+    await createPosOrder(
+      {
+        villageId: GOLOKAN.id,
+        items: [{ product_id: tracked.id, qty: 2 }],
+        paymentMethod: 'Tunai',
+        cashTendered: tracked.price * 2,
+      },
+      { isDemo: true, actorUserId: F207_MANAGER_ID }
+    );
+    await closeCashShift(
+      {
+        shiftId: shift.id,
+        actualCash: 100000 + tracked.price * 2 - 2000,
+        note: 'Kurang seribu dua kali',
+      },
+      { isDemo: true, actorUserId: F207_MANAGER_ID }
+    );
+
+    const opDraft = await createStockOpnameSession(
+      GOLOKAN.id,
+      { scopeType: 'selected', productIds: [tracked.id], note: 'Final opname QA' },
+      { isDemo: true, actorUserId: F207_MANAGER_ID }
+    );
+    const updatedAfterPos = await getAdminProducts(GOLOKAN.id, { isDemo: true });
+    const trackedNow = updatedAfterPos.find((p) => p.id === tracked.id);
+    await saveOpnameCounts(
+      opDraft.id,
+      [{ product_id: tracked.id, physical_qty: trackedNow.stock_qty - 1, reason: 'susut', note: 'Timbang susut' }],
+      { isDemo: true, actorUserId: F207_MANAGER_ID }
+    );
+    await finalizeStockOpname(opDraft.id, {
+      isDemo: true,
+      actorUserId: F207_MANAGER_ID,
+    });
+
+    const [salesRep, profitRep, invRep, purRep, opShiftRep] = await Promise.all([
+      getOperationalReport(
+        { villageId: GOLOKAN.id, from: weekStart, to: todayStr, section: 'sales' },
+        { isDemo: true, actorUserId: F207_MANAGER_ID }
+      ),
+      getOperationalReport(
+        { villageId: GOLOKAN.id, from: weekStart, to: todayStr, section: 'profit' },
+        { isDemo: true, actorUserId: F207_MANAGER_ID }
+      ),
+      getOperationalReport(
+        { villageId: GOLOKAN.id, from: weekStart, to: todayStr, section: 'inventory' },
+        { isDemo: true, actorUserId: F207_MANAGER_ID }
+      ),
+      getOperationalReport(
+        { villageId: GOLOKAN.id, from: monthStart, to: todayStr, section: 'purchasing' },
+        { isDemo: true, actorUserId: F207_MANAGER_ID }
+      ),
+      getOperationalReport(
+        { villageId: GOLOKAN.id, from: weekStart, to: todayStr, section: 'opname_and_shifts' },
+        { isDemo: true, actorUserId: F207_MANAGER_ID }
+      ),
+    ]);
+
+    expect(salesRep.summary.order_count).toBeGreaterThanOrEqual(5);
+    expect(salesRep.by_channel.map((c) => c.channel)).toEqual(['pos', 'catalog_wa']);
+    expect(salesRep.by_channel.find((c) => c.channel === 'pos').order_count).toBeGreaterThanOrEqual(2);
+    expect(salesRep.daily).toHaveLength(7);
+
+    expect(profitRep.summary.product_revenue).toBeGreaterThan(0);
+    expect(profitRep.summary.cost_total).toBeGreaterThan(0);
+    expect(profitRep.summary.gross_profit).toBe(
+      profitRep.summary.product_revenue - profitRep.summary.cost_total
+    );
+    expect(profitRep.top_products.length).toBeGreaterThan(0);
+    expect(profitRep.slow_moving_products.length).toBeGreaterThan(0);
+
+    expect(invRep.summary.total_sku).toBe(10);
+    expect(invRep.summary.inventory_valuation).toBeGreaterThan(0);
+    expect(invRep.low_stock_products.length).toBe(invRep.summary.low_stock_count);
+    expect(invRep.movements_summary.map((m) => m.movement_type)).toContain('opname');
+
+    expect(purRep.summary.po_count).toBeGreaterThanOrEqual(1);
+    expect(purRep.summary.total_outstanding_debt).toBeGreaterThan(0);
+    expect(purRep.by_supplier.length).toBeGreaterThan(0);
+    expect(purRep.unpaid_pos.length).toBeGreaterThan(0);
+
+    expect(opShiftRep.opname_summary.session_count).toBeGreaterThanOrEqual(2);
+    expect(opShiftRep.opname_summary.shrinkage_qty).toBeGreaterThanOrEqual(1);
+    expect(opShiftRep.opname_by_reason.some((r) => r.reason === 'susut')).toBe(true);
+    expect(opShiftRep.shift_summary.closed_shift_count).toBe(1);
+    expect(opShiftRep.shift_summary.total_diff_cash).toBe(-2000);
+
+    // 4. Super admin cross-KDKMP report populates by_village & by_subdistrict
+    const superSales = await getOperationalReport(
+      { villageId: null, from: weekStart, to: todayStr, section: 'sales', isSuperAdmin: true },
+      { isDemo: true, actorUserId: SUPER_ADMIN_USER_ID }
+    );
+    expect(superSales.village_id).toBeNull();
+    expect(superSales.by_village.length).toBeGreaterThanOrEqual(2);
+    expect(superSales.by_subdistrict.some((s) => s.subdistrict_name === 'Sidayu')).toBe(true);
+
+    // Manager Sukorejo can only inspect Sukorejo
+    const sukorejoSales = await getOperationalReport(
+      { villageId: SUKOREJO.id, from: weekStart, to: todayStr, section: 'sales' },
+      { isDemo: true, actorUserId: F207_SUKOREJO_ID }
+    );
+    expect(sukorejoSales.village_id).toBe(SUKOREJO.id);
+    expect(sukorejoSales.by_village).toEqual([]);
+  });
+
+  it('builds valid UTF-8 BOM CSV exports for every report section and sub-table', async () => {
+    const [salesRep, profitRep, invRep, purRep, opShiftRep] = await Promise.all([
+      getOperationalReport(
+        { villageId: null, section: 'sales', isSuperAdmin: true },
+        { isDemo: true, actorUserId: SUPER_ADMIN_USER_ID }
+      ),
+      getOperationalReport(
+        { villageId: GOLOKAN.id, section: 'profit' },
+        { isDemo: true, actorUserId: F207_MANAGER_ID }
+      ),
+      getOperationalReport(
+        { villageId: GOLOKAN.id, section: 'inventory' },
+        { isDemo: true, actorUserId: F207_MANAGER_ID }
+      ),
+      getOperationalReport(
+        { villageId: GOLOKAN.id, section: 'purchasing' },
+        { isDemo: true, actorUserId: F207_MANAGER_ID }
+      ),
+      getOperationalReport(
+        { villageId: GOLOKAN.id, section: 'opname_and_shifts' },
+        { isDemo: true, actorUserId: F207_MANAGER_ID }
+      ),
+    ]);
+
+    const csvSalesDaily = buildOperationalReportCsv('sales', salesRep, { scopeLabel: 'Semua KDKMP' });
+    expect(csvSalesDaily.content.startsWith('\uFEFFTanggal,Hari,Nota Selesai')).toBe(true);
+
+    const csvByVillage = buildOperationalReportCsv('sales', salesRep, { dataset: 'by_village' });
+    expect(csvByVillage.content).toContain('KDKMP Desa Golokan');
+
+    const csvSlow = buildOperationalReportCsv('profit', profitRep, { dataset: 'slow_moving' });
+    expect(csvSlow.content).toContain('Nama Produk,KDKMP,Kategori');
+
+    const csvMov = buildOperationalReportCsv('inventory', invRep, { dataset: 'movements' });
+    expect(csvMov.content).toContain('Jenis Mutasi,Frekuensi');
+
+    const csvSup = buildOperationalReportCsv('purchasing', purRep, { dataset: 'suppliers' });
+    expect(csvSup.content).toContain('Supplier,Tipe,Jumlah PO');
+
+    const csvShifts = buildOperationalReportCsv('opname_and_shifts', opShiftRep, { dataset: 'shifts' });
+    expect(csvShifts.content).toContain('Modal Awal (Rp)');
+  });
+
+  it('renders AdminReportsPage across all 5 tabs, Super Admin KDKMP filter, AdminSummaryPage separation & active Laporan nav', async () => {
+    const [salesRep, profitRep, invRep, purRep, opShiftRep, superSalesRep] = await Promise.all([
+      getOperationalReport(
+        { villageId: GOLOKAN.id, section: 'sales' },
+        { isDemo: true, actorUserId: F207_MANAGER_ID }
+      ),
+      getOperationalReport(
+        { villageId: GOLOKAN.id, section: 'profit' },
+        { isDemo: true, actorUserId: F207_MANAGER_ID }
+      ),
+      getOperationalReport(
+        { villageId: GOLOKAN.id, section: 'inventory' },
+        { isDemo: true, actorUserId: F207_MANAGER_ID }
+      ),
+      getOperationalReport(
+        { villageId: GOLOKAN.id, section: 'purchasing' },
+        { isDemo: true, actorUserId: F207_MANAGER_ID }
+      ),
+      getOperationalReport(
+        { villageId: GOLOKAN.id, section: 'opname_and_shifts' },
+        { isDemo: true, actorUserId: F207_MANAGER_ID }
+      ),
+      getOperationalReport(
+        { villageId: null, section: 'sales', isSuperAdmin: true },
+        { isDemo: true, actorUserId: SUPER_ADMIN_USER_ID }
+      ),
+    ]);
+
+    // 1. /admin/laporan via AdminApp for Manager (and check AdminLayout nav is active, no Segera badge)
+    const managerRouteHtml = renderToStaticMarkup(
+      <MemoryRouter initialEntries={['/admin/laporan']}>
+        <Routes>
+          <Route
+            path="/admin/*"
+            element={
+              <AdminApp
+                initialAuthState={makeGolokanAuth()}
+                initialReport={salesRep}
+                initialReportSection="sales"
+              />
+            }
+          />
+        </Routes>
+      </MemoryRouter>
+    );
+
+    expect(managerRouteHtml).toContain('Unduh CSV');
+    expect(managerRouteHtml).toContain('Cetak Laporan');
+    expect(managerRouteHtml).toContain('Penjualan');
+    expect(managerRouteHtml).toContain('Laba Kotor');
+    expect(managerRouteHtml).toContain('Persediaan');
+    expect(managerRouteHtml).toContain('Pembelian');
+    expect(managerRouteHtml).toContain('Opname &amp; Kasir');
+    expect(managerRouteHtml).toContain('Kasir (POS)');
+    expect(managerRouteHtml).toContain('Katalog WA');
+    expect(managerRouteHtml).toContain('id="admin-report-printable"');
+    expect(managerRouteHtml).toContain('tabular-nums');
+    expect(managerRouteHtml).not.toContain('Segera');
+    expect(managerRouteHtml).not.toMatch(/gradient|bg-linear|bg-radial|bg-conic/i);
+    expect(managerRouteHtml).not.toMatch(/\b(Toko|BUMDes)\b/);
+
+    // 2. Super Admin sees read-only badge, Filter KDKMP, & Rekap per KDKMP
+    const superRouteHtml = renderToStaticMarkup(
+      <MemoryRouter initialEntries={['/admin/laporan']}>
+        <Routes>
+          <Route
+            path="/admin/*"
+            element={
+              <AdminApp
+                initialAuthState={makeSuperAuth()}
+                initialReport={superSalesRep}
+                initialReportSection="sales"
+              />
+            }
+          />
+        </Routes>
+      </MemoryRouter>
+    );
+    expect(superRouteHtml).toContain('Super Admin · Mode Baca');
+    expect(superRouteHtml).toContain('Filter KDKMP');
+    expect(superRouteHtml).toContain('Rekap per KDKMP');
+    expect(superRouteHtml).toContain('Rekap per Kecamatan');
+    expect(superRouteHtml).toContain('href="/admin/laporan"');
+
+    // 3. Standalone tabs for Profit, Inventory, Purchasing, Opname & Kasir
+    for (const [sec, rep, expectedLabel] of [
+      ['profit', profitRep, 'Top 10 Produk Terlaris'],
+      ['inventory', invRep, 'Valuasi Persediaan'],
+      ['purchasing', purRep, 'Daftar Hutang PO Belum Lunas'],
+      ['opname_and_shifts', opShiftRep, 'Riwayat Tutup Shift Kasir'],
+    ]) {
+      const tabHtml = renderToStaticMarkup(
+        <MemoryRouter initialEntries={[`/admin/laporan?tab=${sec}`]}>
+          <AuthProvider initialState={makeGolokanAuth()}>
+            <AdminReportsPage initialReport={rep} initialSection={sec} />
+          </AuthProvider>
+        </MemoryRouter>
+      );
+      expect(tabHtml).toContain(expectedLabel);
+      expect(tabHtml).not.toMatch(/\b(Toko|BUMDes)\b/);
+    }
+
+    // 4. AdminSummaryPage memisahkan Statistik Checkout WA vs Penjualan Selesai + Stok Menipis link
+    const summaryHtml = renderToStaticMarkup(
+      <MemoryRouter initialEntries={['/admin']}>
+        <Routes>
+          <Route
+            path="/admin/*"
+            element={
+              <AdminApp
+                initialAuthState={makeGolokanAuth()}
+                initialSummary={{ total: 10, ready: 8, habis: 1, preOrder: 1 }}
+                initialStats={{
+                  period_days: 7,
+                  summary: { checkout_count: 14, total_value: 900000, average_value: 64286 },
+                  top_products: [],
+                  daily_stats: [],
+                  by_village: [],
+                  by_subdistrict: [],
+                }}
+                initialSalesReport={salesRep}
+                initialInventoryReport={invRep}
+              />
+            }
+          />
+        </Routes>
+      </MemoryRouter>
+    );
+    expect(summaryHtml).toContain('Penjualan Selesai');
+    expect(summaryHtml).toContain('Statistik Checkout WA');
+    expect(summaryHtml).toContain('Nota Selesai');
+    expect(summaryHtml).toContain('Omzet Bersih');
+    expect(summaryHtml).toContain('Stok Menipis');
+    expect(summaryHtml).toContain('href="/admin/laporan?tab=inventory"');
+    expect(summaryHtml).toContain('href="/admin/laporan?tab=sales"');
+
+    // 5. Bugfix verification: AdminPurchaseOrdersPage Pagination passes currentPage properly
+    const dummyPos = Array.from({ length: 20 }, (_, i) => ({
+      id: `po-${i}`,
+      po_number: `PO-202611-${String(i + 1).padStart(3, '0')}`,
+      village_id: GOLOKAN.id,
+      supplier: { id: 'sup-1', name: 'Supplier Uji', is_po_agrinas: false },
+      purchase_date: '2026-11-15',
+      due_date: '2026-11-25',
+      status: 'received',
+      payment_status: 'unpaid',
+      total_amount: 100000,
+      paid_amount: 0,
+      items: [],
+    }));
+    const poListHtml = renderToStaticMarkup(
+      <MemoryRouter initialEntries={['/admin/pembelian']}>
+        <AuthProvider initialState={makeGolokanAuth()}>
+          <AdminPurchaseOrdersPage
+            initialPurchaseOrders={dummyPos.slice(0, 15)}
+            initialSuppliers={[]}
+            initialPage={2}
+            initialTotal={20}
+          />
+        </AuthProvider>
+      </MemoryRouter>
+    );
+    expect(poListHtml).toContain('aria-current="page"');
+    expect(poListHtml).toContain('aria-label="Halaman 2"');
+  });
+});
+
 

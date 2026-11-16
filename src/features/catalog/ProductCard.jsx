@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { Package, Plus } from 'lucide-react';
 import { Badge, Button, Money, Num } from '../../components/ui';
 import { driveImageUrl } from '../../lib/image';
+import { getAvailableStockLimit } from '../../lib/inventory';
 import { useOptionalCart } from '../cart/CartContext';
 import { QtyStepper } from '../cart/QtyStepper';
 import {
@@ -39,7 +40,8 @@ export function ProductCard({
   const unit = String(product.unit ?? '').trim();
   const stockKey = resolveStockStatus(product.stock_status);
   const status = STATUS_MAP[stockKey] || STATUS_MAP.ready;
-  const soldOut = stockKey === 'habis';
+  const maxStockLimit = getAvailableStockLimit(product);
+  const soldOut = stockKey === 'habis' || maxStockLimit <= 0;
   const imgUrl = !imgErr ? driveImageUrl(product.image_url || product.image) : '';
 
   const discountPercent = calculateDiscountPercent(price, originalPrice);
@@ -52,6 +54,7 @@ export function ProductCard({
         ? cart.getItemQty(product.id)
         : 0;
   const qty = !soldOut && Number.isFinite(rawQty) && rawQty > 0 ? Math.floor(rawQty) : 0;
+  const atStockLimit = Number.isFinite(maxStockLimit) && qty >= maxStockLimit;
 
   const handleAdd = () => {
     if (soldOut) return;
@@ -63,7 +66,7 @@ export function ProductCard({
   };
 
   const handleIncrement = () => {
-    if (soldOut) return;
+    if (soldOut || atStockLimit) return;
     if (onIncrement) {
       onIncrement(product);
       return;
@@ -160,6 +163,7 @@ export function ProductCard({
               fullWidth
               qty={qty}
               name={name}
+              incrementDisabled={atStockLimit}
               onDecrement={handleDecrement}
               onIncrement={handleIncrement}
             />

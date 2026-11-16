@@ -1,6 +1,9 @@
 import { useEffect, useId } from 'react';
 import { X } from 'lucide-react';
 
+let openSheetCount = 0;
+let initialBodyOverflow = '';
+
 export function Sheet({
   open,
   onClose,
@@ -16,7 +19,11 @@ export function Sheet({
   useEffect(() => {
     if (!open) return undefined;
 
-    const prevOverflow = document.body.style.overflow;
+    if (openSheetCount === 0) {
+      const current = document.body.style.overflow;
+      initialBodyOverflow = current === 'hidden' ? '' : current;
+    }
+    openSheetCount += 1;
     document.body.style.overflow = 'hidden';
 
     const handleKeyDown = (e) => {
@@ -27,7 +34,10 @@ export function Sheet({
 
     window.addEventListener('keydown', handleKeyDown);
     return () => {
-      document.body.style.overflow = prevOverflow;
+      openSheetCount = Math.max(0, openSheetCount - 1);
+      if (openSheetCount === 0) {
+        document.body.style.overflow = initialBodyOverflow;
+      }
       window.removeEventListener('keydown', handleKeyDown);
     };
   }, [open, onClose]);
