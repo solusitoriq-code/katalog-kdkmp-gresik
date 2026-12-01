@@ -36,6 +36,11 @@ import {
   resetDemoAdminData,
   getAllDemoCategories,
   getAllDemoAdminProducts,
+  getDemoMasterProducts,
+  findDemoMasterProductById,
+  createDemoMasterProduct,
+  updateDemoMasterProduct,
+  adoptDemoMasterProduct,
   getDemoProductUnits,
   createDemoProductUnit,
   updateDemoProductUnit,
@@ -97,6 +102,8 @@ import {
   MAX_LOGO_SIDE_PX,
   generateUuid,
   buildProductImagePath,
+  buildMasterProductImagePath,
+  isMasterStorageObjectPath,
   extractStorageObjectPath,
   compressImageToWebp,
   driveImageUrl,
@@ -741,9 +748,23 @@ function assertDemoProductMutationAccess(targetVillageId, actorUserId) {
 function assertDemoStorageAccess(objectPath, actorUserId) {
   const cleanPath = String(objectPath ?? '').trim();
   const [folder, file] = cleanPath.split('/');
+  if (!folder || !file) {
+    throw createRlsError('Format path storage tidak valid.');
+  }
+  if (isMasterStorageObjectPath(cleanPath)) {
+    const resolvedUserId =
+      actorUserId !== undefined
+        ? String(actorUserId ?? '').trim()
+        : String(readDemoSession()?.user?.id ?? '').trim();
+    const admin = resolvedUserId ? getDemoAdminByUserId(resolvedUserId) : null;
+    if (admin?.role !== 'super_admin') {
+      throw createRlsError(
+        'Akses ditolak: hanya Super Admin yang dapat mengelola foto Master Produk.'
+      );
+    }
+    return;
+  }
   if (
-    !folder ||
-    !file ||
     !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(
       folder
     )
@@ -758,6 +779,18 @@ function invalidateVillageCatalogCache() {
   invalidateCache('directory:');
 }
 
+export const MASTER_LOCKED_PRODUCT_FIELDS = [
+  'name',
+  'image_url',
+  'category_id',
+  'unit',
+  'barcode',
+  'description',
+  'price',
+  'original_price',
+  'cost_price',
+];
+
 function normalizeProductRow(row) {
   if (!row) return null;
   const catObj = Array.isArray(row.categories)
@@ -769,6 +802,7 @@ function normalizeProductRow(row) {
   return {
     id: row.id,
     village_id: row.village_id,
+    master_product_id: row.master_product_id ?? null,
     category_id: row.category_id ?? null,
     category_name: row.category_name ?? catObj?.name ?? null,
     kdkmp_name:
@@ -1231,7 +1265,7 @@ export async function getAdminProducts(
   let query = supabase
     .from('products')
     .select(
-      'id, village_id, category_id, name, barcode, description, price, original_price, unit, stock_status, stock_qty, min_stock, cost_price, track_stock, image_url, is_featured, sort_order, updated_at, categories(id, name), villages(id, name, business_name)'
+      'id, village_id, master_product_id, category_id, name, barcode, description, price, original_price, unit, stock_status, stock_qty, min_stock, cost_price, track_stock, image_url, is_featured, sort_order, updated_at, categories(id, name), villages(id, name, business_name)'
     );
 
   if (vid) {
@@ -1247,12 +1281,25 @@ export async function getAdminProducts(
 }
 
 export async function uploadProductImage(
-  { villageId, file, previousImageUrl = null },
-  { isDemo = false, demo = false, actorUserId } = {}
+  { villageId, scope = 'village', file, previousImageUrl = null },
+  { isDemo = false, demo = false, actorUserId, isSuperAdmin = false } = {}
 ) {
+  const isMasterScope = scope === 'master';
   const vid = String(villageId ?? '').trim();
-  if (!vid) {
+  if (!isMasterScope && !vid) {
     throw new Error('village_id wajib diisi untuk mengunggah foto.');
+  }
+
+  if (isMasterScope) {
+    const { admin, effectiveSuperAdmin } = resolveCategoryActor({
+      actorUserId,
+      isSuperAdmin,
+    });
+    if ((admin && admin.role !== 'super_admin') || (isDemoActive(demo || isDemo) && !effectiveSuperAdmin)) {
+      throw createRlsError(
+        'Akses ditolak: hanya Super Admin yang dapat mengunggah foto Master Produk.'
+      );
+    }
   }
 
   const compressed = await compressImageToWebp(file, {
@@ -1260,14 +1307,19 @@ export async function uploadProductImage(
     maxBytes: MAX_IMAGE_BYTES,
   });
 
-  const objectPath = buildProductImagePath(vid);
+  const objectPath = isMasterScope
+    ? buildMasterProductImagePath()
+    : buildProductImagePath(vid);
 
   if (isDemoActive(demo || isDemo)) {
-    assertDemoProductMutationAccess(vid, actorUserId);
+    if (!isMasterScope) {
+      assertDemoProductMutationAccess(vid, actorUserId);
+    }
     assertDemoStorageAccess(objectPath, actorUserId);
     putDemoStorageObject(objectPath, {
       bucket: PRODUCT_IMAGES_BUCKET,
-      villageId: vid,
+      villageId: isMasterScope ? null : vid,
+      scope: isMasterScope ? 'master' : 'village',
       mimeType: compressed.mimeType,
       size: compressed.compressedSize,
       width: compressed.width,
@@ -1277,10 +1329,12 @@ export async function uploadProductImage(
 
     if (previousImageUrl) {
       await deleteProductImage(previousImageUrl, {
-        villageId: vid,
+        villageId: isMasterScope ? null : vid,
+        scope: isMasterScope ? 'master' : 'village',
         isDemo: true,
         demo: true,
         actorUserId,
+        isSuperAdmin,
       }).catch(() => {});
     }
 
@@ -1320,10 +1374,12 @@ export async function uploadProductImage(
 
   if (previousImageUrl) {
     await deleteProductImage(previousImageUrl, {
-      villageId: vid,
+      villageId: isMasterScope ? null : vid,
+      scope: isMasterScope ? 'master' : 'village',
       isDemo,
       demo,
       actorUserId,
+      isSuperAdmin,
     }).catch(() => {});
   }
 
@@ -1343,7 +1399,7 @@ export async function uploadProductImage(
 
 export async function deleteProductImage(
   imageUrlOrPath,
-  { villageId, isDemo = false, demo = false, actorUserId } = {}
+  { villageId, scope = 'village', isDemo = false, demo = false, actorUserId, isSuperAdmin = false } = {}
 ) {
   const raw = String(imageUrlOrPath ?? '').trim();
   if (!raw) {
@@ -1352,17 +1408,33 @@ export async function deleteProductImage(
 
   const extracted =
     extractStorageObjectPath(raw, PRODUCT_IMAGES_BUCKET) ||
-    (/^[0-9a-f-]{36}\/[^/]+$/i.test(raw) ? raw : null);
+    (/^(?:master|[0-9a-f-]{36})\/[^/]+$/i.test(raw) ? raw : null);
 
   if (!extracted) {
     return { deleted: false, objectPath: null, reason: 'external' };
   }
 
-  const [folder] = extracted.split('/');
-  if (villageId && String(villageId).trim() !== folder) {
-    throw createRlsError(
-      'Akses ditolak: Anda tidak dapat menghapus file storage KDKMP lain.'
-    );
+  if (isMasterStorageObjectPath(extracted)) {
+    if (scope !== 'master') {
+      // Foto master dipakai bersama oleh banyak KDKMP — village_admin tidak boleh menghapusnya
+      return { deleted: false, objectPath: extracted, reason: 'master_shared' };
+    }
+    const { admin, effectiveSuperAdmin } = resolveCategoryActor({
+      actorUserId,
+      isSuperAdmin,
+    });
+    if ((admin && admin.role !== 'super_admin') || (isDemoActive(demo || isDemo) && !effectiveSuperAdmin)) {
+      throw createRlsError(
+        'Akses ditolak: hanya Super Admin yang dapat menghapus foto Master Produk.'
+      );
+    }
+  } else {
+    const [folder] = extracted.split('/');
+    if (villageId && String(villageId).trim() !== folder) {
+      throw createRlsError(
+        'Akses ditolak: Anda tidak dapat menghapus file storage KDKMP lain.'
+      );
+    }
   }
 
   if (demo || isDemo || isDemoMode() || !supabase) {
@@ -1594,7 +1666,7 @@ export async function createAdminProduct(
     .from('products')
     .insert(insertPayload)
     .select(
-      'id, village_id, category_id, name, barcode, description, price, original_price, unit, stock_status, stock_qty, min_stock, cost_price, track_stock, image_url, is_featured, sort_order, updated_at, categories(id, name), villages(id, name, business_name)'
+      'id, village_id, master_product_id, category_id, name, barcode, description, price, original_price, unit, stock_status, stock_qty, min_stock, cost_price, track_stock, image_url, is_featured, sort_order, updated_at, categories(id, name), villages(id, name, business_name)'
     )
     .single();
 
@@ -1626,6 +1698,26 @@ export async function updateAdminProduct(
       );
     }
     assertDemoProductMutationAccess(existing.village_id, actorUserId);
+
+    if (existing.master_product_id) {
+      if (
+        patch?.master_product_id !== undefined &&
+        (patch.master_product_id || null) !== existing.master_product_id
+      ) {
+        throw createRlsError('Referensi Master Produk tidak dapat diubah.');
+      }
+      const touchesLocked = MASTER_LOCKED_PRODUCT_FIELDS.some((field) => {
+        if (patch?.[field] === undefined && sanitized[field] === undefined) {
+          return false;
+        }
+        return (sanitized[field] ?? null) !== (existing[field] ?? null);
+      });
+      if (touchesLocked) {
+        throw createRlsError(
+          'Produk dari Master Produk tidak dapat diubah oleh admin KDKMP.'
+        );
+      }
+    }
 
     const nextPrice =
       sanitized.price !== undefined ? sanitized.price : existing.price;
@@ -1705,14 +1797,25 @@ export async function updateAdminProduct(
     return { ...updated };
   }
 
+  // Only pre-read existing image metadata when image_url changes (for cleanup & lock guard);
+  // other master-locked fields are guarded atomically by DB trigger trg_products_protect_master_fields.
   let previousImageUrl = null;
   if (sanitized.image_url !== undefined) {
     const { data: prevRow } = await supabase
       .from('products')
-      .select('id, village_id, image_url')
+      .select('id, village_id, master_product_id, image_url')
       .eq('id', pid)
       .maybeSingle();
+
     previousImageUrl = prevRow?.image_url ?? null;
+    if (
+      prevRow?.master_product_id &&
+      (sanitized.image_url ?? null) !== (prevRow.image_url ?? null)
+    ) {
+      throw createRlsError(
+        'Produk dari Master Produk tidak dapat diubah oleh admin KDKMP.'
+      );
+    }
   }
 
   if (
@@ -1731,7 +1834,7 @@ export async function updateAdminProduct(
 
   const { data, error } = await query
     .select(
-      'id, village_id, category_id, name, barcode, description, price, original_price, unit, stock_status, stock_qty, min_stock, cost_price, track_stock, image_url, is_featured, sort_order, updated_at, categories(id, name), villages(id, name, business_name)'
+      'id, village_id, master_product_id, category_id, name, barcode, description, price, original_price, unit, stock_status, stock_qty, min_stock, cost_price, track_stock, image_url, is_featured, sort_order, updated_at, categories(id, name), villages(id, name, business_name)'
     )
     .single();
 
@@ -1934,9 +2037,15 @@ export async function batchUpdateAdminProductPrices(
     const byId = new Map(existing.map((p) => [p.id, p]));
 
     for (const item of items) {
-      if (!byId.has(String(item.id).trim())) {
+      const targetProd = byId.get(String(item.id).trim());
+      if (!targetProd) {
         throw createRlsError(
           'Akses ditolak: Produk tidak ditemukan pada koperasi ini.'
+        );
+      }
+      if (targetProd.master_product_id && Number(item.price) !== Number(targetProd.price)) {
+        throw createRlsError(
+          'Produk dari Master Produk tidak dapat diubah harganya oleh admin KDKMP.'
         );
       }
     }
@@ -1981,6 +2090,11 @@ export async function batchUpdateAdminProductPrices(
     const nextPrice = Math.round(Number(item.price));
     const current = currentMap.get(pid);
     if (current && current.price === nextPrice) continue;
+    if (current?.master_product_id) {
+      throw createRlsError(
+        'Produk dari Master Produk tidak dapat diubah harganya oleh admin KDKMP.'
+      );
+    }
 
     const patch = { price: nextPrice };
     if (
@@ -2089,6 +2203,420 @@ export async function deleteAdminProduct(
     id: pid,
     removedStorageObject,
   };
+}
+
+// -------------------------------------------------------------
+// MASTER PRODUK PUSAT (KHUSUS SUPER ADMIN TAMBAH/UBAH + ADOPSI KDKMP)
+// -------------------------------------------------------------
+
+function normalizeMasterProductRow(row) {
+  if (!row) return null;
+  const catObj = Array.isArray(row.categories)
+    ? row.categories[0]
+    : row.categories;
+  return {
+    id: row.id,
+    category_id: row.category_id ?? null,
+    category_name: row.category_name ?? catObj?.name ?? null,
+    name: row.name,
+    barcode: row.barcode ?? null,
+    description: row.description ?? null,
+    price: Number(row.price ?? 0),
+    original_price:
+      row.original_price !== null && row.original_price !== undefined
+        ? Number(row.original_price)
+        : null,
+    cost_price: Number(row.cost_price ?? 0),
+    unit: row.unit || 'pcs',
+    image_url: row.image_url ?? null,
+    is_active: row.is_active === undefined ? true : Boolean(row.is_active),
+    sort_order: Number(row.sort_order ?? 0),
+    adopted_count:
+      row.adopted_count !== undefined ? Number(row.adopted_count ?? 0) : undefined,
+    created_by: row.created_by ?? null,
+    created_at: row.created_at || null,
+    updated_at: row.updated_at || new Date().toISOString(),
+  };
+}
+
+function validateAndSanitizeMasterProductInput(payload, { isPartial = false } = {}) {
+  const out = {};
+
+  if (!isPartial || payload.name !== undefined) {
+    const cleanName = String(payload.name ?? '').trim();
+    if (!cleanName) {
+      throw new Error('Nama produk wajib diisi.');
+    }
+    if (cleanName.length > 150) {
+      throw new Error('Nama produk maksimal 150 karakter.');
+    }
+    out.name = cleanName;
+  }
+
+  if (!isPartial || payload.price !== undefined) {
+    const priceNum = Number(payload.price);
+    if (!Number.isFinite(priceNum) || priceNum < 0) {
+      throw new Error('Harga jual harus berupa angka minimal Rp 0.');
+    }
+    out.price = Math.round(priceNum);
+  }
+
+  if (!isPartial || payload.original_price !== undefined) {
+    const rawOrig = payload.original_price;
+    if (rawOrig === null || rawOrig === undefined || rawOrig === '') {
+      out.original_price = null;
+    } else {
+      const origNum = Number(rawOrig);
+      if (!Number.isFinite(origNum) || origNum <= 0) {
+        throw new Error('Harga coret harus lebih besar dari harga jual.');
+      }
+      out.original_price = Math.round(origNum);
+    }
+  }
+
+  if (payload.cost_price !== undefined) {
+    const rawCost =
+      payload.cost_price === '' || payload.cost_price === null
+        ? 0
+        : Number(payload.cost_price);
+    if (!Number.isFinite(rawCost) || rawCost < 0) {
+      throw new Error('Harga modal (HPP) harus berupa angka minimal Rp 0.');
+    }
+    out.cost_price = Math.round(rawCost);
+  } else if (!isPartial) {
+    out.cost_price = 0;
+  }
+
+  if (!isPartial || payload.unit !== undefined) {
+    const cleanUnit = String(payload.unit ?? 'pcs').trim();
+    if (!cleanUnit) {
+      throw new Error('Satuan wajib diisi.');
+    }
+    if (cleanUnit.length > 30) {
+      throw new Error('Satuan maksimal 30 karakter.');
+    }
+    out.unit = cleanUnit;
+  }
+
+  if (!isPartial || payload.category_id !== undefined) {
+    const cid = String(payload.category_id ?? '').trim();
+    out.category_id = cid || null;
+  }
+
+  if (!isPartial || payload.barcode !== undefined) {
+    const rawBarcode = String(payload.barcode ?? '').trim();
+    out.barcode = rawBarcode || null;
+  }
+
+  if (!isPartial || payload.description !== undefined) {
+    const desc = String(payload.description ?? '').trim();
+    out.description = desc || null;
+  }
+
+  if (!isPartial || payload.image_url !== undefined) {
+    const rawImg = String(payload.image_url ?? '').trim();
+    out.image_url = rawImg ? driveImageUrl(rawImg) : null;
+  }
+
+  if (payload.is_active !== undefined) {
+    out.is_active = Boolean(payload.is_active);
+  } else if (!isPartial) {
+    out.is_active = true;
+  }
+
+  if (payload.sort_order !== undefined && Number.isFinite(Number(payload.sort_order))) {
+    out.sort_order = Math.round(Number(payload.sort_order));
+  }
+
+  return out;
+}
+
+export async function getMasterProducts({
+  activeOnly = false,
+  force = false,
+  ttlMs = DEFAULT_TTL_MS,
+  isDemo = false,
+  demo = false,
+} = {}) {
+  const onlyActive = Boolean(activeOnly);
+  if (demo || isDemo || isDemoMode() || !supabase) {
+    return getDemoMasterProducts({ activeOnly: onlyActive });
+  }
+
+  return withCache(
+    `master_products:${onlyActive ? 'active' : 'all'}`,
+    async () => {
+      let query = supabase
+        .from('master_products')
+        .select(
+          'id, category_id, name, barcode, description, price, original_price, cost_price, unit, image_url, is_active, sort_order, created_by, created_at, updated_at, categories(id, name)'
+        )
+        .order('sort_order', { ascending: true })
+        .order('name', { ascending: true });
+
+      if (onlyActive) {
+        query = query.eq('is_active', true);
+      }
+
+      const { data, error } = await query;
+      if (error) throw error;
+      return (data ?? []).map(normalizeMasterProductRow);
+    },
+    { force, ttlMs }
+  );
+}
+
+export async function createMasterProduct(
+  payload,
+  { isDemo = false, demo = false, actorUserId, isSuperAdmin = false } = {}
+) {
+  const { admin, effectiveSuperAdmin } = resolveCategoryActor({
+    actorUserId,
+    isSuperAdmin,
+  });
+  if ((admin && admin.role !== 'super_admin') || (isDemoActive(demo || isDemo) && !effectiveSuperAdmin)) {
+    throw createRlsError(
+      'Akses ditolak: Hanya Super Admin yang dapat menambahkan Master Produk.'
+    );
+  }
+
+  const sanitized = validateAndSanitizeMasterProductInput(payload, {
+    isPartial: false,
+  });
+
+  if (
+    sanitized.original_price !== null &&
+    sanitized.original_price <= sanitized.price
+  ) {
+    throw new Error('Harga coret harus lebih besar dari harga jual.');
+  }
+
+  if (demo || isDemo || isDemoMode() || !supabase) {
+    const created = createDemoMasterProduct(sanitized, {
+      actorUserId: actorUserId || SUPER_ADMIN_USER_ID,
+    });
+    invalidateCache('master_products:');
+    return created;
+  }
+
+  const { data, error } = await supabase
+    .from('master_products')
+    .insert({
+      category_id: sanitized.category_id,
+      name: sanitized.name,
+      barcode: sanitized.barcode,
+      description: sanitized.description,
+      price: sanitized.price,
+      original_price: sanitized.original_price,
+      cost_price: sanitized.cost_price,
+      unit: sanitized.unit,
+      image_url: sanitized.image_url,
+      is_active: sanitized.is_active,
+      ...(sanitized.sort_order !== undefined ? { sort_order: sanitized.sort_order } : {}),
+    })
+    .select(
+      'id, category_id, name, barcode, description, price, original_price, cost_price, unit, image_url, is_active, sort_order, created_by, created_at, updated_at, categories(id, name)'
+    )
+    .single();
+
+  if (error) {
+    if (error.code === '23505') {
+      throw new Error('Barcode sudah terdaftar pada Master Produk lain.');
+    }
+    throw error;
+  }
+
+  invalidateCache('master_products:');
+  return normalizeMasterProductRow(data);
+}
+
+export async function updateMasterProduct(
+  masterProductId,
+  patch,
+  { isDemo = false, demo = false, actorUserId, isSuperAdmin = false } = {}
+) {
+  const mid = String(masterProductId ?? '').trim();
+  if (!mid) {
+    throw new Error('ID Master Produk wajib diisi.');
+  }
+
+  const { admin, effectiveSuperAdmin } = resolveCategoryActor({
+    actorUserId,
+    isSuperAdmin,
+  });
+  if ((admin && admin.role !== 'super_admin') || (isDemoActive(demo || isDemo) && !effectiveSuperAdmin)) {
+    throw createRlsError(
+      'Akses ditolak: Hanya Super Admin yang dapat mengubah Master Produk.'
+    );
+  }
+
+  const sanitized = validateAndSanitizeMasterProductInput(patch, {
+    isPartial: true,
+  });
+
+  if (demo || isDemo || isDemoMode() || !supabase) {
+    const existing = findDemoMasterProductById(mid);
+    if (!existing) {
+      throw createRlsError('Master Produk tidak ditemukan.');
+    }
+    const oldImageUrl = existing.image_url;
+    const updated = updateDemoMasterProduct(mid, sanitized);
+
+    if (
+      sanitized.image_url !== undefined &&
+      oldImageUrl &&
+      oldImageUrl !== updated.image_url
+    ) {
+      await deleteProductImage(oldImageUrl, {
+        scope: 'master',
+        isDemo: true,
+        demo: true,
+        actorUserId: actorUserId || SUPER_ADMIN_USER_ID,
+        isSuperAdmin: true,
+      }).catch(() => {});
+    }
+
+    invalidateCache('master_products:');
+    invalidateVillageCatalogCache();
+    return updated;
+  }
+
+  let previousImageUrl = null;
+  if (sanitized.image_url !== undefined || (sanitized.price !== undefined && sanitized.original_price === undefined)) {
+    const { data: prevRow } = await supabase
+      .from('master_products')
+      .select('id, image_url, price, original_price')
+      .eq('id', mid)
+      .maybeSingle();
+    previousImageUrl = prevRow?.image_url ?? null;
+    if (
+      sanitized.price !== undefined &&
+      sanitized.original_price === undefined &&
+      prevRow?.original_price !== null &&
+      prevRow?.original_price !== undefined &&
+      prevRow.original_price <= sanitized.price
+    ) {
+      sanitized.original_price = null;
+    }
+  }
+
+  if (
+    sanitized.price !== undefined &&
+    sanitized.original_price !== undefined &&
+    sanitized.original_price !== null &&
+    sanitized.original_price <= sanitized.price
+  ) {
+    throw new Error('Harga coret harus lebih besar dari harga jual.');
+  }
+
+  const { data, error } = await supabase
+    .from('master_products')
+    .update(sanitized)
+    .eq('id', mid)
+    .select(
+      'id, category_id, name, barcode, description, price, original_price, cost_price, unit, image_url, is_active, sort_order, created_by, created_at, updated_at, categories(id, name)'
+    )
+    .single();
+
+  if (error) {
+    if (error.code === '23505') {
+      throw new Error('Barcode sudah terdaftar pada Master Produk lain.');
+    }
+    throw error;
+  }
+
+  if (
+    sanitized.image_url !== undefined &&
+    previousImageUrl &&
+    previousImageUrl !== sanitized.image_url
+  ) {
+    await deleteProductImage(previousImageUrl, {
+      scope: 'master',
+      isDemo,
+      demo,
+      actorUserId,
+      isSuperAdmin: true,
+    }).catch(() => {});
+  }
+
+  invalidateCache('master_products:');
+  invalidateVillageCatalogCache();
+  return normalizeMasterProductRow(data);
+}
+
+export async function adoptMasterProduct(
+  payload = {},
+  { isDemo = false, demo = false, actorUserId } = {}
+) {
+  const vid = String(payload?.villageId ?? payload?.village_id ?? '').trim();
+  const mid = String(payload?.masterProductId ?? payload?.master_product_id ?? '').trim();
+  if (!vid) {
+    throw new Error('Koperasi belum dipilih.');
+  }
+  if (!mid) {
+    throw new Error('Master Produk wajib dipilih.');
+  }
+
+  const rawStockQty =
+    payload.stock_qty === '' || payload.stock_qty === null || payload.stock_qty === undefined
+      ? 0
+      : Number(payload.stock_qty);
+  if (!Number.isFinite(rawStockQty) || !Number.isInteger(rawStockQty) || rawStockQty < 0) {
+    throw new Error('Stok awal harus berupa bilangan bulat minimal 0.');
+  }
+
+  const rawMinStock =
+    payload.min_stock === '' || payload.min_stock === null || payload.min_stock === undefined
+      ? 5
+      : Number(payload.min_stock);
+  if (!Number.isFinite(rawMinStock) || !Number.isInteger(rawMinStock) || rawMinStock < 0) {
+    throw new Error('Stok minimum harus berupa bilangan bulat minimal 0.');
+  }
+
+  const trackStock = payload.track_stock === undefined ? true : Boolean(payload.track_stock);
+  const stockStatus = String(payload.stock_status ?? 'ready').trim();
+  if (!['ready', 'pre-order', 'habis'].includes(stockStatus)) {
+    throw new Error('Status stok tidak valid.');
+  }
+  const isFeatured = Boolean(payload.is_featured);
+
+  if (demo || isDemo || isDemoMode() || !supabase) {
+    assertDemoProductMutationAccess(vid, actorUserId);
+    const adopted = adoptDemoMasterProduct({
+      villageId: vid,
+      masterProductId: mid,
+      stock_qty: rawStockQty,
+      min_stock: rawMinStock,
+      track_stock: trackStock,
+      stock_status: stockStatus,
+      is_featured: isFeatured,
+      actorUserId,
+    });
+    invalidateCache('master_products:');
+    invalidateVillageCatalogCache();
+    return adopted;
+  }
+
+  const { data, error } = await supabase.rpc('adopt_master_product', {
+    p_village_id: vid,
+    p_master_product_id: mid,
+    p_stock_qty: rawStockQty,
+    p_min_stock: rawMinStock,
+    p_track_stock: trackStock,
+    p_stock_status: stockStatus,
+    p_is_featured: isFeatured,
+  });
+
+  if (error) {
+    if (error.code === '23505') {
+      throw new Error('Produk master ini sudah digunakan di KDKMP Anda.');
+    }
+    throw error;
+  }
+
+  invalidateCache('master_products:');
+  invalidateVillageCatalogCache();
+  return normalizeProductRow(data);
 }
 
 function normalizeTimeString(rawTime, fallback = '07:00') {

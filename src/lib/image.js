@@ -1,4 +1,5 @@
 export const PRODUCT_IMAGES_BUCKET = 'product-images';
+export const MASTER_IMAGE_FOLDER = 'master';
 export const MAX_IMAGE_SIDE_PX = 800;
 export const MAX_LOGO_SIDE_PX = 256;
 export const MAX_IMAGE_BYTES = 100 * 1024; // 102.400 bytes (100 KB)
@@ -57,6 +58,16 @@ export function buildProductImagePath(villageId, uuid = generateUuid()) {
   }
   const cleanUuid = String(uuid ?? '').trim() || generateUuid();
   return `${vid}/${cleanUuid}.webp`;
+}
+
+export function buildMasterProductImagePath(uuid = generateUuid()) {
+  const cleanUuid = String(uuid ?? '').trim() || generateUuid();
+  return `${MASTER_IMAGE_FOLDER}/${cleanUuid}.webp`;
+}
+
+export function isMasterStorageObjectPath(objectPath) {
+  const clean = String(objectPath ?? '').trim();
+  return clean.startsWith(`${MASTER_IMAGE_FOLDER}/`);
 }
 
 export function extractStorageObjectPath(imageUrl, bucket = PRODUCT_IMAGES_BUCKET) {

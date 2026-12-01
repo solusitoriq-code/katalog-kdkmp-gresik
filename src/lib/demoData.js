@@ -647,6 +647,7 @@ function toCatalogProductShape(p, categoryName = p.category_name ?? null) {
   return {
     id: p.id,
     village_id: p.village_id,
+    master_product_id: p.master_product_id ?? null,
     category_id: p.category_id ?? null,
     category_name: categoryName,
     name: p.name,
@@ -939,6 +940,84 @@ let demoCategoriesByVillage = {
   [BUNGAH_SUKOREJO_VILLAGE_ID]: [],
 };
 
+const INITIAL_DEMO_MASTER_PRODUCTS = [
+  {
+    id: '00000000-0000-4000-8500-000000000001',
+    category_id: GOLOKAN_CATEGORIES[0].id,
+    category_name: GOLOKAN_CATEGORIES[0].name,
+    name: 'Beras SPHP Bulog 5kg',
+    barcode: '899000100001',
+    description: 'Beras Stabilisasi Pasokan dan Harga Pangan kemasan 5 kg.',
+    price: 62500,
+    original_price: 65000,
+    cost_price: 57500,
+    unit: 'karung',
+    image_url: null,
+    is_active: true,
+    sort_order: 1,
+    created_by: SUPER_ADMIN_USER_ID,
+    created_at: '2026-11-09T00:00:00Z',
+    updated_at: '2026-11-09T00:00:00Z',
+  },
+  {
+    id: '00000000-0000-4000-8500-000000000002',
+    category_id: GOLOKAN_CATEGORIES[1].id,
+    category_name: GOLOKAN_CATEGORIES[1].name,
+    name: 'Minyakita Pouch 1 Liter',
+    barcode: '899000100002',
+    description: 'Minyak goreng rakyat kemasan pouch 1 liter sesuai HET.',
+    price: 15700,
+    original_price: 17000,
+    cost_price: 14200,
+    unit: 'liter',
+    image_url: null,
+    is_active: true,
+    sort_order: 2,
+    created_by: SUPER_ADMIN_USER_ID,
+    created_at: '2026-11-09T00:00:00Z',
+    updated_at: '2026-11-09T00:00:00Z',
+  },
+  {
+    id: '00000000-0000-4000-8500-000000000003',
+    category_id: GOLOKAN_CATEGORIES[1].id,
+    category_name: GOLOKAN_CATEGORIES[1].name,
+    name: 'Gula Konsumsi Agrinas 1kg',
+    barcode: '899000100003',
+    description: 'Gula pasir putih kristal bersih kemasan 1 kg.',
+    price: 17500,
+    original_price: null,
+    cost_price: 15800,
+    unit: 'kg',
+    image_url: null,
+    is_active: true,
+    sort_order: 3,
+    created_by: SUPER_ADMIN_USER_ID,
+    created_at: '2026-11-09T00:00:00Z',
+    updated_at: '2026-11-09T00:00:00Z',
+  },
+  {
+    id: '00000000-0000-4000-8500-000000000004',
+    category_id: GOLOKAN_CATEGORIES[2].id,
+    category_name: GOLOKAN_CATEGORIES[2].name,
+    name: 'Tepung Terigu Protein Sedang 1kg',
+    barcode: '899000100004',
+    description: 'Tepung terigu serbaguna kemasan 1 kg.',
+    price: 12000,
+    original_price: 13500,
+    cost_price: 10500,
+    unit: 'kg',
+    image_url: null,
+    is_active: true,
+    sort_order: 4,
+    created_by: SUPER_ADMIN_USER_ID,
+    created_at: '2026-11-09T00:00:00Z',
+    updated_at: '2026-11-09T00:00:00Z',
+  },
+];
+
+let demoMasterProducts = INITIAL_DEMO_MASTER_PRODUCTS.map((m) => ({ ...m }));
+let demoMasterProductSeq = 10;
+
 let demoProductsByVillage = {
   [GOLOKAN_VILLAGE_ID]: INITIAL_PRODUCTS_BY_VILLAGE[GOLOKAN_VILLAGE_ID].map((p) => ({ ...p })),
   [SUKOREJO_VILLAGE_ID]: INITIAL_PRODUCTS_BY_VILLAGE[SUKOREJO_VILLAGE_ID].map((p) => ({ ...p })),
@@ -993,6 +1072,8 @@ export function resetDemoAdminData() {
     [SUKOREJO_VILLAGE_ID]: INITIAL_PRODUCTS_BY_VILLAGE[SUKOREJO_VILLAGE_ID].map((p) => ({ ...p })),
     [BUNGAH_SUKOREJO_VILLAGE_ID]: INITIAL_PRODUCTS_BY_VILLAGE[BUNGAH_SUKOREJO_VILLAGE_ID].map((p) => ({ ...p })),
   };
+  demoMasterProducts = INITIAL_DEMO_MASTER_PRODUCTS.map((m) => ({ ...m }));
+  demoMasterProductSeq = 10;
   demoStorageObjects = new Map();
   resetDemoStockMovements();
   resetDemoCashShifts();
@@ -1352,13 +1433,23 @@ export function getDemoVillageCatalog(kecamatan, desa) {
   const catMap = new Map(
     [...getAllDemoCategories(), ...cats].map((c) => [c.id, c.name])
   );
-  const prods = (demoProductsByVillage[vid] || catalog?.products || []).map((p) =>
+  const allCatObjects = [...getAllDemoCategories(), ...cats];
+  const rawProds = demoProductsByVillage[vid] || catalog?.products || [];
+  const usedExtraCats = [];
+  for (const p of rawProds) {
+    if (p?.category_id) {
+      const catObj = allCatObjects.find((c) => c.id === p.category_id);
+      if (catObj) usedExtraCats.push(catObj);
+    }
+  }
+  const finalCats = mergeUniqueDemoCategories([...cats, ...usedExtraCats]);
+  const prods = rawProds.map((p) =>
     toCatalogProductShape(p, p.category_id ? (catMap.get(p.category_id) ?? null) : null)
   );
   return {
     subdistrict: subdistrictObj,
     village: villageObj,
-    categories: cats,
+    categories: finalCats,
     products: prods,
   };
 }
@@ -1613,6 +1704,9 @@ export function updateDemoCategoryInStore(categoryId, { name, sort_order } = {})
         p.category_id === cid ? { ...p, category_name: name } : p
       );
     }
+    demoMasterProducts = demoMasterProducts.map((m) =>
+      m.category_id === cid ? { ...m, category_name: name } : m
+    );
   }
 
   return { ...updated };
@@ -1686,7 +1780,7 @@ export function deleteDemoCategoryInStore(categoryId) {
     }));
   }
 
-  // ON DELETE SET NULL across all village products referencing deleted category
+  // ON DELETE SET NULL across all village products & master products referencing deleted category
   for (const vid of Object.keys(demoProductsByVillage)) {
     demoProductsByVillage[vid] = (demoProductsByVillage[vid] || []).map((p) =>
       deletedIds.has(p.category_id)
@@ -1694,6 +1788,11 @@ export function deleteDemoCategoryInStore(categoryId) {
         : p
     );
   }
+  demoMasterProducts = demoMasterProducts.map((m) =>
+    deletedIds.has(m.category_id)
+      ? { ...m, category_id: null, category_name: null }
+      : m
+  );
   return true;
 }
 
@@ -1713,6 +1812,7 @@ export function getDemoAdminProductsByVillageId(villageId) {
   return list
     .map((p) => ({
       ...p,
+      master_product_id: p.master_product_id ?? null,
       category_name: p.category_id ? (catMap.get(p.category_id) ?? null) : null,
       kdkmp_name: kdkmpName,
       village_name: villageName,
@@ -1733,6 +1833,7 @@ export function getAllDemoAdminProducts() {
     for (const p of products) {
       allProducts.push({
         ...p,
+        master_product_id: p.master_product_id ?? null,
         category_name: p.category_id ? (catMap.get(p.category_id) ?? p.category_name ?? null) : null,
         kdkmp_name: kdkmpName,
         village_name: villageName,
@@ -1746,6 +1847,324 @@ export function getAllDemoAdminProducts() {
       (a.sort_order ?? 0) - (b.sort_order ?? 0) ||
       a.name.localeCompare(b.name, 'id')
   );
+}
+
+export function getDemoMasterProducts({ activeOnly = false } = {}) {
+  const catMap = new Map(getAllDemoCategories().map((c) => [c.id, c.name]));
+  const adoptedCounts = new Map();
+  for (const prods of Object.values(demoProductsByVillage)) {
+    for (const p of prods || []) {
+      if (p?.master_product_id) {
+        adoptedCounts.set(p.master_product_id, (adoptedCounts.get(p.master_product_id) || 0) + 1);
+      }
+    }
+  }
+
+  let list = demoMasterProducts;
+  if (activeOnly) {
+    list = list.filter((m) => m.is_active !== false);
+  }
+
+  return list
+    .map((m) => ({
+      ...m,
+      category_name: m.category_id ? (catMap.get(m.category_id) ?? m.category_name ?? null) : null,
+      adopted_count: adoptedCounts.get(m.id) || 0,
+    }))
+    .sort((a, b) => (a.sort_order ?? 0) - (b.sort_order ?? 0) || a.name.localeCompare(b.name, 'id'));
+}
+
+export function findDemoMasterProductById(masterProductId) {
+  const mid = String(masterProductId ?? '').trim();
+  if (!mid) return null;
+  const found = demoMasterProducts.find((m) => m.id === mid);
+  if (!found) return null;
+  const catMap = new Map(getAllDemoCategories().map((c) => [c.id, c.name]));
+  return {
+    ...found,
+    category_name: found.category_id ? (catMap.get(found.category_id) ?? found.category_name ?? null) : null,
+  };
+}
+
+export function createDemoMasterProduct(payload = {}, { actorUserId = null } = {}) {
+  const cleanBarcode = payload.barcode ? String(payload.barcode).trim() : null;
+  if (cleanBarcode) {
+    const dupBarcode = demoMasterProducts.some(
+      (m) => m.barcode && m.barcode.trim().toLowerCase() === cleanBarcode.toLowerCase()
+    );
+    if (dupBarcode) {
+      const err = new Error('Barcode sudah terdaftar pada Master Produk lain.');
+      err.code = '23505';
+      throw err;
+    }
+  }
+
+  const cat = payload.category_id ? findDemoCategoryById(payload.category_id) : null;
+  if (payload.category_id && !cat) {
+    const err = new Error('Kategori tidak ditemukan.');
+    err.code = '22023';
+    throw err;
+  }
+
+  demoMasterProductSeq += 1;
+  const maxSort = demoMasterProducts.reduce(
+    (max, m) => Math.max(max, Number(m.sort_order ?? 0)),
+    0
+  );
+  const nowIso = new Date().toISOString();
+  const created = {
+    id: `00000000-0000-4000-8500-${String(demoMasterProductSeq).padStart(12, '0')}`,
+    category_id: payload.category_id || null,
+    category_name: cat ? cat.name : null,
+    name: String(payload.name ?? '').trim(),
+    barcode: cleanBarcode,
+    description: payload.description ? String(payload.description).trim() : null,
+    price: Math.max(0, Math.round(Number(payload.price ?? 0))),
+    original_price:
+      payload.original_price !== null && payload.original_price !== undefined
+        ? Math.round(Number(payload.original_price))
+        : null,
+    cost_price: Math.max(0, Math.round(Number(payload.cost_price ?? 0))),
+    unit: String(payload.unit ?? 'pcs').trim() || 'pcs',
+    image_url: payload.image_url ? String(payload.image_url).trim() : null,
+    is_active: payload.is_active === undefined ? true : Boolean(payload.is_active),
+    sort_order: Number.isFinite(Number(payload.sort_order))
+      ? Number(payload.sort_order)
+      : maxSort + 1,
+    created_by: actorUserId ? String(actorUserId) : SUPER_ADMIN_USER_ID,
+    created_at: nowIso,
+    updated_at: nowIso,
+  };
+
+  demoMasterProducts = [...demoMasterProducts, created];
+  return findDemoMasterProductById(created.id);
+}
+
+export function updateDemoMasterProduct(masterProductId, patch = {}) {
+  const mid = String(masterProductId ?? '').trim();
+  const idx = demoMasterProducts.findIndex((m) => m.id === mid);
+  if (idx === -1) {
+    const err = new Error('Master Produk tidak ditemukan.');
+    err.code = 'P0002';
+    throw err;
+  }
+
+  const current = demoMasterProducts[idx];
+  const nextBarcode =
+    patch.barcode !== undefined
+      ? (patch.barcode ? String(patch.barcode).trim() : null)
+      : current.barcode;
+
+  if (nextBarcode) {
+    const dupBarcode = demoMasterProducts.some(
+      (m) =>
+        m.id !== mid &&
+        m.barcode &&
+        m.barcode.trim().toLowerCase() === nextBarcode.toLowerCase()
+    );
+    if (dupBarcode) {
+      const err = new Error('Barcode sudah terdaftar pada Master Produk lain.');
+      err.code = '23505';
+      throw err;
+    }
+  }
+
+  const nextCategoryId =
+    patch.category_id !== undefined ? (patch.category_id || null) : current.category_id;
+  let nextCategoryName = current.category_name;
+  if (patch.category_id !== undefined) {
+    if (!nextCategoryId) {
+      nextCategoryName = null;
+    } else {
+      const cat = findDemoCategoryById(nextCategoryId);
+      if (!cat) {
+        const err = new Error('Kategori tidak ditemukan.');
+        err.code = '22023';
+        throw err;
+      }
+      nextCategoryName = cat.name;
+    }
+  }
+
+  const nextPrice =
+    patch.price !== undefined ? Math.max(0, Math.round(Number(patch.price))) : current.price;
+  let nextOriginalPrice =
+    patch.original_price !== undefined
+      ? (patch.original_price !== null && patch.original_price !== ''
+          ? Math.round(Number(patch.original_price))
+          : null)
+      : current.original_price;
+
+  if (
+    patch.original_price !== undefined &&
+    nextOriginalPrice !== null &&
+    nextOriginalPrice <= nextPrice
+  ) {
+    throw new Error('Harga coret harus lebih besar dari harga jual.');
+  }
+  if (
+    patch.original_price === undefined &&
+    nextOriginalPrice !== null &&
+    nextOriginalPrice <= nextPrice
+  ) {
+    nextOriginalPrice = null;
+  }
+
+  const nowIso = new Date().toISOString();
+  const updated = {
+    ...current,
+    ...(patch.name !== undefined ? { name: String(patch.name).trim() } : {}),
+    ...(patch.description !== undefined
+      ? { description: patch.description ? String(patch.description).trim() : null }
+      : {}),
+    ...(patch.unit !== undefined ? { unit: String(patch.unit || 'pcs').trim() || 'pcs' } : {}),
+    ...(patch.cost_price !== undefined
+      ? { cost_price: Math.max(0, Math.round(Number(patch.cost_price))) }
+      : {}),
+    ...(patch.image_url !== undefined
+      ? { image_url: patch.image_url ? String(patch.image_url).trim() : null }
+      : {}),
+    ...(patch.is_active !== undefined ? { is_active: Boolean(patch.is_active) } : {}),
+    ...(patch.sort_order !== undefined && Number.isFinite(Number(patch.sort_order))
+      ? { sort_order: Number(patch.sort_order) }
+      : {}),
+    category_id: nextCategoryId,
+    category_name: nextCategoryName,
+    barcode: nextBarcode,
+    price: nextPrice,
+    original_price: nextOriginalPrice,
+    updated_at: nowIso,
+  };
+
+  demoMasterProducts = demoMasterProducts.map((m, i) => (i === idx ? updated : m));
+
+  // Sinkronisasi ke seluruh produk KDKMP yang menautkan master_product_id ini
+  for (const vid of Object.keys(demoProductsByVillage)) {
+    const list = demoProductsByVillage[vid] || [];
+    let changed = false;
+    const nextList = list.map((p) => {
+      if (p.master_product_id !== mid) return p;
+      changed = true;
+      return syncDemoProductStockStatus({
+        ...p,
+        name: updated.name,
+        image_url: updated.image_url,
+        category_id: updated.category_id,
+        category_name: updated.category_name,
+        unit: updated.unit,
+        barcode: updated.barcode,
+        description: updated.description,
+        price: updated.price,
+        original_price: updated.original_price,
+        cost_price: updated.cost_price,
+        updated_at: nowIso,
+      });
+    });
+    if (changed) {
+      demoProductsByVillage[vid] = nextList;
+    }
+  }
+
+  return getDemoMasterProducts().find((m) => m.id === mid) || { ...updated };
+}
+
+export function adoptDemoMasterProduct({
+  villageId,
+  masterProductId,
+  stock_qty = 0,
+  min_stock = 5,
+  track_stock = true,
+  stock_status = 'ready',
+  is_featured = false,
+  actorUserId = null,
+} = {}) {
+  const vid = String(villageId ?? '').trim();
+  const mid = String(masterProductId ?? '').trim();
+  if (!vid || !mid) {
+    throw new Error('KDKMP dan Master Produk wajib diisi.');
+  }
+
+  const master = findDemoMasterProductById(mid);
+  if (!master) {
+    const err = new Error('Master Produk tidak ditemukan.');
+    err.code = 'P0002';
+    throw err;
+  }
+  if (master.is_active === false) {
+    throw new Error('Master Produk sudah tidak aktif.');
+  }
+
+  const existingList = demoProductsByVillage[vid] || [];
+  if (existingList.some((p) => p.master_product_id === mid)) {
+    const err = new Error('Produk master ini sudah digunakan di KDKMP Anda.');
+    err.code = '23505';
+    throw err;
+  }
+
+  const parsedStockQty = Math.max(0, Math.floor(Number(stock_qty ?? 0) || 0));
+  const parsedMinStock = Math.max(0, Math.floor(Number(min_stock ?? 5) || 0));
+  const parsedTrackStock = track_stock === undefined ? true : Boolean(track_stock);
+  const resolvedStatus = ['ready', 'pre-order', 'habis'].includes(String(stock_status || 'ready'))
+    ? String(stock_status || 'ready')
+    : 'ready';
+
+  const maxSort = existingList.reduce(
+    (max, p) => Math.max(max, Number(p.sort_order ?? 0)),
+    0
+  );
+  const nowIso = new Date().toISOString();
+  const suffix = `${Date.now().toString(16)}${Math.floor(Math.random() * 65536)
+    .toString(16)
+    .padStart(4, '0')}`.slice(-12);
+
+  const created = syncDemoProductStockStatus({
+    id: `00000000-0000-4000-8600-${suffix}`,
+    village_id: vid,
+    master_product_id: master.id,
+    category_id: master.category_id,
+    category_name: master.category_name,
+    name: master.name,
+    barcode: master.barcode,
+    description: master.description,
+    price: master.price,
+    original_price: master.original_price,
+    cost_price: master.cost_price,
+    unit: master.unit,
+    stock_status: resolvedStatus,
+    stock_qty: parsedStockQty,
+    min_stock: parsedMinStock,
+    track_stock: parsedTrackStock,
+    image_url: master.image_url,
+    is_featured: Boolean(is_featured),
+    sort_order: maxSort + 1,
+    updated_at: nowIso,
+  });
+
+  demoProductsByVillage[vid] = [...existingList, created];
+
+  if (created.track_stock && created.stock_qty > 0) {
+    demoStockMovementSeq += 1;
+    demoStockMovements = [
+      {
+        id: `00000000-0000-4000-8300-${String(demoStockMovementSeq).padStart(12, '0')}`,
+        village_id: vid,
+        product_id: created.id,
+        movement_type: 'manual_adjust',
+        qty_before: 0,
+        qty_delta: created.stock_qty,
+        qty_after: created.stock_qty,
+        unit_cost: Number(created.cost_price ?? 0),
+        ref_table: 'products',
+        ref_id: created.id,
+        note: 'Stok awal produk master',
+        created_by: actorUserId ? String(actorUserId) : null,
+        created_at: nowIso,
+      },
+      ...demoStockMovements,
+    ];
+  }
+
+  return getDemoAdminProductsByVillageId(vid).find((p) => p.id === created.id) || { ...created };
 }
 
 export function setDemoAdminProductsByVillageId(villageId, products) {

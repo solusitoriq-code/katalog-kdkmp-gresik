@@ -39,6 +39,8 @@ export default function AdminApp({
   initialStockOpnames = null,
   initialStockOpname = null,
   initialProducts = null,
+  initialMasterProducts = null,
+  initialProductTab = 'kdkmp',
   initialCategories = null,
   initialQuickPriceMode = false,
   initialVillage = null,
@@ -127,9 +129,11 @@ export default function AdminApp({
             element={
               <AdminProductsPage
                 initialProducts={initialProducts}
+                initialMasterProducts={initialMasterProducts}
                 initialCategories={initialCategories}
                 initialQuickPriceMode={initialQuickPriceMode}
                 initialPage={initialProductPage}
+                initialTab={initialProductTab}
               />
             }
           />

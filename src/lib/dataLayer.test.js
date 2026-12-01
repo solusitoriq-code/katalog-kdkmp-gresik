@@ -1,20 +1,31 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
-import { driveImageUrl } from './image';
+import { driveImageUrl, extractStorageObjectPath } from './image';
 import { getCache, setCache, clearCache, invalidateCache, withCache } from './cache';
 import { isSupabaseConfigured, isDemoMode } from './supabase';
 import {
   getSubdistricts,
   getVillageDirectory,
   getVillageCatalog,
+  getAdminCategories,
   getAdminProducts,
+  updateAdminProduct,
+  batchUpdateAdminProductPrices,
+  deleteAdminProduct,
+  uploadProductImage,
+  getMasterProducts,
+  createMasterProduct,
+  updateMasterProduct,
+  adoptMasterProduct,
   adjustProductStock,
   getProductStockMovements,
   validateAndSanitizeVillageSettings,
   updateAdminVillageSettings,
+  getDemoStorageObject,
 } from './api';
 import { resetDemoAdminData, SUPER_ADMIN_USER_ID } from './demoData';
 
 const GOLOKAN_VILLAGE_ID = '00000000-0000-4000-8000-352509200800';
+const SUKOREJO_VILLAGE_ID = '00000000-0000-4000-8000-352509200100';
 const ADMIN_GOLOKAN_ID = '00000000-0000-4000-9000-352509200800';
 const ADMIN_SUKOREJO_ID = '00000000-0000-4000-9000-352509200100';
 
@@ -615,6 +626,415 @@ describe('F2-02 operational inventory, stock ledger, and village flags', () => {
           section: 'sales',
         })
       ).rejects.toThrow(/Tanggal awal tidak boleh melebihi tanggal akhir/i);
+    } finally {
+      vi.doUnmock('./supabase');
+      vi.resetModules();
+    }
+  });
+});
+
+describe('Master Produk Pusat, Adopsi KDKMP, Sinkronisasi & Proteksi Edit', () => {
+  beforeEach(() => {
+    clearCache();
+    resetDemoAdminData();
+  });
+
+  it('enforces super_admin-only master_products CRUD, adopts into KDKMP with initial stock & ledger, cascades updates, and locks village_admin edits', async () => {
+    const categories = await getAdminCategories(null, {
+      demo: true,
+      actorUserId: SUPER_ADMIN_USER_ID,
+      isSuperAdmin: true,
+    });
+    const initialMasters = await getMasterProducts({ demo: true });
+    expect(initialMasters.length).toBeGreaterThanOrEqual(4);
+
+    // 1. village_admin cannot upload master image or create/update master_products
+    await expect(
+      uploadProductImage(
+        {
+          scope: 'master',
+          file: { name: 'ilegal.jpg', type: 'image/jpeg', size: 40000 },
+        },
+        { demo: true, actorUserId: ADMIN_GOLOKAN_ID }
+      )
+    ).rejects.toThrow(/Akses ditolak/i);
+
+    await expect(
+      createMasterProduct(
+        {
+          name: 'Produk Master Ilegal',
+          price: 15000,
+          unit: 'pcs',
+        },
+        { demo: true, actorUserId: ADMIN_GOLOKAN_ID }
+      )
+    ).rejects.toThrow(/Akses ditolak/i);
+
+    await expect(
+      updateMasterProduct(
+        initialMasters[0].id,
+        { price: 99000 },
+        { demo: true, actorUserId: ADMIN_GOLOKAN_ID }
+      )
+    ).rejects.toThrow(/Akses ditolak/i);
+
+    // 2. super_admin uploads master image and creates master product with all 9 fields
+    const masterPhoto1 = await uploadProductImage(
+      {
+        scope: 'master',
+        file: { name: 'master1.jpg', type: 'image/jpeg', size: 120000, width: 1200, height: 900 },
+      },
+      { demo: true, actorUserId: SUPER_ADMIN_USER_ID, isSuperAdmin: true }
+    );
+    expect(masterPhoto1.objectPath).toMatch(/^master\/[0-9a-f-]{36}\.webp$/i);
+    expect(getDemoStorageObject(masterPhoto1.objectPath)).not.toBeNull();
+
+    const createdMaster = await createMasterProduct(
+      {
+        name: 'Susu UHT Merah Putih 1L',
+        category_id: categories[3].id,
+        barcode: '899555000999',
+        description: 'Susu segar kemasan kotak 1 liter.',
+        price: 19500,
+        original_price: 22000,
+        cost_price: 16500,
+        unit: 'liter',
+        image_url: masterPhoto1.publicUrl,
+        is_active: true,
+      },
+      { demo: true, actorUserId: SUPER_ADMIN_USER_ID, isSuperAdmin: true }
+    );
+    expect(createdMaster.name).toBe('Susu UHT Merah Putih 1L');
+    expect(createdMaster.price).toBe(19500);
+    expect(createdMaster.original_price).toBe(22000);
+    expect(createdMaster.cost_price).toBe(16500);
+
+    // Duplicate barcode in master_products is rejected
+    await expect(
+      createMasterProduct(
+        {
+          name: 'Produk Barcode Kembar',
+          barcode: '899555000999',
+          price: 10000,
+          unit: 'pcs',
+        },
+        { demo: true, actorUserId: SUPER_ADMIN_USER_ID, isSuperAdmin: true }
+      )
+    ).rejects.toThrow(/Barcode sudah terdaftar/i);
+
+    // 3. Golokan & Sukorejo adopt the master product with independent initial stocks
+    const golokanAdopted = await adoptMasterProduct(
+      {
+        villageId: GOLOKAN_VILLAGE_ID,
+        masterProductId: createdMaster.id,
+        stock_qty: 15,
+        min_stock: 4,
+        track_stock: true,
+        stock_status: 'ready',
+        is_featured: true,
+      },
+      { demo: true, actorUserId: ADMIN_GOLOKAN_ID }
+    );
+    expect(golokanAdopted.master_product_id).toBe(createdMaster.id);
+    expect(golokanAdopted.name).toBe('Susu UHT Merah Putih 1L');
+    expect(golokanAdopted.price).toBe(19500);
+    expect(golokanAdopted.original_price).toBe(22000);
+    expect(golokanAdopted.cost_price).toBe(16500);
+    expect(golokanAdopted.stock_qty).toBe(15);
+    expect(golokanAdopted.is_featured).toBe(true);
+
+    const initMovements = await getProductStockMovements(golokanAdopted.id, 10, {
+      demo: true,
+      actorUserId: ADMIN_GOLOKAN_ID,
+    });
+    expect(initMovements).toHaveLength(1);
+    expect(initMovements[0]).toMatchObject({
+      movement_type: 'manual_adjust',
+      qty_before: 0,
+      qty_delta: 15,
+      qty_after: 15,
+      unit_cost: 16500,
+      note: 'Stok awal produk master',
+    });
+
+    // Adopting same master product twice in same village is rejected
+    await expect(
+      adoptMasterProduct(
+        {
+          villageId: GOLOKAN_VILLAGE_ID,
+          masterProductId: createdMaster.id,
+          stock_qty: 5,
+        },
+        { demo: true, actorUserId: ADMIN_GOLOKAN_ID }
+      )
+    ).rejects.toThrow(/sudah digunakan/i);
+
+    // Sukorejo adopts the same master product with stock_qty = 8
+    const sukorejoAdopted = await adoptMasterProduct(
+      {
+        villageId: SUKOREJO_VILLAGE_ID,
+        masterProductId: createdMaster.id,
+        stock_qty: 8,
+        min_stock: 2,
+        track_stock: true,
+        stock_status: 'ready',
+        is_featured: false,
+      },
+      { demo: true, actorUserId: ADMIN_SUKOREJO_ID }
+    );
+    expect(sukorejoAdopted.stock_qty).toBe(8);
+    expect(sukorejoAdopted.master_product_id).toBe(createdMaster.id);
+
+    // 4. village_admin CANNOT edit master fields on adopted product, nor quick-edit price
+    for (const forbiddenPatch of [
+      { name: 'Nama Diubah Desa' },
+      { price: 25000 },
+      { original_price: 30000 },
+      { cost_price: 12000 },
+      { unit: 'pcs' },
+      { barcode: '111222333' },
+      { description: 'Deskripsi diubah desa' },
+      { category_id: categories[0].id },
+      { image_url: 'https://example.com/override.webp' },
+    ]) {
+      await expect(
+        updateAdminProduct(golokanAdopted.id, forbiddenPatch, {
+          villageId: GOLOKAN_VILLAGE_ID,
+          demo: true,
+          actorUserId: ADMIN_GOLOKAN_ID,
+        })
+      ).rejects.toThrow(/Produk dari Master Produk tidak dapat diubah/i);
+    }
+
+    await expect(
+      batchUpdateAdminProductPrices(
+        [{ id: golokanAdopted.id, price: 23000 }],
+        { villageId: GOLOKAN_VILLAGE_ID, demo: true, actorUserId: ADMIN_GOLOKAN_ID }
+      )
+    ).rejects.toThrow(/Produk dari Master Produk tidak dapat diubah harganya/i);
+
+    // village_admin CAN still adjust stock and toggle featured/min_stock
+    const adjusted = await adjustProductStock(golokanAdopted.id, 12, 'Koreksi rak', {
+      villageId: GOLOKAN_VILLAGE_ID,
+      demo: true,
+      actorUserId: ADMIN_GOLOKAN_ID,
+    });
+    expect(adjusted.product.stock_qty).toBe(12);
+
+    const toggledLocal = await updateAdminProduct(
+      golokanAdopted.id,
+      { is_featured: false, min_stock: 6 },
+      { villageId: GOLOKAN_VILLAGE_ID, demo: true, actorUserId: ADMIN_GOLOKAN_ID }
+    );
+    expect(toggledLocal.is_featured).toBe(false);
+    expect(toggledLocal.min_stock).toBe(6);
+
+    // 5. Super Admin updates name, price, photo, etc. -> synced to Golokan & Sukorejo, old master photo deleted, local stocks preserved
+    const masterPhoto2 = await uploadProductImage(
+      {
+        scope: 'master',
+        file: { name: 'master2.jpg', type: 'image/jpeg', size: 95000, width: 1000, height: 1000 },
+      },
+      { demo: true, actorUserId: SUPER_ADMIN_USER_ID, isSuperAdmin: true }
+    );
+
+    const updatedMaster = await updateMasterProduct(
+      createdMaster.id,
+      {
+        name: 'Susu UHT Merah Putih 1L (Baru)',
+        price: 20500,
+        original_price: 23000,
+        cost_price: 17000,
+        image_url: masterPhoto2.publicUrl,
+      },
+      { demo: true, actorUserId: SUPER_ADMIN_USER_ID, isSuperAdmin: true }
+    );
+    expect(updatedMaster.name).toBe('Susu UHT Merah Putih 1L (Baru)');
+    expect(getDemoStorageObject(masterPhoto1.objectPath)).toBeNull();
+    expect(getDemoStorageObject(masterPhoto2.objectPath)).not.toBeNull();
+
+    const golokanProdsAfter = await getAdminProducts(GOLOKAN_VILLAGE_ID, {
+      demo: true,
+      actorUserId: ADMIN_GOLOKAN_ID,
+    });
+    const golokanSynced = golokanProdsAfter.find((p) => p.id === golokanAdopted.id);
+    expect(golokanSynced).toMatchObject({
+      name: 'Susu UHT Merah Putih 1L (Baru)',
+      price: 20500,
+      original_price: 23000,
+      cost_price: 17000,
+      stock_qty: 12,
+      min_stock: 6,
+      is_featured: false,
+    });
+    expect(extractStorageObjectPath(golokanSynced.image_url)).toBe(masterPhoto2.objectPath);
+
+    const sukorejoProdsAfter = await getAdminProducts(SUKOREJO_VILLAGE_ID, {
+      demo: true,
+      actorUserId: ADMIN_SUKOREJO_ID,
+    });
+    const sukorejoSynced = sukorejoProdsAfter.find((p) => p.id === sukorejoAdopted.id);
+    expect(sukorejoSynced).toMatchObject({
+      name: 'Susu UHT Merah Putih 1L (Baru)',
+      price: 20500,
+      stock_qty: 8,
+    });
+
+    // Public catalog reflects synced update without exposing cost_price
+    const publicCatalog = await getVillageCatalog('sidayu', 'golokan', {
+      force: true,
+      demo: true,
+    });
+    const publicProd = publicCatalog.products.find((p) => p.id === golokanAdopted.id);
+    expect(publicProd.name).toBe('Susu UHT Merah Putih 1L (Baru)');
+    expect(publicProd.price).toBe(20500);
+    expect('cost_price' in publicProd).toBe(false);
+
+    // 6. Deleting adopted product from Golokan does NOT delete shared master photo or Sukorejo product
+    const delRes = await deleteAdminProduct(golokanAdopted.id, {
+      villageId: GOLOKAN_VILLAGE_ID,
+      demo: true,
+      actorUserId: ADMIN_GOLOKAN_ID,
+    });
+    expect(delRes.deleted).toBe(true);
+    expect(delRes.removedStorageObject).toBeNull();
+    expect(getDemoStorageObject(masterPhoto2.objectPath)).not.toBeNull();
+
+    const sukorejoStillThere = await getAdminProducts(SUKOREJO_VILLAGE_ID, {
+      demo: true,
+      actorUserId: ADMIN_SUKOREJO_ID,
+    });
+    expect(sukorejoStillThere.some((p) => p.id === sukorejoAdopted.id)).toBe(true);
+  });
+
+  it('calls Supabase master_products table & adopt_master_product RPC in live mode', async () => {
+    vi.resetModules();
+    const rpcCalls = [];
+    const insertedRows = [];
+    const updatedRows = [];
+    const sampleMaster = {
+      id: 'm-live-1',
+      category_id: 'cat-1',
+      categories: { id: 'cat-1', name: 'Sembako' },
+      name: 'Beras Master Live',
+      barcode: '899123456789',
+      description: 'Produk master live',
+      price: 65000,
+      original_price: 70000,
+      cost_price: 58000,
+      unit: 'karung',
+      image_url: null,
+      is_active: true,
+      sort_order: 1,
+    };
+
+    const mockFrom = vi.fn(() => ({
+      select: vi.fn(() => ({
+        order: vi.fn(() => ({
+          order: vi.fn(() => ({
+            eq: vi.fn(async () => ({ data: [sampleMaster], error: null })),
+            then: (res) => Promise.resolve({ data: [sampleMaster], error: null }).then(res),
+          })),
+        })),
+        eq: vi.fn(() => ({
+          maybeSingle: vi.fn(async () => ({ data: sampleMaster, error: null })),
+        })),
+      })),
+      insert: vi.fn((payload) => {
+        insertedRows.push(payload);
+        return {
+          select: vi.fn(() => ({
+            single: vi.fn(async () => ({ data: { ...sampleMaster, ...payload }, error: null })),
+          })),
+        };
+      }),
+      update: vi.fn((payload) => {
+        updatedRows.push(payload);
+        return {
+          eq: vi.fn(() => ({
+            select: vi.fn(() => ({
+              single: vi.fn(async () => ({ data: { ...sampleMaster, ...payload }, error: null })),
+            })),
+          })),
+        };
+      }),
+    }));
+
+    const mockRpc = vi.fn(async (fnName, params) => {
+      rpcCalls.push({ fnName, params });
+      return {
+        data: {
+          id: 'prod-adopted-live-1',
+          village_id: GOLOKAN_VILLAGE_ID,
+          master_product_id: 'm-live-1',
+          name: 'Beras Master Live',
+          price: 65000,
+          original_price: 70000,
+          cost_price: 58000,
+          stock_qty: 10,
+          min_stock: 5,
+          track_stock: true,
+          stock_status: 'ready',
+          unit: 'karung',
+        },
+        error: null,
+      };
+    });
+
+    vi.doMock('./supabase', () => ({
+      supabase: { from: mockFrom, rpc: mockRpc },
+      isSupabaseConfigured: () => true,
+      isDemoMode: () => false,
+    }));
+
+    try {
+      const mockedApi = await import('./api');
+      const list = await mockedApi.getMasterProducts({ activeOnly: true, force: true });
+      expect(list).toHaveLength(1);
+      expect(list[0].category_name).toBe('Sembako');
+
+      const created = await mockedApi.createMasterProduct(
+        {
+          name: 'Gula Master Live',
+          price: 18000,
+          original_price: 20000,
+          cost_price: 15500,
+          unit: 'kg',
+        },
+        { isSuperAdmin: true }
+      );
+      expect(insertedRows[0].name).toBe('Gula Master Live');
+      expect(created.name).toBe('Gula Master Live');
+
+      await mockedApi.updateMasterProduct(
+        'm-live-1',
+        { name: 'Beras Master Revisi', price: 66000 },
+        { isSuperAdmin: true }
+      );
+      expect(updatedRows[0]).toMatchObject({ name: 'Beras Master Revisi', price: 66000 });
+
+      const adopted = await mockedApi.adoptMasterProduct({
+        villageId: GOLOKAN_VILLAGE_ID,
+        masterProductId: 'm-live-1',
+        stock_qty: 10,
+        min_stock: 5,
+        track_stock: true,
+        stock_status: 'ready',
+        is_featured: false,
+      });
+      expect(rpcCalls[0]).toEqual({
+        fnName: 'adopt_master_product',
+        params: {
+          p_village_id: GOLOKAN_VILLAGE_ID,
+          p_master_product_id: 'm-live-1',
+          p_stock_qty: 10,
+          p_min_stock: 5,
+          p_track_stock: true,
+          p_stock_status: 'ready',
+          p_is_featured: false,
+        },
+      });
+      expect(adopted.master_product_id).toBe('m-live-1');
     } finally {
       vi.doUnmock('./supabase');
       vi.resetModules();

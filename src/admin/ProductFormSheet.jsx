@@ -15,22 +15,9 @@ import { formatDigitsInput, parseFormattedInt } from '../lib/format';
 import { driveImageUrl } from '../lib/image';
 import { computeMarginPercent } from '../lib/inventory';
 import { BarcodeScannerModal } from './BarcodeScannerModal';
+import { getInitialUnitState, resolveUnitNames } from './adminProductUtils';
 
 const STANDARD_UNITS = PRODUCT_UNITS.filter((u) => u !== 'lainnya');
-
-function getInitialUnitState(unit) {
-  const clean = String(unit ?? 'pcs').trim();
-  if (!clean) {
-    return { unitSelect: 'pcs', customUnit: '' };
-  }
-  if (STANDARD_UNITS.includes(clean)) {
-    return { unitSelect: clean, customUnit: '' };
-  }
-  if (clean === 'lainnya') {
-    return { unitSelect: 'lainnya', customUnit: '' };
-  }
-  return { unitSelect: 'lainnya', customUnit: clean };
-}
 
 export function ProductFormSheet({
   open,
@@ -38,12 +25,16 @@ export function ProductFormSheet({
   initialProduct = null,
   categories = [],
   units = null,
+  masterProducts = [],
+  existingProducts = [],
+  onPickMasterProduct = null,
   villageId,
   isDemo = false,
   actorUserId,
   onSaved,
 }) {
   const isEdit = Boolean(initialProduct?.id);
+  const isLockedMaster = Boolean(isEdit && initialProduct?.master_product_id);
   const descId = useId();
   const fileInputId = useId();
 
@@ -67,13 +58,17 @@ export function ProductFormSheet({
     };
   }, [units, isDemo, actorUserId]);
 
-  const unitNames = useMemo(() => {
-    const list = availableUnits.map((u) => u.name || u);
-    if (list.length === 0) return PRODUCT_UNITS;
-    return list.includes('lainnya') ? list : [...list, 'lainnya'];
-  }, [availableUnits]);
+  const unitNames = useMemo(
+    () => resolveUnitNames(availableUnits, PRODUCT_UNITS),
+    [availableUnits]
+  );
 
-  const initUnit = getInitialUnitState(initialProduct?.unit);
+  const initUnit = getInitialUnitState(
+    initialProduct?.unit,
+    units && units.length > 0
+      ? resolveUnitNames(units, PRODUCT_UNITS).filter((u) => u !== 'lainnya')
+      : STANDARD_UNITS
+  );
 
   const [name, setName] = useState(() => initialProduct?.name ?? '');
   const [barcode, setBarcode] = useState(() => initialProduct?.barcode ?? '');
@@ -147,6 +142,7 @@ export function ProductFormSheet({
   );
 
   const handleFileChange = async (event) => {
+    if (isLockedMaster) return;
     const file = event.target.files?.[0];
     if (!file) return;
 
@@ -188,6 +184,7 @@ export function ProductFormSheet({
   };
 
   const handleExternalUrlChange = async (event) => {
+    if (isLockedMaster) return;
     const raw = event.target.value;
     setExternalUrlInput(raw);
     setErrors((prev) => ({ ...prev, image_url: '' }));
@@ -208,6 +205,7 @@ export function ProductFormSheet({
   };
 
   const handleRemovePhoto = async () => {
+    if (isLockedMaster) return;
     setErrors((prev) => ({ ...prev, image_url: '' }));
     if (sessionUploadedUrl) {
       const toDelete = sessionUploadedUrl;
@@ -240,31 +238,34 @@ export function ProductFormSheet({
 
     const nextErrors = {};
     const cleanName = name.trim();
-    if (!cleanName) {
-      nextErrors.name = 'Nama produk wajib diisi.';
-    } else if (cleanName.length > 150) {
-      nextErrors.name = 'Nama produk maksimal 150 karakter.';
-    }
-
     const parsedPrice = parseFormattedInt(priceInput);
-    if (parsedPrice === null || parsedPrice < 0) {
-      nextErrors.price = 'Harga wajib diisi.';
-    }
-
     const parsedOrig = parseFormattedInt(originalPriceInput);
-    if (
-      parsedOrig !== null &&
-      parsedPrice !== null &&
-      parsedOrig <= parsedPrice
-    ) {
-      nextErrors.original_price =
-        'Harga coret harus lebih besar dari harga jual.';
-    }
-
     const parsedCostPrice =
       costPriceInput.trim() === '' ? 0 : parseFormattedInt(costPriceInput);
-    if (parsedCostPrice === null || parsedCostPrice < 0) {
-      nextErrors.cost_price = 'HPP tidak valid.';
+
+    if (!isLockedMaster) {
+      if (!cleanName) {
+        nextErrors.name = 'Nama produk wajib diisi.';
+      } else if (cleanName.length > 150) {
+        nextErrors.name = 'Nama produk maksimal 150 karakter.';
+      }
+
+      if (parsedPrice === null || parsedPrice < 0) {
+        nextErrors.price = 'Harga wajib diisi.';
+      }
+
+      if (
+        parsedOrig !== null &&
+        parsedPrice !== null &&
+        parsedOrig <= parsedPrice
+      ) {
+        nextErrors.original_price =
+          'Harga coret harus lebih besar dari harga jual.';
+      }
+
+      if (parsedCostPrice === null || parsedCostPrice < 0) {
+        nextErrors.cost_price = 'HPP tidak valid.';
+      }
     }
 
     const parsedStockQty =
@@ -293,22 +294,29 @@ export function ProductFormSheet({
     setIsSubmitting(true);
 
     try {
-      const payload = {
-        village_id: villageId,
-        name: cleanName,
-        barcode: barcode.trim() || null,
-        category_id: categoryId || null,
-        price: parsedPrice,
-        original_price: parsedOrig,
-        cost_price: parsedCostPrice ?? 0,
-        unit: resolvedUnit,
-        stock_status: stockStatus,
-        track_stock: trackStock,
-        min_stock: parsedMinStock ?? 5,
-        is_featured: isFeatured,
-        description: description.trim() || null,
-        image_url: imageUrl.trim() ? driveImageUrl(imageUrl.trim()) : null,
-      };
+      const payload = isLockedMaster
+        ? {
+            stock_status: stockStatus,
+            track_stock: trackStock,
+            min_stock: parsedMinStock ?? 5,
+            is_featured: isFeatured,
+          }
+        : {
+            village_id: villageId,
+            name: cleanName,
+            barcode: barcode.trim() || null,
+            category_id: categoryId || null,
+            price: parsedPrice,
+            original_price: parsedOrig,
+            cost_price: parsedCostPrice ?? 0,
+            unit: resolvedUnit,
+            stock_status: stockStatus,
+            track_stock: trackStock,
+            min_stock: parsedMinStock ?? 5,
+            is_featured: isFeatured,
+            description: description.trim() || null,
+            image_url: imageUrl.trim() ? driveImageUrl(imageUrl.trim()) : null,
+          };
 
       let saved;
       if (isEdit) {
@@ -352,6 +360,35 @@ export function ProductFormSheet({
       setIsSubmitting(false);
     }
   };
+
+  const matchedMasterSuggestion = useMemo(() => {
+    if (
+      isEdit ||
+      !Array.isArray(masterProducts) ||
+      masterProducts.length === 0 ||
+      typeof onPickMasterProduct !== 'function'
+    ) {
+      return null;
+    }
+    const cleanBarcode = barcode.trim().toLowerCase();
+    const cleanName = name.trim().toLowerCase();
+    if (!cleanBarcode && !cleanName) return null;
+    const adoptedIds = new Set(
+      (existingProducts || []).map((p) => p?.master_product_id).filter(Boolean)
+    );
+    return (
+      masterProducts.find((m) => {
+        if (m.is_active === false || adoptedIds.has(m.id)) return false;
+        if (cleanBarcode && m.barcode && m.barcode.trim().toLowerCase() === cleanBarcode) {
+          return true;
+        }
+        if (cleanName && m.name && m.name.trim().toLowerCase() === cleanName) {
+          return true;
+        }
+        return false;
+      }) || null
+    );
+  }, [isEdit, masterProducts, existingProducts, barcode, name, onPickMasterProduct]);
 
   const previewUrl = imageUrl ? driveImageUrl(imageUrl) : '';
 
@@ -398,6 +435,31 @@ export function ProductFormSheet({
             </div>
           )}
 
+          {isLockedMaster && (
+            <div className="flex items-center justify-between gap-2 rounded-lg border border-border bg-surface-3 px-3 py-2 text-xs text-text-2">
+              <span>
+                Data produk master dikelola Super Admin. Anda dapat mengatur stok dan unggulan.
+              </span>
+              <Badge variant="mute">Master</Badge>
+            </div>
+          )}
+
+          {matchedMasterSuggestion && (
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-primary-700 bg-primary-50 px-3 py-2 text-xs">
+              <span className="font-medium text-primary-700">
+                Produk &ldquo;{matchedMasterSuggestion.name}&rdquo; tersedia di Master Produk.
+              </span>
+              <Button
+                type="button"
+                variant="primary"
+                size="sm"
+                onClick={() => onPickMasterProduct(matchedMasterSuggestion)}
+              >
+                Gunakan Master
+              </Button>
+            </div>
+          )}
+
           <Input
             label="Nama Produk"
             value={name}
@@ -407,6 +469,7 @@ export function ProductFormSheet({
             }}
             error={errors.name}
             placeholder="Contoh: Beras Pandan Wangi 5kg"
+            disabled={isLockedMaster}
             required
           />
 
@@ -415,6 +478,7 @@ export function ProductFormSheet({
             value={categoryId}
             onChange={(e) => setCategoryId(e.target.value)}
             options={categoryOptions}
+            disabled={isLockedMaster}
           />
 
           <div className="space-y-1.5">
@@ -432,12 +496,15 @@ export function ProductFormSheet({
                 placeholder="Contoh: 899100100001"
                 className="min-h-11 flex-1 font-mono tabular-nums text-xs md:text-sm"
                 aria-label="Barcode / Kode Produk (Opsional)"
+                containerClassName="flex-1"
+                disabled={isLockedMaster}
               />
               <Button
                 type="button"
                 variant="secondary"
                 size="sm"
                 onClick={() => setIsBarcodeScannerOpen(true)}
+                disabled={isLockedMaster}
                 className="min-h-11 shrink-0 px-3 font-semibold flex items-center gap-1.5"
                 title="Pindai Barcode via Kamera"
                 aria-label="Pindai barcode via kamera"
@@ -461,6 +528,7 @@ export function ProductFormSheet({
               error={errors.price}
               placeholder="0"
               className="tabular-nums text-right"
+              disabled={isLockedMaster}
               required
             />
 
@@ -478,6 +546,7 @@ export function ProductFormSheet({
               error={errors.original_price}
               placeholder="Opsional"
               className="tabular-nums text-right"
+              disabled={isLockedMaster}
             />
           </div>
 
@@ -507,6 +576,7 @@ export function ProductFormSheet({
                   error={errors.cost_price}
                   placeholder="0"
                   className="tabular-nums text-right"
+                  disabled={isLockedMaster}
                 />
 
                 <div className="flex min-h-11 items-center justify-between gap-2 rounded-lg border border-border bg-surface-3 px-3.5 py-2 text-sm">
@@ -529,6 +599,7 @@ export function ProductFormSheet({
               onChange={(e) => setUnitSelect(e.target.value)}
               options={unitOptions}
               error={errors.unit}
+              disabled={isLockedMaster}
             />
 
             <Select
@@ -545,6 +616,7 @@ export function ProductFormSheet({
               value={customUnit}
               onChange={(e) => setCustomUnit(e.target.value)}
               placeholder="Contoh: bungkus, pouch, kotak"
+              disabled={isLockedMaster}
             />
           )}
 
@@ -646,43 +718,46 @@ export function ProductFormSheet({
               value={description}
               onChange={(e) => setDescription(e.target.value)}
               placeholder="Deskripsi singkat produk"
-              className="w-full rounded-lg border border-border bg-surface px-3.5 py-2.5 text-sm text-text placeholder:text-text-3 outline-none transition focus:border-primary-700 focus:ring-1 focus:ring-primary-700"
+              disabled={isLockedMaster}
+              className="w-full rounded-lg border border-border bg-surface px-3.5 py-2.5 text-sm text-text placeholder:text-text-3 outline-none transition focus:border-primary-700 focus:ring-1 focus:ring-primary-700 disabled:cursor-not-allowed disabled:bg-surface-3 disabled:text-text-3"
             />
           </div>
 
           <div className="space-y-3 rounded-xl border border-border bg-surface p-3.5">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="text-sm font-medium text-text">Foto Produk</span>
-              <div className="flex items-center gap-2">
-                <label
-                  htmlFor={fileInputId}
-                  className="inline-flex min-h-11 items-center justify-center gap-2 rounded-lg border border-border bg-surface px-3 py-2 text-xs font-medium text-text transition-colors hover:bg-surface-3 cursor-pointer"
-                >
-                  <Camera className="h-4 w-4 text-primary-700" aria-hidden="true" />
-                  {isUploading ? 'Mengompres...' : 'Ambil / Pilih Foto'}
-                </label>
-                <input
-                  id={fileInputId}
-                  type="file"
-                  accept="image/*"
-                  capture="environment"
-                  onChange={handleFileChange}
-                  disabled={isUploading || isSubmitting}
-                  className="sr-only"
-                />
-                {previewUrl && (
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="sm"
-                    onClick={handleRemovePhoto}
-                    aria-label="Hapus Foto"
+              {!isLockedMaster && (
+                <div className="flex items-center gap-2">
+                  <label
+                    htmlFor={fileInputId}
+                    className="inline-flex min-h-11 items-center justify-center gap-2 rounded-lg border border-border bg-surface px-3 py-2 text-xs font-medium text-text transition-colors hover:bg-surface-3 cursor-pointer"
                   >
-                    <Trash2 className="h-4 w-4 text-primary-700" aria-hidden="true" />
-                    Hapus Foto
-                  </Button>
-                )}
-              </div>
+                    <Camera className="h-4 w-4 text-primary-700" aria-hidden="true" />
+                    {isUploading ? 'Mengompres...' : 'Ambil / Pilih Foto'}
+                  </label>
+                  <input
+                    id={fileInputId}
+                    type="file"
+                    accept="image/*"
+                    capture="environment"
+                    onChange={handleFileChange}
+                    disabled={isUploading || isSubmitting}
+                    className="sr-only"
+                  />
+                  {previewUrl && (
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      onClick={handleRemovePhoto}
+                      aria-label="Hapus Foto"
+                    >
+                      <Trash2 className="h-4 w-4 text-primary-700" aria-hidden="true" />
+                      Hapus Foto
+                    </Button>
+                  )}
+                </div>
+              )}
             </div>
 
             {previewUrl ? (
@@ -720,6 +795,7 @@ export function ProductFormSheet({
               onChange={handleExternalUrlChange}
               error={errors.image_url}
               placeholder="https://drive.google.com/file/d/..."
+              disabled={isLockedMaster}
             />
           </div>
         </form>

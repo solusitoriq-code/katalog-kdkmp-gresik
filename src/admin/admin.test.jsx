@@ -11,6 +11,8 @@ import {
   swapCategoryOrder,
 } from './adminProductUtils';
 import { ProductFormSheet } from './ProductFormSheet';
+import { MasterProductFormSheet } from './MasterProductFormSheet';
+import { MasterProductPickerSheet } from './MasterProductPickerSheet';
 import { StockCardSheet } from './StockCardSheet';
 import {
   AdminSettingsPage,
@@ -63,6 +65,9 @@ import {
   reorderAdminCategories,
   deleteAdminCategory,
   getAdminProducts,
+  getMasterProducts,
+  createMasterProduct,
+  adoptMasterProduct,
   createAdminProduct,
   updateAdminProduct,
   adjustProductStock,
@@ -6581,6 +6586,242 @@ describe('F2-07: Laporan Terpadu, Pembaruan Ringkasan & QA', () => {
     );
     expect(poListHtml).toContain('aria-current="page"');
     expect(poListHtml).toContain('aria-label="Halaman 2"');
+  });
+});
+
+describe('Master Produk Pusat & Adopsi KDKMP UI', () => {
+  beforeEach(() => {
+    resetDemoAdminData();
+  });
+
+  it('renders Super Admin Master Produk tab, MasterProductFormSheet, and KDKMP Master Picker / Locked Edit UI', async () => {
+    const categories = await getAdminCategories(null, {
+      demo: true,
+      actorUserId: SUPER_ADMIN_USER_ID,
+      isSuperAdmin: true,
+    });
+    const masters = await getMasterProducts({ demo: true });
+    expect(masters.length).toBeGreaterThanOrEqual(4);
+
+    const superAdminAuthState = {
+      isLoading: false,
+      session: {
+        is_demo: true,
+        user: {
+          id: SUPER_ADMIN_USER_ID,
+          email: 'superadmin@kdkmp-gresik.id',
+        },
+      },
+      admin: {
+        user_id: SUPER_ADMIN_USER_ID,
+        role: 'super_admin',
+        village_id: null,
+      },
+      villages: [GOLOKAN, SUKOREJO],
+    };
+
+    // 1. Super Admin /admin/produk?tab=master
+    const superMasterTabHtml = renderToStaticMarkup(
+      <MemoryRouter initialEntries={['/admin/produk?tab=master']}>
+        <Routes>
+          <Route
+            path="/admin/*"
+            element={
+              <AdminApp
+                initialAuthState={superAdminAuthState}
+                initialProducts={[]}
+                initialMasterProducts={masters}
+                initialCategories={categories}
+                initialProductTab="master"
+              />
+            }
+          />
+        </Routes>
+      </MemoryRouter>
+    );
+    expect(superMasterTabHtml).toContain('Master Produk');
+    expect(superMasterTabHtml).toContain('Tambah Master Produk');
+    expect(superMasterTabHtml).toContain('Beras SPHP Bulog 5kg');
+    expect(superMasterTabHtml).toContain('Nonaktifkan');
+    expect(superMasterTabHtml).toContain('aria-label="Ubah Master Beras SPHP Bulog 5kg"');
+    expect(superMasterTabHtml).not.toContain('Hapus Master');
+
+    // 2. MasterProductFormSheet renders all required fields
+    const masterFormHtml = renderToStaticMarkup(
+      <MasterProductFormSheet
+        open={true}
+        onClose={() => {}}
+        categories={categories}
+        isDemo={true}
+        actorUserId={SUPER_ADMIN_USER_ID}
+      />
+    );
+    expect(masterFormHtml).toContain('Tambah Master Produk');
+    expect(masterFormHtml).toContain('Nama Produk');
+    expect(masterFormHtml).toContain('Kategori');
+    expect(masterFormHtml).toContain('Barcode / Kode Produk (Opsional)');
+    expect(masterFormHtml).toContain('Harga Jual (Rp)');
+    expect(masterFormHtml).toContain('Harga Coret / Diskon (Rp)');
+    expect(masterFormHtml).toContain('Harga Beli / HPP (Rp)');
+    expect(masterFormHtml).toContain('Margin Laba');
+    expect(masterFormHtml).toContain('Satuan');
+    expect(masterFormHtml).toContain('Status Aktif');
+    expect(masterFormHtml).toContain('Deskripsi');
+    expect(masterFormHtml).toContain('Foto Produk');
+
+    // 3. Golokan adopts 1 master product, then renders /admin/produk (normal & quick price) and locked ProductFormSheet
+    const createdMaster = await createMasterProduct(
+      {
+        name: 'Garam Dapur Master 500g',
+        category_id: categories[2].id,
+        barcode: '899777000111',
+        description: 'Garam beryodium kemasan 500g',
+        price: 5000,
+        original_price: 6000,
+        cost_price: 3800,
+        unit: 'pack',
+      },
+      { demo: true, actorUserId: SUPER_ADMIN_USER_ID, isSuperAdmin: true }
+    );
+
+    const adoptedProd = await adoptMasterProduct(
+      {
+        villageId: GOLOKAN.id,
+        masterProductId: createdMaster.id,
+        stock_qty: 24,
+        min_stock: 5,
+        track_stock: true,
+        stock_status: 'ready',
+        is_featured: true,
+      },
+      { demo: true, actorUserId: ADMIN_GOLOKAN_ID }
+    );
+
+    const golokanProds = await getAdminProducts(GOLOKAN.id, {
+      demo: true,
+      actorUserId: ADMIN_GOLOKAN_ID,
+    });
+    const golokanAuthState = {
+      isLoading: false,
+      session: {
+        is_demo: true,
+        user: {
+          id: ADMIN_GOLOKAN_ID,
+          email: 'golokan@kdkmp-gresik.id',
+        },
+      },
+      admin: {
+        user_id: ADMIN_GOLOKAN_ID,
+        role: 'village_admin',
+        village_id: GOLOKAN.id,
+      },
+      villages: [GOLOKAN],
+    };
+
+    const villageHtml = renderToStaticMarkup(
+      <MemoryRouter initialEntries={['/admin/produk']}>
+        <Routes>
+          <Route
+            path="/admin/*"
+            element={
+              <AdminApp
+                initialAuthState={golokanAuthState}
+                initialProducts={[adoptedProd, ...golokanProds.slice(0, 9)]}
+                initialMasterProducts={[...masters, createdMaster]}
+                initialCategories={categories}
+              />
+            }
+          />
+        </Routes>
+      </MemoryRouter>
+    );
+    expect(villageHtml).toContain('Pakai Produk Master');
+    expect(villageHtml).toContain('Tambah Produk');
+    expect(villageHtml).toContain('Garam Dapur Master 500g');
+    expect(villageHtml).toContain('>Master<');
+
+    // Quick Price Edit mode locks adopted master product and computes only local changes
+    const quickPriceHtml = renderToStaticMarkup(
+      <MemoryRouter initialEntries={['/admin/produk']}>
+        <Routes>
+          <Route
+            path="/admin/*"
+            element={
+              <AdminApp
+                initialAuthState={golokanAuthState}
+                initialProducts={[adoptedProd, golokanProds[0]]}
+                initialMasterProducts={[createdMaster]}
+                initialCategories={categories}
+                initialQuickPriceMode={true}
+              />
+            }
+          />
+        </Routes>
+      </MemoryRouter>
+    );
+    expect(quickPriceHtml).toContain('Terkunci');
+    expect(quickPriceHtml).toContain('aria-label="Harga Beras Pandan Wangi 5kg"');
+    expect(quickPriceHtml).not.toContain('aria-label="Harga Garam Dapur Master 500g"');
+
+    const qpChanges = computeQuickPriceChanges([adoptedProd, golokanProds[0]], {
+      [adoptedProd.id]: '9.999',
+      [golokanProds[0].id]: '73.500',
+    });
+    expect(qpChanges).toEqual([{ id: golokanProds[0].id, price: 73500 }]);
+
+    // ProductFormSheet locks master fields when editing adopted product
+    const lockedFormHtml = renderToStaticMarkup(
+      <ProductFormSheet
+        open={true}
+        onClose={() => {}}
+        initialProduct={adoptedProd}
+        categories={categories}
+        villageId={GOLOKAN.id}
+        isDemo={true}
+        actorUserId={ADMIN_GOLOKAN_ID}
+      />
+    );
+    expect(lockedFormHtml).toContain('Data produk master dikelola Super Admin');
+    expect(lockedFormHtml).toContain('disabled=""');
+    expect(lockedFormHtml).toContain('Jumlah Stok');
+
+    // 4. MasterProductPickerSheet Step A (list) & Step B (stock setup)
+    const pickerListHtml = renderToStaticMarkup(
+      <MasterProductPickerSheet
+        open={true}
+        onClose={() => {}}
+        villageId={GOLOKAN.id}
+        categories={categories}
+        existingProducts={golokanProds}
+        initialMasterProducts={[...masters, createdMaster]}
+        isDemo={true}
+        actorUserId={ADMIN_GOLOKAN_ID}
+      />
+    );
+    expect(pickerListHtml).toContain('Pilih Produk Master');
+    expect(pickerListHtml).toContain('Sudah Dipakai');
+    expect(pickerListHtml).toContain('Sudah Ada');
+    expect(pickerListHtml).toContain('Beras SPHP Bulog 5kg');
+    expect(pickerListHtml).toContain('Pilih');
+
+    const pickerStepBHtml = renderToStaticMarkup(
+      <MasterProductPickerSheet
+        open={true}
+        onClose={() => {}}
+        villageId={GOLOKAN.id}
+        categories={categories}
+        existingProducts={golokanProds}
+        initialMasterProducts={masters}
+        initialSelectedMasterProduct={masters[0]}
+        isDemo={true}
+        actorUserId={ADMIN_GOLOKAN_ID}
+      />
+    );
+    expect(pickerStepBHtml).toContain('Atur Stok Awal Produk');
+    expect(pickerStepBHtml).toContain('Beras SPHP Bulog 5kg');
+    expect(pickerStepBHtml).toContain('Stok Awal');
+    expect(pickerStepBHtml).toContain('Tambahkan ke Koperasi');
+    expect(pickerStepBHtml).not.toMatch(/\b(Toko|BUMDes)\b/);
   });
 });
 
