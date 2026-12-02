@@ -1,25 +1,13 @@
-import { useState } from 'react';
 import { MapPin, MessageCircle } from 'lucide-react';
 import { Badge, Money } from '../../components/ui';
+import { CooperativeLogo } from '../../components/CooperativeLogo';
 import { getStoreStatus } from '../../lib/storeHours';
-import { driveImageUrl } from '../../lib/image';
 import { buildWaUrl } from '../../lib/whatsapp';
-import {
-  formatVillageLocation,
-  getVillageInitials,
-} from '../../lib/recentVillages';
+import { formatVillageLocation } from '../../lib/recentVillages';
 
 export function StoreHeader({ village, now }) {
-  const [failedCustomLogoUrl, setFailedCustomLogoUrl] = useState(null);
-  const [defaultLogoErr, setDefaultLogoErr] = useState(false);
-
   if (!village) return null;
 
-  const rawCustomLogo = driveImageUrl(village.logo_url);
-  const customLogoSrc =
-    rawCustomLogo && rawCustomLogo !== failedCustomLogoUrl ? rawCustomLogo : '';
-  const logoSrc = customLogoSrc || (!defaultLogoErr ? '/logo-kdkmp.jpg' : '');
-  const initials = getVillageInitials(village);
   const locationLabel = formatVillageLocation(village);
   const storeStatus = getStoreStatus(
     village.opening_hour,
@@ -46,32 +34,10 @@ export function StoreHeader({ village, now }) {
     : '';
   const mapsHref = String(village.gmaps_url ?? '').trim();
 
-  const handleLogoError = () => {
-    if (customLogoSrc) {
-      setFailedCustomLogoUrl(customLogoSrc);
-    } else {
-      setDefaultLogoErr(true);
-    }
-  };
-
   return (
     <header className="flex flex-col gap-3.5 rounded-xl border border-border bg-surface p-4 md:flex-row md:items-center md:justify-between md:gap-4">
       <div className="flex min-w-0 flex-1 flex-col gap-3 md:flex-row md:items-center md:gap-4">
-        <div className="flex h-14 w-14 shrink-0 items-center justify-center overflow-hidden rounded-xl border border-border bg-primary-50 text-base font-bold text-primary-700 md:h-16 md:w-16">
-          {logoSrc ? (
-            <img
-              src={logoSrc.split('#')[0]}
-              alt={`Logo ${village.business_name}`}
-              width="64"
-              height="64"
-              decoding="async"
-              onError={handleLogoError}
-              className="h-full w-full object-contain bg-white"
-            />
-          ) : (
-            <span aria-hidden="true">{initials}</span>
-          )}
-        </div>
+        <CooperativeLogo village={village} size="md" />
 
         <div className="min-w-0 flex-1 space-y-1.5">
           <h1 className="truncate font-bold text-text">

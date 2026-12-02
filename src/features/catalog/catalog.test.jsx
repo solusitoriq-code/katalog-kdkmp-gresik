@@ -14,7 +14,7 @@ import {
 import { VillageCatalogPage } from '../../pages/VillageCatalogPage';
 
 describe('Catalog components (S05)', () => {
-  it('renders StoreHeader with Desa/Kelurahan location, store hours (including overnight), free delivery Money, truncated delivery_note, and WA + Maps links', () => {
+  it('renders StoreHeader with KDKMP emblem + village label (ignoring custom logo_url), store hours (including overnight), free delivery Money, truncated delivery_note, and WA + Maps links', () => {
     const golokan = {
       id: 'v-golokan',
       name: 'Golokan',
@@ -25,7 +25,7 @@ describe('Catalog components (S05)', () => {
       subdistrict_slug: 'sidayu',
       whatsapp_number: '6281234567801',
       gmaps_url: 'https://maps.google.com/?q=-6.9925,112.5644',
-      logo_url: null,
+      logo_url: 'https://example.com/legacy-custom-logo.webp',
       opening_hour: '07:00',
       closing_hour: '20:00',
       free_delivery_min: 50000,
@@ -36,6 +36,9 @@ describe('Catalog components (S05)', () => {
       <StoreHeader village={golokan} now="10:00" />
     );
 
+    expect(htmlOpen).toContain('/logo-kdkmp.jpg');
+    expect(htmlOpen).toContain('DESA GOLOKAN');
+    expect(htmlOpen).not.toContain('legacy-custom-logo.webp');
     expect(htmlOpen).toContain('KDKMP Desa Golokan');
     expect(htmlOpen).toContain('Desa Golokan · Kec. Sidayu');
     expect(htmlOpen).toContain('Buka · 07.00–20.00');
@@ -97,8 +100,22 @@ describe('Catalog components (S05)', () => {
     expect(htmlReady).toContain('bg-white');
     expect(htmlReady).toContain('object-contain');
     expect(htmlReady).toContain('loading="lazy"');
+    expect(htmlReady).toContain('referrerPolicy="no-referrer"');
     expect(htmlReady).toContain('width="400"');
     expect(htmlReady).toContain('height="300"');
+
+    const gdriveHtml = renderToStaticMarkup(
+      <ProductCard
+        product={{
+          ...discountedProduct,
+          image_url: 'https://lh3.googleusercontent.com/d/1ABC123xyz',
+        }}
+      />
+    );
+    expect(gdriveHtml).toContain(
+      'https://lh3.googleusercontent.com/d/1ABC123xyz=w600'
+    );
+    expect(gdriveHtml).toContain('referrerPolicy="no-referrer"');
     expect(htmlReady).toContain('Tersedia');
     expect(htmlReady).toContain('bg-ok-50');
     expect(htmlReady).toContain('line-clamp-2');

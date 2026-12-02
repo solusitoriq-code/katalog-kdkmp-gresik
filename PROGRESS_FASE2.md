@@ -152,6 +152,18 @@ Status: `TODO` · `WIP` · `DONE` · `BLOCKED` · `SKIP`
 - `src/lib/dataLayer.test.js` & `src/admin/admin.test.jsx`: tambah suite unit/integrasi/SSR Master Produk & adopsi KDKMP.
 - Verifikasi: `npm run lint` (0 error/warning), `npm run build` (0 error/warning; `index-CBw_nbai.js` `89.83 kB` gzip + `index-CccJZSf8.css` `9.58 kB` gzip; `AdminApp-Dug8okwn.js` `97.49 kB` gzip; `recentVillages-BFDQfQfV.js` `109.00 kB` gzip), `npm run test` (15 file / 190 test lulus), audit statis R1/R3/R4 bersih (`gradient`=0, `"Toko"`/`"BUMDes"`=0). Keterbatasan CLI: `0018_master_products.sql` diverifikasi statis (belum dieksekusi di Supabase live) dan viewport/interaksi browser tidak diuji di browser live.
 
+### Logo KDKMP Dinamis Per Wilayah · 2026-12-02
+- `src/lib/cooperativeLogo.js`, `src/lib/cooperativeLogo.test.js`, & `src/components/CooperativeLogo.jsx`: tambah komponen `<CooperativeLogo>` (Opsi B zero-egress) yang memadukan `/logo-kdkmp.jpg` dengan label resmi wilayah (`Desa ...` / `Kelurahan ...`, *auto-wrap* seimbang hingga 2 baris untuk nama panjang) serta generator PNG `<canvas>` (`800×607 px`) untuk unduhan admin.
+- `src/features/catalog/StoreHeader.jsx`, `src/features/directory/VillageCard.jsx`, & `src/admin/AdminSettingsPage.jsx`: ganti render `logo_url` kustom dan inisial direktori menjadi `<CooperativeLogo>` (mengabaikan `logo_url` lama sepenuhnya), serta ubah kartu logo di `/admin/pengaturan` menjadi mode B1 baca-saja `Logo Koperasi` (`Logo standar KDKMP` + tombol `Unduh Logo (PNG)`) tanpa input unggah/URL logo.
+- `src/features/directory/directory.test.jsx`, `src/features/catalog/catalog.test.jsx`, & `src/admin/admin.test.jsx`: perbarui dan tambah test SSR/unit untuk `<CooperativeLogo>`, `/admin/pengaturan`, dan pengabaian `logo_url` kustom lama.
+- Verifikasi: `npm run lint` (0 error/warning), `npm run build` (`index-BSOnIbmx.js` `89.84 kB` gzip, `index-BkMoeULp.css` `9.86 kB` gzip, `AdminApp-DI1-1qjS.js` `96.82 kB` gzip), `npm run test` (16 file / 194 test lulus), serta audit R4 (`gradient` di kode produksi=0, hex di luar `src/index.css`=0, `"BUMDes"`/`"Toko"` UI=0). Keterbatasan CLI: koneksi Chrome DevTools remote debugging tidak aktif sehingga inspeksi live browser 360/768/1280 px belum dijalankan (kesesuaian layout & target sentuh `min-h-11` diverifikasi statis pada kode & SSR).
+
+### Penanganan Foto Produk Anti-429 · 2026-12-02
+- `src/lib/image.js` & `src/components/ProductImage.jsx`: tambah `isGoogleDriveImageUrl` dan `resolveProductImageSources` (`=w600` + fallback endpoint thumbnail `drive.google.com/thumbnail?id=...&sz=w600`) serta komponen `<ProductImage>` dengan `referrerPolicy="no-referrer"`, state pemulihan error berbasis URL, dan fallback ikon `<Package />`.
+- `src/admin/ProductFormSheet.jsx` & `src/admin/MasterProductFormSheet.jsx`: hapus input `URL Foto (Alternatif)` agar semua foto baru/edit diunggah terkompres WebP (`≤ 800 px`, `≤ 100 KB`) ke Supabase Storage `product-images`; tampilkan error unggah `errors.image_url` serta peringatan singkat jika produk lama masih memakai link Google Drive.
+- `src/features/catalog/ProductCard.jsx`, `src/admin/AdminProductsPage.jsx`, `src/admin/MasterProductPickerSheet.jsx`, & `src/admin/AdminOrderFormPage.jsx`: seragamkan render foto produk lewat `<ProductImage>`.
+- `src/lib/dataLayer.test.js`, `src/features/catalog/catalog.test.jsx`, & `src/admin/admin.test.jsx`: perbarui test form produk/master, tambah test `resolveProductImageSources`, `referrerPolicy="no-referrer"`, dan peringatan link Google Drive lama; `npm run lint`, `npm run build` (`index-CrTCc54B.js` `89.83 kB` gzip, `AdminApp-8IM9WgfY.js` `96.72 kB` gzip), `npm run test` (16 file / 194 test), dan audit R4 lulus.
+
 ---
 
 ## Log Bug Fase 2

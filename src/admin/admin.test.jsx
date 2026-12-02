@@ -705,7 +705,33 @@ describe('Admin Produk & Kategori (S09)', () => {
     expect(html).toContain('Deskripsi');
     expect(html).toContain('accept="image/*"');
     expect(html).toContain('capture="environment"');
-    expect(html).toContain('URL Foto (Alternatif)');
+    expect(html).toContain('Ambil / Pilih Foto');
+    expect(html).not.toContain('URL Foto (Alternatif)');
+    expect(html).not.toContain('Foto masih memakai link Google Drive');
+
+    const legacyDriveHtml = renderToStaticMarkup(
+      <ProductFormSheet
+        open={true}
+        onClose={() => {}}
+        initialProduct={{
+          id: 'p-legacy-drive',
+          village_id: GOLOKAN.id,
+          name: 'Produk Lama Drive',
+          price: 15000,
+          unit: 'pcs',
+          stock_status: 'ready',
+          image_url: 'https://lh3.googleusercontent.com/d/1ABC123xyz',
+        }}
+        categories={categories}
+        villageId={GOLOKAN.id}
+        isDemo={true}
+        actorUserId={ADMIN_GOLOKAN_ID}
+      />
+    );
+    expect(legacyDriveHtml).toContain(
+      'Foto masih memakai link Google Drive. Unggah ulang foto agar selalu tampil.'
+    );
+    expect(legacyDriveHtml).toContain('referrerPolicy="no-referrer"');
     for (const unit of PRODUCT_UNITS) {
       expect(html).toContain(`>${unit}<`);
     }
@@ -1129,9 +1155,14 @@ describe('Admin Pengaturan Koperasi (S10)', () => {
     expect(html).toContain('value="81234567801"');
     expect(html).toContain('Alamat');
     expect(html).toContain('URL Maps');
-    expect(html).toContain('Logo Koperasi (256×256 WebP)');
-    expect(html).toContain('Unggah Logo');
+    expect(html).toContain('Logo Koperasi');
+    expect(html).toContain('Unduh Logo (PNG)');
+    expect(html).toContain('Logo standar KDKMP');
     expect(html).toContain('/logo-kdkmp.jpg');
+    expect(html).toContain('DESA GOLOKAN');
+    expect(html).not.toContain('Unggah Logo');
+    expect(html).not.toContain('URL Logo (Alternatif)');
+    expect(html).not.toContain('Hapus Logo');
     expect(html).toContain('Jam Buka (WIB)');
     expect(html).toContain('Jam Tutup (WIB)');
     expect(html).toContain('Minimal Gratis Ongkir (Rp)');
@@ -1157,6 +1188,41 @@ describe('Admin Pengaturan Koperasi (S10)', () => {
     expect(html).toContain('Salin');
     expect(html).toContain('Unduh QR (PNG)');
     expect(html).toContain('data:image/png;base64,');
+
+    const htmlLegacyCustomLogo = renderToStaticMarkup(
+      <MemoryRouter initialEntries={['/admin/pengaturan']}>
+        <AuthProvider
+          initialState={{
+            isLoading: false,
+            session: {
+              is_demo: true,
+              user: { id: ADMIN_GOLOKAN_ID, email: 'golokan@kdkmp-gresik.id' },
+            },
+            admin: {
+              user_id: ADMIN_GOLOKAN_ID,
+              role: 'village_admin',
+              village_id: GOLOKAN.id,
+            },
+            villages: [village],
+          }}
+        >
+          <AdminSettingsPage
+            initialVillage={{
+              ...village,
+              type: 'kelurahan',
+              name: 'Sidokumpul',
+              business_name: 'KDKMP Kelurahan Sidokumpul',
+              logo_url: 'https://example.com/legacy-custom-logo.webp',
+            }}
+            initialQrDataUrl={qrDataUrl}
+          />
+        </AuthProvider>
+      </MemoryRouter>
+    );
+    expect(htmlLegacyCustomLogo).not.toContain('legacy-custom-logo.webp');
+    expect(htmlLegacyCustomLogo).toContain('/logo-kdkmp.jpg');
+    expect(htmlLegacyCustomLogo).toContain('KELURAHAN');
+    expect(htmlLegacyCustomLogo).toContain('SIDOKUMPUL');
   });
 
   it('validates and normalizes phone, URL Maps, hours, and free_delivery_min', () => {
@@ -6668,6 +6734,8 @@ describe('Master Produk Pusat & Adopsi KDKMP UI', () => {
     expect(masterFormHtml).toContain('Status Aktif');
     expect(masterFormHtml).toContain('Deskripsi');
     expect(masterFormHtml).toContain('Foto Produk');
+    expect(masterFormHtml).toContain('Ambil / Pilih Foto');
+    expect(masterFormHtml).not.toContain('URL Foto (Alternatif)');
 
     // 3. Golokan adopts 1 master product, then renders /admin/produk (normal & quick price) and locked ProductFormSheet
     const createdMaster = await createMasterProduct(

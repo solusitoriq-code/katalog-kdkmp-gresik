@@ -9,7 +9,6 @@ import {
   Search,
   X,
   ScanBarcode,
-  Package,
   CheckCircle2,
   ShoppingBag,
   ChevronUp,
@@ -24,6 +23,7 @@ import {
   Skeleton,
   EmptyState,
 } from '../components/ui';
+import { ProductImage } from '../components/ProductImage';
 import {
   createOrder,
   updateAdminOrder,
@@ -673,16 +673,14 @@ export function AdminOrderFormPage({
                               >
                                 <div className="flex items-center gap-2.5 min-w-0 flex-1">
                                   <div className="h-9 w-9 shrink-0 overflow-hidden rounded-lg border border-border bg-surface-3 flex items-center justify-center">
-                                    {p.image_url ? (
-                                      <img
-                                        src={p.image_url}
-                                        alt=""
-                                        className="h-full w-full object-cover"
-                                        loading="lazy"
-                                      />
-                                    ) : (
-                                      <Package className="h-4 w-4 text-text-3" aria-hidden="true" />
-                                    )}
+                                    <ProductImage
+                                      src={p.image_url}
+                                      alt=""
+                                      loading="lazy"
+                                      className="h-full w-full object-cover"
+                                      fallbackClassName="flex h-full w-full items-center justify-center text-text-3"
+                                      iconClassName="h-4 w-4"
+                                    />
                                   </div>
                                   <div className="min-w-0 flex-1">
                                     <div className="flex items-center gap-1.5 flex-wrap">
@@ -804,16 +802,14 @@ export function AdminOrderFormPage({
                       >
                         <div className="flex items-center gap-2.5 min-w-0 flex-1">
                           <div className="h-9 w-9 shrink-0 overflow-hidden rounded-lg border border-border bg-surface-3 flex items-center justify-center">
-                            {displayImage ? (
-                              <img
-                                src={displayImage}
-                                alt=""
-                                className="h-full w-full object-cover"
-                                loading="lazy"
-                              />
-                            ) : (
-                              <Package className="h-4 w-4 text-text-3" aria-hidden="true" />
-                            )}
+                            <ProductImage
+                              src={displayImage}
+                              alt=""
+                              loading="lazy"
+                              className="h-full w-full object-cover"
+                              fallbackClassName="flex h-full w-full items-center justify-center text-text-3"
+                              iconClassName="h-4 w-4"
+                            />
                           </div>
                           <div className="min-w-0 flex-1">
                             <p className="text-xs md:text-sm font-semibold text-text">

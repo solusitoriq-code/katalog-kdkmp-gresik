@@ -1,7 +1,6 @@
-import { useState } from 'react';
-import { Package, Plus } from 'lucide-react';
+import { Plus } from 'lucide-react';
 import { Badge, Button, Money, Num } from '../../components/ui';
-import { driveImageUrl } from '../../lib/image';
+import { ProductImage } from '../../components/ProductImage';
 import { getAvailableStockLimit } from '../../lib/inventory';
 import { useOptionalCart } from '../cart/CartContext';
 import { QtyStepper } from '../cart/QtyStepper';
@@ -25,7 +24,6 @@ export function ProductCard({
   actionSlot,
   className = '',
 }) {
-  const [imgErr, setImgErr] = useState(false);
   const cart = useOptionalCart();
 
   if (!product) return null;
@@ -42,7 +40,6 @@ export function ProductCard({
   const status = STATUS_MAP[stockKey] || STATUS_MAP.ready;
   const maxStockLimit = getAvailableStockLimit(product);
   const soldOut = stockKey === 'habis' || maxStockLimit <= 0;
-  const imgUrl = !imgErr ? driveImageUrl(product.image_url || product.image) : '';
 
   const discountPercent = calculateDiscountPercent(price, originalPrice);
   const hasDiscount = discountPercent > 0;
@@ -93,22 +90,17 @@ export function ProductCard({
       } ${className}`.trim()}
     >
       <div className="relative flex aspect-[4/3] w-full shrink-0 items-center justify-center overflow-hidden bg-white p-2">
-        {imgUrl ? (
-          <img
-            src={imgUrl}
-            alt={name}
-            width="400"
-            height="300"
-            loading="lazy"
-            decoding="async"
-            onError={() => setImgErr(true)}
-            className="h-full w-full object-contain"
-          />
-        ) : (
-          <div className="flex h-full w-full items-center justify-center text-text-3">
-            <Package className="h-10 w-10 stroke-[1.25]" aria-hidden="true" />
-          </div>
-        )}
+        <ProductImage
+          src={product.image_url || product.image}
+          alt={name}
+          width="400"
+          height="300"
+          loading="lazy"
+          decoding="async"
+          className="h-full w-full object-contain"
+          fallbackClassName="flex h-full w-full items-center justify-center text-text-3"
+          iconClassName="h-10 w-10 stroke-[1.25]"
+        />
 
         <Badge variant={status.variant} className="absolute top-2 right-2">
           {status.label}

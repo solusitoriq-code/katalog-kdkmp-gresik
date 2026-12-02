@@ -5,7 +5,6 @@ import {
   Pencil,
   Trash2,
   Star,
-  Package,
   Check,
   ScanBarcode,
   History,
@@ -24,6 +23,7 @@ import {
   Skeleton,
   Pagination,
 } from '../components/ui';
+import { ProductImage } from '../components/ProductImage';
 import {
   getAdminProducts,
   getAdminCategories,
@@ -35,7 +35,6 @@ import {
   PRODUCT_STOCK_OPTIONS,
 } from '../lib/api';
 import { formatDigitsInput, parseFormattedInt } from '../lib/format';
-import { driveImageUrl } from '../lib/image';
 import { isLowStock } from '../lib/inventory';
 import { matchesProduct } from '../lib/search';
 import { useAuth } from './AuthContext';
@@ -936,9 +935,6 @@ function AdminProductsBody({
             <>
               <div className="grid grid-cols-1 gap-3 md:grid-cols-2 lg:hidden">
                 {paginatedMasterProducts.map((item) => {
-                  const imgSrc = item.image_url
-                    ? driveImageUrl(item.image_url).split('#')[0]
-                    : '';
                   const activeFlag = item.is_active !== false;
 
                   return (
@@ -947,21 +943,17 @@ function AdminProductsBody({
                       className="flex flex-col justify-between gap-3 rounded-xl border border-border bg-surface p-3.5"
                     >
                       <div className="flex items-start gap-3">
-                        {imgSrc ? (
-                          <img
-                            src={imgSrc}
-                            alt={item.name}
-                            width="64"
-                            height="64"
-                            loading="lazy"
-                            decoding="async"
-                            className="h-16 w-16 shrink-0 rounded-lg border border-border bg-surface object-contain"
-                          />
-                        ) : (
-                          <div className="flex h-16 w-16 shrink-0 items-center justify-center rounded-lg border border-border bg-surface-3 text-text-3">
-                            <Package className="h-6 w-6" aria-hidden="true" />
-                          </div>
-                        )}
+                        <ProductImage
+                          src={item.image_url}
+                          alt={item.name}
+                          width="64"
+                          height="64"
+                          loading="lazy"
+                          decoding="async"
+                          className="h-16 w-16 shrink-0 rounded-lg border border-border bg-surface object-contain"
+                          fallbackClassName="flex h-16 w-16 shrink-0 items-center justify-center rounded-lg border border-border bg-surface-3 text-text-3"
+                          iconClassName="h-6 w-6"
+                        />
 
                         <div className="min-w-0 flex-1">
                           <div className="flex items-start justify-between gap-2">
@@ -1039,29 +1031,22 @@ function AdminProductsBody({
                   </thead>
                   <tbody className="divide-y divide-border">
                     {paginatedMasterProducts.map((item) => {
-                      const imgSrc = item.image_url
-                        ? driveImageUrl(item.image_url).split('#')[0]
-                        : '';
                       const activeFlag = item.is_active !== false;
 
                       return (
                         <tr key={item.id} className="hover:bg-surface-3/50">
                           <td className="px-4 py-3">
-                            {imgSrc ? (
-                              <img
-                                src={imgSrc}
-                                alt={item.name}
-                                width="48"
-                                height="48"
-                                loading="lazy"
-                                decoding="async"
-                                className="h-12 w-12 rounded-lg border border-border bg-surface object-contain"
-                              />
-                            ) : (
-                              <div className="flex h-12 w-12 items-center justify-center rounded-lg border border-border bg-surface-3 text-text-3">
-                                <Package className="h-5 w-5" aria-hidden="true" />
-                              </div>
-                            )}
+                            <ProductImage
+                              src={item.image_url}
+                              alt={item.name}
+                              width="48"
+                              height="48"
+                              loading="lazy"
+                              decoding="async"
+                              className="h-12 w-12 rounded-lg border border-border bg-surface object-contain"
+                              fallbackClassName="flex h-12 w-12 items-center justify-center rounded-lg border border-border bg-surface-3 text-text-3"
+                              iconClassName="h-5 w-5"
+                            />
                           </td>
                           <td className="px-4 py-3">
                             <div className="font-semibold text-text">
@@ -1352,9 +1337,6 @@ function AdminProductsBody({
               {/* Mobile (1 col) & Tablet md (2 cols) Card List */}
               <div className="grid grid-cols-1 gap-3 md:grid-cols-2 lg:hidden">
                 {paginatedProducts.map((product) => {
-                  const imgSrc = product.image_url
-                    ? driveImageUrl(product.image_url).split('#')[0]
-                    : '';
                   const isAvailable = product.stock_status !== 'habis';
                   const isConfirmingDelete = confirmDeleteId === product.id;
 
@@ -1364,21 +1346,17 @@ function AdminProductsBody({
                       className="flex flex-col justify-between gap-3 rounded-xl border border-border bg-surface p-3.5"
                     >
                       <div className="flex items-start gap-3">
-                        {imgSrc ? (
-                          <img
-                            src={imgSrc}
-                            alt={product.name}
-                            width="64"
-                            height="64"
-                            loading="lazy"
-                            decoding="async"
-                            className="h-16 w-16 shrink-0 rounded-lg border border-border bg-surface object-contain"
-                          />
-                        ) : (
-                          <div className="flex h-16 w-16 shrink-0 items-center justify-center rounded-lg border border-border bg-surface-3 text-text-3">
-                            <Package className="h-6 w-6" aria-hidden="true" />
-                          </div>
-                        )}
+                        <ProductImage
+                          src={product.image_url}
+                          alt={product.name}
+                          width="64"
+                          height="64"
+                          loading="lazy"
+                          decoding="async"
+                          className="h-16 w-16 shrink-0 rounded-lg border border-border bg-surface object-contain"
+                          fallbackClassName="flex h-16 w-16 shrink-0 items-center justify-center rounded-lg border border-border bg-surface-3 text-text-3"
+                          iconClassName="h-6 w-6"
+                        />
 
                         <div className="min-w-0 flex-1">
                           {isSuperAdmin && (
@@ -1597,33 +1575,23 @@ function AdminProductsBody({
                   </thead>
                   <tbody className="divide-y divide-border">
                     {paginatedProducts.map((product) => {
-                      const imgSrc = product.image_url
-                        ? driveImageUrl(product.image_url).split('#')[0]
-                        : '';
                       const isAvailable = product.stock_status !== 'habis';
                       const isConfirmingDelete = confirmDeleteId === product.id;
 
                       return (
                         <tr key={product.id} className="hover:bg-surface-3/50">
                           <td className="px-4 py-3">
-                            {imgSrc ? (
-                              <img
-                                src={imgSrc}
-                                alt={product.name}
-                                width="48"
-                                height="48"
-                                loading="lazy"
-                                decoding="async"
-                                className="h-12 w-12 rounded-lg border border-border bg-surface object-contain"
-                              />
-                            ) : (
-                              <div className="flex h-12 w-12 items-center justify-center rounded-lg border border-border bg-surface-3 text-text-3">
-                                <Package
-                                  className="h-5 w-5"
-                                  aria-hidden="true"
-                                />
-                              </div>
-                            )}
+                            <ProductImage
+                              src={product.image_url}
+                              alt={product.name}
+                              width="48"
+                              height="48"
+                              loading="lazy"
+                              decoding="async"
+                              className="h-12 w-12 rounded-lg border border-border bg-surface object-contain"
+                              fallbackClassName="flex h-12 w-12 items-center justify-center rounded-lg border border-border bg-surface-3 text-text-3"
+                              iconClassName="h-5 w-5"
+                            />
                           </td>
 
                           <td className="px-4 py-3 font-semibold text-text">

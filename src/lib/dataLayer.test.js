@@ -1,5 +1,10 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
-import { driveImageUrl, extractStorageObjectPath } from './image';
+import {
+  driveImageUrl,
+  extractStorageObjectPath,
+  isGoogleDriveImageUrl,
+  resolveProductImageSources,
+} from './image';
 import { getCache, setCache, clearCache, invalidateCache, withCache } from './cache';
 import { isSupabaseConfigured, isDemoMode } from './supabase';
 import {
@@ -47,6 +52,31 @@ describe('image.js, cache.js, supabase.js & api.js (demo mode)', () => {
       'https://example.com/produk.webp'
     );
     expect(driveImageUrl('')).toBe('');
+
+    expect(
+      isGoogleDriveImageUrl('https://lh3.googleusercontent.com/d/1ABC123xyz')
+    ).toBe(true);
+    expect(
+      isGoogleDriveImageUrl('https://abc.supabase.co/storage/v1/object/public/product-images/a.webp')
+    ).toBe(false);
+
+    expect(
+      resolveProductImageSources('https://drive.google.com/file/d/1ABC123xyz/view')
+    ).toEqual({
+      primaryUrl: 'https://lh3.googleusercontent.com/d/1ABC123xyz=w600',
+      fallbackUrl: 'https://drive.google.com/thumbnail?id=1ABC123xyz&sz=w600',
+      isGoogleDrive: true,
+    });
+
+    expect(
+      resolveProductImageSources(
+        'https://abc.supabase.co/storage/v1/object/public/product-images/a.webp#storage=product-images/a.webp'
+      )
+    ).toEqual({
+      primaryUrl: 'https://abc.supabase.co/storage/v1/object/public/product-images/a.webp',
+      fallbackUrl: '',
+      isGoogleDrive: false,
+    });
   });
 
   it('stores, retrieves, expires, and invalidates cache with 5-minute default TTL', async () => {

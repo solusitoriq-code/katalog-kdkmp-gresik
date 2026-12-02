@@ -1,8 +1,6 @@
 import { useState, useEffect, useMemo, useCallback, useId } from 'react';
 import QRCode from 'qrcode';
 import {
-  Camera,
-  Trash2,
   Copy,
   Check,
   Download,
@@ -15,15 +13,18 @@ import {
   Num,
   Skeleton,
 } from '../components/ui';
+import { CooperativeLogo } from '../components/CooperativeLogo';
 import { StoreHeader } from '../features/catalog/StoreHeader';
 import {
   getAdminVillageSettings,
   updateAdminVillageSettings,
-  uploadVillageLogo,
-  deleteProductImage,
 } from '../lib/api';
+import {
+  buildCooperativeLogoFilename,
+  formatCooperativeLogoLabel,
+  generateCooperativeLogoPngDataUrl,
+} from '../lib/cooperativeLogo';
 import { formatDigitsInput, parseFormattedInt } from '../lib/format';
-import { driveImageUrl } from '../lib/image';
 import { useAuth } from './AuthContext';
 
 // eslint-disable-next-line react-refresh/only-export-components
@@ -68,7 +69,6 @@ function VillageSettingsEditor({
 }) {
   const addressId = useId();
   const deliveryNoteId = useId();
-  const logoInputId = useId();
 
   const [businessName, setBusinessName] = useState(
     () => village?.business_name ?? ''
@@ -78,14 +78,6 @@ function VillageSettingsEditor({
   );
   const [address, setAddress] = useState(() => village?.address ?? '');
   const [gmapsUrl, setGmapsUrl] = useState(() => village?.gmaps_url ?? '');
-  const [logoUrl, setLogoUrl] = useState(() => village?.logo_url ?? '');
-  const [externalLogoInput, setExternalLogoInput] = useState(() => {
-    const raw = String(village?.logo_url ?? '').trim();
-    if (!raw || raw.includes('#storage=') || raw.includes('/product-images/')) {
-      return '';
-    }
-    return raw;
-  });
   const [openingHour, setOpeningHour] = useState(() =>
     String(village?.opening_hour ?? '07:00').slice(0, 5)
   );
@@ -113,10 +105,7 @@ function VillageSettingsEditor({
     () => village?.delivery_note ?? ''
   );
 
-  const [sessionUploadedLogoUrl, setSessionUploadedLogoUrl] = useState(null);
-  const [compressionMeta, setCompressionMeta] = useState(null);
-  const [failedLogoPreviewUrl, setFailedLogoPreviewUrl] = useState(null);
-  const [isUploading, setIsUploading] = useState(false);
+  const [isDownloadingLogo, setIsDownloadingLogo] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [errors, setErrors] = useState({});
   const [formError, setFormError] = useState('');
@@ -163,7 +152,7 @@ function VillageSettingsEditor({
       whatsapp_number: normalizedWa,
       address: address.trim() || null,
       gmaps_url: gmapsUrl.trim() || null,
-      logo_url: logoUrl.trim() ? driveImageUrl(logoUrl.trim()) : null,
+      logo_url: null,
       opening_hour: openingHour || '07:00',
       closing_hour: closingHour || '20:00',
       is_temp_closed: isTempClosed,
@@ -178,7 +167,6 @@ function VillageSettingsEditor({
     whatsappInput,
     address,
     gmapsUrl,
-    logoUrl,
     openingHour,
     closingHour,
     isTempClosed,
@@ -187,6 +175,11 @@ function VillageSettingsEditor({
     freeDeliveryMinInput,
     deliveryNote,
   ]);
+
+  const logoLabel = useMemo(
+    () => formatCooperativeLogoLabel(village),
+    [village]
+  );
 
   const handlePhoneChange = (e) => {
     let val = e.target.value.replace(/\D/g, '');
@@ -211,81 +204,23 @@ function VillageSettingsEditor({
     setWhatsappInput(val);
   };
 
-  const handleLogoFileChange = async (event) => {
-    const file = event.target.files?.[0];
-    if (!file) return;
-
+  const handleDownloadLogo = async () => {
     setFormError('');
-    setToastMessage('');
-    setErrors((prev) => ({ ...prev, logo_url: '' }));
-    setIsUploading(true);
-
+    setIsDownloadingLogo(true);
     try {
-      const result = await uploadVillageLogo(
-        {
-          villageId: village.id,
-          file,
-          previousLogoUrl: sessionUploadedLogoUrl,
-        },
-        { isDemo, actorUserId }
-      );
-
-      setSessionUploadedLogoUrl(result.publicUrl);
-      setLogoUrl(result.publicUrl);
-      setExternalLogoInput('');
-      setCompressionMeta({
-        width: result.width,
-        height: result.height,
-        compressedSizeKb: Math.max(1, Math.round(result.compressedSize / 1024)),
-      });
+      const dataUrl = await generateCooperativeLogoPngDataUrl(previewVillage);
+      if (!dataUrl || typeof document === 'undefined') return;
+      const link = document.createElement('a');
+      link.href = dataUrl;
+      link.download = buildCooperativeLogoFilename(village);
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
     } catch (err) {
-      setErrors((prev) => ({
-        ...prev,
-        logo_url: err?.message || 'Gagal mengunggah logo koperasi.',
-      }));
+      setFormError(err?.message || 'Gagal membuat file logo PNG.');
     } finally {
-      setIsUploading(false);
-      if (event.target) {
-        event.target.value = '';
-      }
+      setIsDownloadingLogo(false);
     }
-  };
-
-  const handleExternalLogoChange = async (event) => {
-    const raw = event.target.value;
-    setExternalLogoInput(raw);
-    setToastMessage('');
-    setErrors((prev) => ({ ...prev, logo_url: '' }));
-
-    if (sessionUploadedLogoUrl) {
-      const toDelete = sessionUploadedLogoUrl;
-      setSessionUploadedLogoUrl(null);
-      setCompressionMeta(null);
-      await deleteProductImage(toDelete, {
-        villageId: village.id,
-        isDemo,
-        actorUserId,
-      }).catch(() => {});
-    }
-
-    setLogoUrl(driveImageUrl(raw));
-  };
-
-  const handleRemoveLogo = async () => {
-    setToastMessage('');
-    setErrors((prev) => ({ ...prev, logo_url: '' }));
-    if (sessionUploadedLogoUrl) {
-      const toDelete = sessionUploadedLogoUrl;
-      setSessionUploadedLogoUrl(null);
-      await deleteProductImage(toDelete, {
-        villageId: village.id,
-        isDemo,
-        actorUserId,
-      }).catch(() => {});
-    }
-    setCompressionMeta(null);
-    setExternalLogoInput('');
-    setLogoUrl('');
   };
 
   const handleCopyUrl = async () => {
@@ -388,7 +323,7 @@ function VillageSettingsEditor({
           whatsapp_number: normalizedWa,
           address: address.trim() || null,
           gmaps_url: cleanMaps || null,
-          logo_url: logoUrl.trim() ? driveImageUrl(logoUrl.trim()) : null,
+          logo_url: null,
           opening_hour: openingHour,
           closing_hour: closingHour,
           is_temp_closed: isTempClosed,
@@ -400,7 +335,6 @@ function VillageSettingsEditor({
         { isDemo, actorUserId }
       );
 
-      setSessionUploadedLogoUrl(null);
       setToastMessage('Tersimpan.');
       onSaved?.(updated);
     } catch (err) {
@@ -409,15 +343,6 @@ function VillageSettingsEditor({
       setIsSubmitting(false);
     }
   };
-
-  const rawCustomLogoSrc = logoUrl ? driveImageUrl(logoUrl) : '';
-  const cleanCustomLogoSrc = rawCustomLogoSrc
-    ? rawCustomLogoSrc.split('#')[0]
-    : '';
-  const activeLogoPreviewSrc =
-    cleanCustomLogoSrc && cleanCustomLogoSrc !== failedLogoPreviewUrl
-      ? cleanCustomLogoSrc
-      : '/logo-kdkmp.jpg';
 
   return (
     <div className="space-y-4">
@@ -507,86 +432,27 @@ function VillageSettingsEditor({
           <div className="space-y-3 rounded-xl border border-border bg-surface p-3.5">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="text-sm font-medium text-text">
-                Logo Koperasi (256×256 WebP)
+                Logo Koperasi
               </span>
-              <div className="flex items-center gap-2">
-                <label
-                  htmlFor={logoInputId}
-                  className="inline-flex min-h-11 items-center justify-center gap-2 rounded-lg border border-border bg-surface px-3 py-2 text-xs font-medium text-text transition-colors hover:bg-surface-3 cursor-pointer"
-                >
-                  <Camera
-                    className="h-4 w-4 text-primary-700"
-                    aria-hidden="true"
-                  />
-                  {isUploading ? 'Mengompres...' : 'Unggah Logo'}
-                </label>
-                <input
-                  id={logoInputId}
-                  type="file"
-                  accept="image/*"
-                  onChange={handleLogoFileChange}
-                  disabled={isUploading || isSubmitting}
-                  className="sr-only"
-                />
-                {logoUrl && (
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="sm"
-                    onClick={handleRemoveLogo}
-                    aria-label="Hapus Logo"
-                  >
-                    <Trash2
-                      className="h-4 w-4 text-primary-700"
-                      aria-hidden="true"
-                    />
-                    Hapus Logo
-                  </Button>
-                )}
-              </div>
+              <Button
+                type="button"
+                variant="secondary"
+                size="sm"
+                onClick={handleDownloadLogo}
+                disabled={isDownloadingLogo || isSubmitting}
+              >
+                <Download className="h-4 w-4" aria-hidden="true" />
+                {isDownloadingLogo ? 'Menyiapkan...' : 'Unduh Logo (PNG)'}
+              </Button>
             </div>
 
             <div className="flex items-center gap-3">
-              <img
-                src={activeLogoPreviewSrc}
-                alt={`Logo ${businessName || 'KDKMP'}`}
-                width="64"
-                height="64"
-                onError={() => {
-                  if (cleanCustomLogoSrc) {
-                    setFailedLogoPreviewUrl(cleanCustomLogoSrc);
-                  }
-                }}
-                className="h-16 w-16 shrink-0 rounded-xl border border-border bg-white object-contain"
-              />
-              <div className="text-xs text-text-2">
-                {compressionMeta ? (
-                  <>
-                    <div>
-                      WebP · <Num value={compressionMeta.width} />×
-                      <Num value={compressionMeta.height} /> px
-                    </div>
-                    <div>
-                      Ukuran: <Num value={compressionMeta.compressedSizeKb} />{' '}
-                      KB
-                    </div>
-                  </>
-                ) : (
-                  <div>
-                    {logoUrl ? 'Logo kustom aktif' : 'Logo standar KDKMP'}
-                  </div>
-                )}
+              <CooperativeLogo village={previewVillage} size="lg" />
+              <div className="min-w-0 text-xs text-text-2">
+                <div className="font-medium text-text">Logo standar KDKMP</div>
+                {logoLabel && <div className="truncate">{logoLabel}</div>}
               </div>
             </div>
-
-            <Input
-              label="URL Logo (Alternatif)"
-              type="url"
-              value={externalLogoInput}
-              onChange={handleExternalLogoChange}
-              error={errors.logo_url}
-              placeholder="https://drive.google.com/file/d/..."
-            />
           </div>
 
           <div className="grid grid-cols-2 gap-3">
@@ -719,7 +585,7 @@ function VillageSettingsEditor({
             <Button
               type="submit"
               variant="primary"
-              disabled={isSubmitting || isUploading}
+              disabled={isSubmitting}
               className="w-full md:w-auto"
             >
               {isSubmitting ? 'Menyimpan...' : 'Simpan Pengaturan'}

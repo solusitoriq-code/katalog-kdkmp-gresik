@@ -4,6 +4,7 @@
 -- - Tabel public.master_products + RLS (SELECT admin, INSERT/UPDATE khusus super_admin)
 -- - Kolom public.products.master_product_id + unique per (village_id, master_product_id)
 -- - Trigger sinkronisasi otomatis: update master_products -> update semua products tertaut
+-- - Trigger sinkronisasi otomatis: update master_products -> update semua products tertaut
 -- - Trigger proteksi: village_admin tidak boleh edit data produk master (hanya stok/unggulan/hapus)
 -- - RPC atomik adopt_master_product untuk salin produk master + stok awal & kartu stok
 -- =============================================================================

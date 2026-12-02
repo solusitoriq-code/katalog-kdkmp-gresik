@@ -1,0 +1,109 @@
+import { describe, it, expect, vi } from 'vitest';
+import {
+  COOPERATIVE_LOGO_HEIGHT,
+  COOPERATIVE_LOGO_WIDTH,
+  buildCooperativeLogoFilename,
+  drawCooperativeLogoToCanvas,
+  formatCooperativeLogoLabel,
+  splitCooperativeLogoLines,
+} from './cooperativeLogo';
+
+describe('cooperativeLogo helpers', () => {
+  it('formats desa and kelurahan labels cleanly', () => {
+    expect(
+      formatCooperativeLogoLabel({ type: 'desa', name: 'Golokan' })
+    ).toBe('Desa Golokan');
+
+    expect(
+      formatCooperativeLogoLabel({ type: 'kelurahan', name: 'Gulomantung' })
+    ).toBe('Kelurahan Gulomantung');
+
+    expect(
+      formatCooperativeLogoLabel({ type: 'desa', name: 'Desa Sukorejo' })
+    ).toBe('Desa Sukorejo');
+
+    expect(
+      formatCooperativeLogoLabel({
+        type: 'desa',
+        name: '',
+        business_name: 'KDKMP Desa Karangrejo',
+      })
+    ).toBe('Desa Karangrejo');
+
+    expect(formatCooperativeLogoLabel(null)).toBe('');
+  });
+
+  it('splits short and long labels into balanced uppercase lines', () => {
+    expect(splitCooperativeLogoLines('Desa Golokan')).toEqual(['DESA GOLOKAN']);
+
+    expect(splitCooperativeLogoLines('Kelurahan Gulomantung')).toEqual([
+      'KELURAHAN',
+      'GULOMANTUNG',
+    ]);
+
+    expect(
+      splitCooperativeLogoLines('Desa Ambeng-ambeng Watangrejo')
+    ).toEqual(['DESA AMBENG-AMBENG', 'WATANGREJO']);
+
+    expect(splitCooperativeLogoLines('')).toEqual([]);
+  });
+
+  it('builds safe PNG download filenames', () => {
+    expect(buildCooperativeLogoFilename({ slug: 'golokan' })).toBe(
+      'logo-kdkmp-golokan.png'
+    );
+    expect(buildCooperativeLogoFilename({ slug: '  ' })).toBe(
+      'logo-kdkmp-koperasi.png'
+    );
+    expect(buildCooperativeLogoFilename(null)).toBe('logo-kdkmp-koperasi.png');
+  });
+
+  it('draws base emblem and 1-line or 2-line village text onto 800x607 canvas', () => {
+    const fillRect = vi.fn();
+    const drawImage = vi.fn();
+    const fillText = vi.fn();
+    const measureText = vi.fn((text) => ({ width: text.length * 24 }));
+    const ctx = {
+      fillStyle: '',
+      font: '',
+      textAlign: '',
+      textBaseline: '',
+      fillRect,
+      drawImage,
+      fillText,
+      measureText,
+    };
+    const canvas = {
+      width: 0,
+      height: 0,
+      getContext: vi.fn(() => ctx),
+    };
+    const mockImage = { src: '/logo-kdkmp.jpg' };
+
+    drawCooperativeLogoToCanvas(
+      canvas,
+      mockImage,
+      { type: 'desa', name: 'Golokan' },
+      { bgColor: 'rgb(255, 255, 255)', textColor: 'rgb(28, 25, 23)' }
+    );
+
+    expect(canvas.width).toBe(COOPERATIVE_LOGO_WIDTH);
+    expect(canvas.height).toBe(COOPERATIVE_LOGO_HEIGHT);
+    expect(fillRect).toHaveBeenCalledWith(0, 0, 800, 607);
+    expect(drawImage).toHaveBeenCalledWith(mockImage, 0, 0, 800, 607);
+    expect(fillText).toHaveBeenCalledTimes(1);
+    expect(fillText.mock.calls[0][0]).toBe('DESA GOLOKAN');
+
+    fillText.mockClear();
+    drawCooperativeLogoToCanvas(
+      canvas,
+      mockImage,
+      { type: 'desa', name: 'Ambeng-ambeng Watangrejo' },
+      { bgColor: 'rgb(255, 255, 255)', textColor: 'rgb(28, 25, 23)' }
+    );
+
+    expect(fillText).toHaveBeenCalledTimes(2);
+    expect(fillText.mock.calls[0][0]).toBe('DESA AMBENG-AMBENG');
+    expect(fillText.mock.calls[1][0]).toBe('WATANGREJO');
+  });
+});

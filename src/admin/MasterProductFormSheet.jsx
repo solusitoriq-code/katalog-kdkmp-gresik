@@ -1,6 +1,7 @@
 import { useState, useId, useEffect, useMemo } from 'react';
 import { Camera, Trash2, Package, ScanBarcode } from 'lucide-react';
 import { Badge, Button, Input, Money, Num, Select, Sheet } from '../components/ui';
+import { ProductImage } from '../components/ProductImage';
 import {
   PRODUCT_UNITS,
   getAdminProductUnits,
@@ -10,7 +11,7 @@ import {
   updateMasterProduct,
 } from '../lib/api';
 import { formatDigitsInput, parseFormattedInt } from '../lib/format';
-import { driveImageUrl } from '../lib/image';
+import { driveImageUrl, isGoogleDriveImageUrl } from '../lib/image';
 import { computeMarginPercent } from '../lib/inventory';
 import { BarcodeScannerModal } from './BarcodeScannerModal';
 import { getInitialUnitState, resolveUnitNames } from './adminProductUtils';
@@ -99,13 +100,6 @@ export function MasterProductFormSheet({
   const [imageUrl, setImageUrl] = useState(
     () => initialMasterProduct?.image_url ?? ''
   );
-  const [externalUrlInput, setExternalUrlInput] = useState(() => {
-    const raw = String(initialMasterProduct?.image_url ?? '').trim();
-    if (!raw || raw.includes('#storage=') || raw.includes('/product-images/')) {
-      return '';
-    }
-    return raw;
-  });
   const [sessionUploadedUrl, setSessionUploadedUrl] = useState(null);
   const [compressionMeta, setCompressionMeta] = useState(null);
   const [isUploading, setIsUploading] = useState(false);
@@ -149,7 +143,6 @@ export function MasterProductFormSheet({
 
       setSessionUploadedUrl(result.publicUrl);
       setImageUrl(result.publicUrl);
-      setExternalUrlInput('');
       setCompressionMeta({
         width: result.width,
         height: result.height,
@@ -168,26 +161,6 @@ export function MasterProductFormSheet({
     }
   };
 
-  const handleExternalUrlChange = async (event) => {
-    const raw = event.target.value;
-    setExternalUrlInput(raw);
-    setErrors((prev) => ({ ...prev, image_url: '' }));
-
-    if (sessionUploadedUrl) {
-      const toDelete = sessionUploadedUrl;
-      setSessionUploadedUrl(null);
-      setCompressionMeta(null);
-      await deleteProductImage(toDelete, {
-        scope: 'master',
-        isDemo,
-        actorUserId,
-        isSuperAdmin: true,
-      }).catch(() => {});
-    }
-
-    setImageUrl(driveImageUrl(raw));
-  };
-
   const handleRemovePhoto = async () => {
     setErrors((prev) => ({ ...prev, image_url: '' }));
     if (sessionUploadedUrl) {
@@ -201,7 +174,6 @@ export function MasterProductFormSheet({
       }).catch(() => {});
     }
     setCompressionMeta(null);
-    setExternalUrlInput('');
     setImageUrl('');
   };
 
@@ -557,12 +529,15 @@ export function MasterProductFormSheet({
 
             {previewUrl ? (
               <div className="flex items-center gap-3">
-                <img
-                  src={previewUrl.split('#')[0]}
+                <ProductImage
+                  src={previewUrl}
                   alt={name || 'Pratinjau foto produk master'}
                   width="120"
                   height="90"
+                  loading="eager"
                   className="aspect-[4/3] h-20 w-28 shrink-0 rounded-lg border border-border bg-surface object-contain"
+                  fallbackClassName="flex aspect-[4/3] h-20 w-28 shrink-0 items-center justify-center rounded-lg border border-border bg-surface-3 text-text-3"
+                  iconClassName="h-5 w-5"
                 />
                 {compressionMeta && (
                   <div className="text-xs text-text-2">
@@ -583,14 +558,17 @@ export function MasterProductFormSheet({
               </div>
             )}
 
-            <Input
-              label="URL Foto (Alternatif)"
-              type="url"
-              value={externalUrlInput}
-              onChange={handleExternalUrlChange}
-              error={errors.image_url}
-              placeholder="https://drive.google.com/file/d/..."
-            />
+            {isGoogleDriveImageUrl(previewUrl) && (
+              <p className="text-xs font-medium text-warn-700">
+                Foto masih memakai link Google Drive. Unggah ulang foto agar selalu tampil.
+              </p>
+            )}
+
+            {errors.image_url && (
+              <p role="alert" className="text-xs font-medium text-primary-700">
+                {errors.image_url}
+              </p>
+            )}
           </div>
         </form>
       </Sheet>

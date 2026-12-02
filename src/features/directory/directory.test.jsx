@@ -9,7 +9,7 @@ import { HomePage } from '../../pages/HomePage';
 import { SubdistrictPage } from '../../pages/SubdistrictPage';
 
 describe('Directory components (S04)', () => {
-  it('renders VillageCard as a Link with initials, Desa/Kel location, store badge, and Num product count', () => {
+  it('renders VillageCard as a Link with KDKMP emblem + village label (ignoring custom logo_url), location, store badge, and Num product count', () => {
     const desaVillage = {
       id: 'v-golokan',
       name: 'Golokan',
@@ -18,7 +18,7 @@ describe('Directory components (S04)', () => {
       business_name: 'KDKMP Desa Golokan',
       subdistrict_name: 'Sidayu',
       subdistrict_slug: 'sidayu',
-      logo_url: null,
+      logo_url: 'https://example.com/legacy-custom-logo.webp',
       opening_hour: '07:00',
       closing_hour: '20:00',
       product_count: 10,
@@ -31,8 +31,9 @@ describe('Directory components (S04)', () => {
     );
 
     expect(htmlDesa).toContain('href="/sidayu/golokan"');
-    expect(htmlDesa).toContain('bg-primary-50');
-    expect(htmlDesa).toContain('text-primary-700');
+    expect(htmlDesa).toContain('/logo-kdkmp.jpg');
+    expect(htmlDesa).toContain('DESA GOLOKAN');
+    expect(htmlDesa).not.toContain('legacy-custom-logo.webp');
     expect(htmlDesa).toContain('KDKMP Desa Golokan');
     expect(htmlDesa).toContain('Desa Golokan · Kec. Sidayu');
     expect(htmlDesa).toContain('Buka · 07.00–20.00');
@@ -48,6 +49,7 @@ describe('Directory components (S04)', () => {
       business_name: 'KDKMP Kelurahan Sidokumpul',
       subdistrict_name: 'Gresik',
       subdistrict_slug: 'gresik',
+      logo_url: null,
       product_count: 25,
     };
 
@@ -58,6 +60,9 @@ describe('Directory components (S04)', () => {
     );
 
     expect(htmlKel).toContain('href="/gresik/sidokumpul"');
+    expect(htmlKel).toContain('/logo-kdkmp.jpg');
+    expect(htmlKel).toContain('KELURAHAN');
+    expect(htmlKel).toContain('SIDOKUMPUL');
     expect(htmlKel).toContain('Kel. Sidokumpul · Kec. Gresik');
     expect(htmlKel).toContain('Tutup · Buka 07.00');
     expect(htmlKel).toContain('25');

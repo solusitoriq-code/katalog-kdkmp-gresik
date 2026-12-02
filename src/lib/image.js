@@ -40,6 +40,49 @@ export function driveImageUrl(rawUrl) {
   return trimmed;
 }
 
+const GDRIVE_LH3_RE =
+  /^https:\/\/lh3\.googleusercontent\.com\/d\/([a-zA-Z0-9_-]+)(?:[=?].*)?$/i;
+
+export function isGoogleDriveImageUrl(rawUrl) {
+  const normalized = driveImageUrl(rawUrl).split('#')[0].trim();
+  if (!normalized) return false;
+  return (
+    GDRIVE_LH3_RE.test(normalized) ||
+    /^https?:\/\/drive\.google\.com\//i.test(normalized)
+  );
+}
+
+/**
+ * Resolves a clean display URL (and thumbnail fallback for legacy Google Drive
+ * links) without changing persisted Storage/data URLs.
+ */
+export function resolveProductImageSources(rawUrl, { maxWidth = 600 } = {}) {
+  const normalized = driveImageUrl(rawUrl).split('#')[0].trim();
+  if (!normalized) {
+    return { primaryUrl: '', fallbackUrl: '', isGoogleDrive: false };
+  }
+
+  const lh3Match = normalized.match(GDRIVE_LH3_RE);
+  if (lh3Match) {
+    const fileId = lh3Match[1];
+    const widthParam = Math.max(100, Math.round(Number(maxWidth) || 600));
+    const sizedUrl = normalized.includes('=')
+      ? normalized
+      : `${normalized}=w${widthParam}`;
+    return {
+      primaryUrl: sizedUrl,
+      fallbackUrl: `https://drive.google.com/thumbnail?id=${fileId}&sz=w${widthParam}`,
+      isGoogleDrive: true,
+    };
+  }
+
+  return {
+    primaryUrl: normalized,
+    fallbackUrl: '',
+    isGoogleDrive: false,
+  };
+}
+
 export function generateUuid() {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
     return crypto.randomUUID();

@@ -2,7 +2,6 @@ import { useState, useEffect, useMemo } from 'react';
 import {
   ArrowLeft,
   Check,
-  Package,
   ScanBarcode,
   Star,
 } from 'lucide-react';
@@ -16,13 +15,13 @@ import {
   Sheet,
   Skeleton,
 } from '../components/ui';
+import { ProductImage } from '../components/ProductImage';
 import {
   PRODUCT_STOCK_OPTIONS,
   adoptMasterProduct,
   getMasterProducts,
 } from '../lib/api';
 import { formatDigitsInput, parseFormattedInt } from '../lib/format';
-import { driveImageUrl } from '../lib/image';
 import { matchesProduct } from '../lib/search';
 import { BarcodeScannerModal } from './BarcodeScannerModal';
 
@@ -228,19 +227,16 @@ export function MasterProductPickerSheet({
 
             <div className="rounded-xl border border-border bg-surface-3 p-3.5 space-y-2.5">
               <div className="flex items-start gap-3">
-                {selectedMaster.image_url ? (
-                  <img
-                    src={driveImageUrl(selectedMaster.image_url).split('#')[0]}
-                    alt={selectedMaster.name}
-                    width="56"
-                    height="56"
-                    className="h-14 w-14 shrink-0 rounded-lg border border-border bg-surface object-contain"
-                  />
-                ) : (
-                  <div className="flex h-14 w-14 shrink-0 items-center justify-center rounded-lg border border-border bg-surface text-text-3">
-                    <Package className="h-5 w-5" aria-hidden="true" />
-                  </div>
-                )}
+                <ProductImage
+                  src={selectedMaster.image_url}
+                  alt={selectedMaster.name}
+                  width="56"
+                  height="56"
+                  loading="eager"
+                  className="h-14 w-14 shrink-0 rounded-lg border border-border bg-surface object-contain"
+                  fallbackClassName="flex h-14 w-14 shrink-0 items-center justify-center rounded-lg border border-border bg-surface text-text-3"
+                  iconClassName="h-5 w-5"
+                />
 
                 <div className="min-w-0 flex-1">
                   <div className="flex items-center gap-1.5">
@@ -444,9 +440,6 @@ export function MasterProductPickerSheet({
               <div className="divide-y divide-border rounded-xl border border-border bg-surface">
                 {filteredMasters.map((item) => {
                   const alreadyAdopted = adoptedMasterIds.has(item.id);
-                  const imgSrc = item.image_url
-                    ? driveImageUrl(item.image_url).split('#')[0]
-                    : '';
 
                   return (
                     <div
@@ -454,21 +447,17 @@ export function MasterProductPickerSheet({
                       className="flex items-center justify-between gap-3 p-3"
                     >
                       <div className="flex min-w-0 flex-1 items-start gap-2.5">
-                        {imgSrc ? (
-                          <img
-                            src={imgSrc}
-                            alt={item.name}
-                            width="48"
-                            height="48"
-                            loading="lazy"
-                            decoding="async"
-                            className="h-12 w-12 shrink-0 rounded-lg border border-border bg-surface object-contain"
-                          />
-                        ) : (
-                          <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-lg border border-border bg-surface-3 text-text-3">
-                            <Package className="h-5 w-5" aria-hidden="true" />
-                          </div>
-                        )}
+                        <ProductImage
+                          src={item.image_url}
+                          alt={item.name}
+                          width="48"
+                          height="48"
+                          loading="lazy"
+                          decoding="async"
+                          className="h-12 w-12 shrink-0 rounded-lg border border-border bg-surface object-contain"
+                          fallbackClassName="flex h-12 w-12 shrink-0 items-center justify-center rounded-lg border border-border bg-surface-3 text-text-3"
+                          iconClassName="h-5 w-5"
+                        />
 
                         <div className="min-w-0 flex-1">
                           <div className="flex flex-wrap items-center gap-1.5">
