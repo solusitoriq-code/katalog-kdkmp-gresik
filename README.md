@@ -122,13 +122,14 @@ Panduan lengkap mengenai akun Super Admin dan penetapan manager KDKMP dapat diba
 4. **Environment Variables**:
    - `VITE_SUPABASE_URL`
    - `VITE_SUPABASE_ANON_KEY`
-5. **SPA Routing**: Cloudflare Pages secara otomatis menyajikan `index.html` untuk route SPA tanpa memerlukan file `404.html` atau aturan redirect khusus.
+   - `VITE_SITE_URL` *(opsional, default `https://kdkmpgresik.my.id` untuk URL absolut Open Graph)*
+5. **SPA Routing**: Cloudflare Pages secara otomatis menyajikan `index.html` untuk route SPA tanpa memerlukan file `404.html` atau aturan redirect khusus. Saat `npm run build`, Vite juga mem-prerender file HTML statis untuk setiap rute kecamatan (`/{kecamatan}.html`) dan desa/kelurahan (`/{kecamatan}/{desa}.html`) dari `supabase/data/gresik-wilayah.json` agar preview link WhatsApp menampilkan nama wilayah terkait.
 6. **Supabase Auth Redirect URL**: Tambahkan domain Cloudflare Pages (mis. `https://<proyek>.pages.dev/**`) pada **Supabase Dashboard → Authentication → URL Configuration**.
 
 ---
 
 ## Batasan Sistem (Known Limitations)
 
-- **Preview Link WhatsApp**: Pratayang tautan WhatsApp (Open Graph tags per tenant) belum bersifat dinamis karena aplikasi merupakan Single Page Application (SPA) murni tanpa Server-Side Rendering (SSR).
+- **Preview Link WhatsApp**: Tag Open Graph per wilayah (`/{kecamatan}` dan `/{kecamatan}/{desa}`) di-prerender statis saat build berdasarkan master `supabase/data/gresik-wilayah.json`. Perubahan kustom nama koperasi atau logo khusus di admin tidak otomatis memperbarui preview link sebelum build ulang.
 - **Statistik Pesanan**: Metrik analitik mencatat penekanan tombol checkout ke WhatsApp (pembeli diarahkan ke nomor pengurus), bukan konfirmasi transaksi selesai oleh gateway pembayaran.
 

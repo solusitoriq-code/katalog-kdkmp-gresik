@@ -164,6 +164,11 @@ Status: `TODO` · `WIP` · `DONE` · `BLOCKED` · `SKIP`
 - `src/features/catalog/ProductCard.jsx`, `src/admin/AdminProductsPage.jsx`, `src/admin/MasterProductPickerSheet.jsx`, & `src/admin/AdminOrderFormPage.jsx`: seragamkan render foto produk lewat `<ProductImage>`.
 - `src/lib/dataLayer.test.js`, `src/features/catalog/catalog.test.jsx`, & `src/admin/admin.test.jsx`: perbarui test form produk/master, tambah test `resolveProductImageSources`, `referrerPolicy="no-referrer"`, dan peringatan link Google Drive lama; `npm run lint`, `npm run build` (`index-CrTCc54B.js` `89.83 kB` gzip, `AdminApp-8IM9WgfY.js` `96.72 kB` gzip), `npm run test` (16 file / 194 test), dan audit R4 lulus.
 
+### Prerender Statis Meta Open Graph Per Wilayah · 2026-12-02
+- `src/lib/wilayahMeta.js` & `scripts/prerenderWilayahHtml.js`: tambah builder metadata wilayah (`buildRootMeta`, `buildSubdistrictMeta`, `buildVillageMeta`, `buildWilayahRouteMetas`, `applyRouteMetaToHtml`) dengan escape HTML penuh, validasi `RESERVED_SLUGS` + slug aman, resolusi `VITE_SITE_URL`/`CF_PAGES_URL` (fallback `https://kdkmpgresik.my.id`), serta generator file HTML statis `dist/{kecamatan}.html` dan `dist/{kecamatan}/{desa}.html` (opsi 1 SPA murni tanpa Cloudflare Pages Functions).
+- `vite.config.js`, `index.html`, `.env.example`, & `README.md`: pasang plugin Vite `createWilayahPrerenderPlugin` (`apply: 'build'`) yang memperkaya `dist/index.html` dan menghasilkan 374 file HTML rute wilayah dari `supabase/data/gresik-wilayah.json` (`18` kecamatan + `356` desa/kelurahan; total `390` file di `dist/`, tanpa `404.html` maupun `_redirects`).
+- `src/lib/wilayahMeta.test.js`: tambah 6 unit/integrasi test (resolusi URL, slug terlarang, desa/kelurahan, escape apostrof, inject/deduplikasi tag `og:*`/`twitter:*`, dan prerender ke disk); `npm run lint` (0 error/warning), `npm run build` (`index-C64I16pH.js` `89.83 kB` gzip, `index-BiuBaRmM.css` `9.87 kB` gzip), `npm run test` (17 file / 200 test), dan audit R4 lulus.
+
 ---
 
 ## Log Bug Fase 2
