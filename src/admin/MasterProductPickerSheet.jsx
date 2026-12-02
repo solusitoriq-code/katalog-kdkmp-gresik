@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo } from 'react';
+import { useState, useEffect, useMemo, useRef } from 'react';
 import {
   ArrowLeft,
   Check,
@@ -11,6 +11,7 @@ import {
   EmptyState,
   Input,
   Money,
+  Num,
   Select,
   Sheet,
   Skeleton,
@@ -22,7 +23,10 @@ import {
   getMasterProducts,
 } from '../lib/api';
 import { formatDigitsInput, parseFormattedInt } from '../lib/format';
-import { matchesProduct } from '../lib/search';
+import {
+  MASTER_PICKER_PAGE_STEP,
+  filterAndOrderMasterProducts,
+} from './adminProductUtils';
 import { BarcodeScannerModal } from './BarcodeScannerModal';
 
 export function MasterProductPickerSheet({
@@ -33,8 +37,11 @@ export function MasterProductPickerSheet({
   existingProducts = [],
   initialMasterProducts = null,
   initialSelectedMasterProduct = null,
+  initialOnlyUnadopted = false,
+  pageStep = MASTER_PICKER_PAGE_STEP,
   isDemo = false,
   actorUserId,
+  onLoaded,
   onAdopted,
 }) {
   const [masterProducts, setMasterProducts] = useState(
@@ -47,7 +54,16 @@ export function MasterProductPickerSheet({
 
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedCategory, setSelectedCategory] = useState('');
+  const [onlyUnadopted, setOnlyUnadopted] = useState(() => Boolean(initialOnlyUnadopted));
+  const [visibleCount, setVisibleCount] = useState(() =>
+    Math.max(1, Number(pageStep) || MASTER_PICKER_PAGE_STEP)
+  );
   const [scannerOpen, setScannerOpen] = useState(false);
+
+  const onLoadedRef = useRef(onLoaded);
+  useEffect(() => {
+    onLoadedRef.current = onLoaded;
+  }, [onLoaded]);
 
   const [selectedMaster, setSelectedMaster] = useState(
     () => initialSelectedMasterProduct
@@ -75,6 +91,7 @@ export function MasterProductPickerSheet({
         if (!active || !rows) return;
         setMasterProducts(rows);
         setLoading(false);
+        onLoadedRef.current?.(rows);
       })
       .catch((err) => {
         if (!active) return;
@@ -105,15 +122,34 @@ export function MasterProductPickerSheet({
     [categories]
   );
 
-  const filteredMasters = useMemo(() => {
-    return (masterProducts || []).filter((item) => {
-      if (item.is_active === false) return false;
-      if (selectedCategory && item.category_id !== selectedCategory) {
-        return false;
-      }
-      return matchesProduct(item, searchQuery);
-    });
-  }, [masterProducts, selectedCategory, searchQuery]);
+  const resolvedPageStep = Math.max(
+    1,
+    Number(pageStep) || MASTER_PICKER_PAGE_STEP
+  );
+
+  const { items: filteredMasters, unadoptedCount } = useMemo(
+    () =>
+      filterAndOrderMasterProducts(masterProducts, {
+        adoptedMasterIds,
+        selectedCategory,
+        searchQuery,
+        onlyUnadopted,
+      }),
+    [masterProducts, adoptedMasterIds, selectedCategory, searchQuery, onlyUnadopted]
+  );
+
+  const visibleMasters = useMemo(
+    () => filteredMasters.slice(0, visibleCount),
+    [filteredMasters, visibleCount]
+  );
+  const remainingCount = Math.max(0, filteredMasters.length - visibleMasters.length);
+
+  const handleResetFilters = () => {
+    setSearchQuery('');
+    setSelectedCategory('');
+    setOnlyUnadopted(false);
+    setVisibleCount(resolvedPageStep);
+  };
 
   const handleSelectMaster = (masterItem) => {
     setSelectedMaster(masterItem);
@@ -393,7 +429,10 @@ export function MasterProductPickerSheet({
                   aria-label="Cari produk master"
                   placeholder="Cari nama / barcode..."
                   value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
+                  onChange={(e) => {
+                    setSearchQuery(e.target.value);
+                    setVisibleCount(resolvedPageStep);
+                  }}
                   containerClassName="flex-1"
                 />
                 <Button
@@ -410,10 +449,50 @@ export function MasterProductPickerSheet({
               <Select
                 aria-label="Filter kategori master"
                 value={selectedCategory}
-                onChange={(e) => setSelectedCategory(e.target.value)}
+                onChange={(e) => {
+                  setSelectedCategory(e.target.value);
+                  setVisibleCount(resolvedPageStep);
+                }}
                 options={categoryFilterOptions}
               />
             </div>
+
+            {!loadError && !loading && masterProducts.length > 0 && (
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs text-text-2">
+                  {remainingCount > 0 ? (
+                    <>
+                      <Num value={visibleMasters.length} /> dari{' '}
+                      <Num value={filteredMasters.length} /> produk
+                    </>
+                  ) : (
+                    <>
+                      <Num value={filteredMasters.length} /> produk
+                    </>
+                  )}
+                </span>
+
+                <button
+                  type="button"
+                  aria-pressed={onlyUnadopted}
+                  onClick={() => {
+                    setOnlyUnadopted((prev) => !prev);
+                    setVisibleCount(resolvedPageStep);
+                  }}
+                  className={`inline-flex min-h-11 md:min-h-9 shrink-0 items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-semibold transition-colors outline-none focus-visible:ring-2 focus-visible:ring-primary-600 cursor-pointer ${
+                    onlyUnadopted
+                      ? 'border-primary-700 bg-primary-700 text-white'
+                      : 'border-border bg-surface text-text-2 hover:bg-surface-3 hover:text-text'
+                  }`}
+                >
+                  <span>Belum Dipakai</span>
+                  <Num
+                    value={unadoptedCount}
+                    className={onlyUnadopted ? 'text-white' : 'text-text'}
+                  />
+                </button>
+              </div>
+            )}
 
             {loadError ? (
               <EmptyState message={loadError} />
@@ -426,79 +505,95 @@ export function MasterProductPickerSheet({
             ) : filteredMasters.length === 0 ? (
               <EmptyState
                 message="Master Produk tidak ditemukan."
-                actionLabel={searchQuery || selectedCategory ? 'Reset Filter' : undefined}
+                actionLabel={
+                  searchQuery || selectedCategory || onlyUnadopted
+                    ? 'Reset Filter'
+                    : undefined
+                }
                 onAction={
-                  searchQuery || selectedCategory
-                    ? () => {
-                        setSearchQuery('');
-                        setSelectedCategory('');
-                      }
+                  searchQuery || selectedCategory || onlyUnadopted
+                    ? handleResetFilters
                     : undefined
                 }
               />
             ) : (
-              <div className="divide-y divide-border rounded-xl border border-border bg-surface">
-                {filteredMasters.map((item) => {
-                  const alreadyAdopted = adoptedMasterIds.has(item.id);
+              <>
+                <div className="divide-y divide-border rounded-xl border border-border bg-surface">
+                  {visibleMasters.map((item) => {
+                    const alreadyAdopted = adoptedMasterIds.has(item.id);
 
-                  return (
-                    <div
-                      key={item.id}
-                      className="flex items-center justify-between gap-3 p-3"
-                    >
-                      <div className="flex min-w-0 flex-1 items-start gap-2.5">
-                        <ProductImage
-                          src={item.image_url}
-                          alt={item.name}
-                          width="48"
-                          height="48"
-                          loading="lazy"
-                          decoding="async"
-                          className="h-12 w-12 shrink-0 rounded-lg border border-border bg-surface object-contain"
-                          fallbackClassName="flex h-12 w-12 shrink-0 items-center justify-center rounded-lg border border-border bg-surface-3 text-text-3"
-                          iconClassName="h-5 w-5"
-                        />
+                    return (
+                      <div
+                        key={item.id}
+                        className="flex items-center justify-between gap-3 p-3"
+                      >
+                        <div className="flex min-w-0 flex-1 items-start gap-2.5">
+                          <ProductImage
+                            src={item.image_url}
+                            alt={item.name}
+                            width="48"
+                            height="48"
+                            loading="lazy"
+                            decoding="async"
+                            className="h-12 w-12 shrink-0 rounded-lg border border-border bg-surface object-contain"
+                            fallbackClassName="flex h-12 w-12 shrink-0 items-center justify-center rounded-lg border border-border bg-surface-3 text-text-3"
+                            iconClassName="h-5 w-5"
+                          />
 
-                        <div className="min-w-0 flex-1">
-                          <div className="flex flex-wrap items-center gap-1.5">
-                            <span className="truncate text-sm font-semibold text-text">
-                              {item.name}
-                            </span>
-                            {alreadyAdopted && (
-                              <Badge variant="ok">Sudah Dipakai</Badge>
-                            )}
-                          </div>
-                          <div className="mt-0.5 truncate text-xs text-text-2">
-                            {item.category_name || 'Tanpa Kategori'}
-                            {item.barcode ? ` · ${item.barcode}` : ''}
-                          </div>
-                          <div className="mt-1 flex flex-wrap items-baseline gap-2 text-xs">
-                            <Money
-                              value={item.price}
-                              className="font-bold text-primary-700"
-                            />
-                            <span className="text-text-2">/ {item.unit}</span>
-                            <span className="text-text-3">
-                              HPP <Money value={item.cost_price ?? 0} />
-                            </span>
+                          <div className="min-w-0 flex-1">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span className="truncate text-sm font-semibold text-text">
+                                {item.name}
+                              </span>
+                              {alreadyAdopted && (
+                                <Badge variant="ok">Sudah Dipakai</Badge>
+                              )}
+                            </div>
+                            <div className="mt-0.5 truncate text-xs text-text-2">
+                              {item.category_name || 'Tanpa Kategori'}
+                              {item.barcode ? ` · ${item.barcode}` : ''}
+                            </div>
+                            <div className="mt-1 flex flex-wrap items-baseline gap-2 text-xs">
+                              <Money
+                                value={item.price}
+                                className="font-bold text-primary-700"
+                              />
+                              <span className="text-text-2">/ {item.unit}</span>
+                              <span className="text-text-3">
+                                HPP <Money value={item.cost_price ?? 0} />
+                              </span>
+                            </div>
                           </div>
                         </div>
-                      </div>
 
-                      <Button
-                        type="button"
-                        variant={alreadyAdopted ? 'secondary' : 'primary'}
-                        size="sm"
-                        disabled={alreadyAdopted}
-                        onClick={() => handleSelectMaster(item)}
-                        className="min-h-11 shrink-0"
-                      >
-                        {alreadyAdopted ? 'Sudah Ada' : 'Pilih'}
-                      </Button>
-                    </div>
-                  );
-                })}
-              </div>
+                        <Button
+                          type="button"
+                          variant={alreadyAdopted ? 'secondary' : 'primary'}
+                          size="sm"
+                          disabled={alreadyAdopted}
+                          onClick={() => handleSelectMaster(item)}
+                          className="min-h-11 shrink-0"
+                        >
+                          {alreadyAdopted ? 'Sudah Ada' : 'Pilih'}
+                        </Button>
+                      </div>
+                    );
+                  })}
+                </div>
+
+                {remainingCount > 0 && (
+                  <div className="pt-1 text-center">
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      onClick={() => setVisibleCount((c) => c + resolvedPageStep)}
+                      className="min-h-11 w-full sm:w-auto"
+                    >
+                      Tampilkan lebih banyak (<Num value={remainingCount} /> lagi)
+                    </Button>
+                  </div>
+                )}
+              </>
             )}
           </div>
         )}
@@ -509,6 +604,7 @@ export function MasterProductPickerSheet({
         onClose={() => setScannerOpen(false)}
         onScan={(scannedCode) => {
           setSearchQuery(scannedCode);
+          setVisibleCount(resolvedPageStep);
         }}
         mode="raw"
         title="Pindai Barcode Master Produk"

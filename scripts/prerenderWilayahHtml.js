@@ -3,6 +3,7 @@ import path from 'node:path';
 import {
   applyRouteMetaToHtml,
   buildRootMeta,
+  buildSitemapXml,
   buildWilayahRouteMetas,
   hasExplicitSiteUrl,
   resolveSiteUrl,
@@ -47,7 +48,24 @@ export function prerenderWilayahFiles({
 }
 
 /**
- * Vite build plugin that enriches dist/index.html and prerenders territorial route HTML files.
+ * Generates and writes sitemap.xml into outDir from territorial route metadata.
+ */
+export function writeSitemapFile({
+  outDir,
+  wilayahData,
+  env = process.env,
+  siteUrl,
+}) {
+  const resolvedOutDir = path.resolve(outDir);
+  fs.mkdirSync(resolvedOutDir, { recursive: true });
+  const targetPath = path.join(resolvedOutDir, 'sitemap.xml');
+  const xml = buildSitemapXml(wilayahData, { siteUrl, env });
+  fs.writeFileSync(targetPath, xml, 'utf8');
+  return 'sitemap.xml';
+}
+
+/**
+ * Vite build plugin that enriches dist/index.html, prerenders territorial route HTML files, and emits dist/sitemap.xml.
  */
 export function createWilayahPrerenderPlugin({
   env = process.env,
@@ -81,9 +99,14 @@ export function createWilayahPrerenderPlugin({
         wilayahData,
         env,
       });
+      const sitemapFile = writeSitemapFile({
+        outDir,
+        wilayahData,
+        env,
+      });
 
       console.info(
-        `[wilayah-prerender] Generated ${writtenFiles.length} territorial HTML files.`
+        `[wilayah-prerender] Generated ${writtenFiles.length} territorial HTML files and ${sitemapFile}.`
       );
     },
   };

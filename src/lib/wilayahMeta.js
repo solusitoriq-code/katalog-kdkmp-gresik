@@ -20,6 +20,18 @@ export function escapeHtml(value) {
     .replace(/'/g, '&#39;');
 }
 
+/**
+ * Escapes XML special characters for safe embedding inside sitemap elements.
+ */
+export function escapeXml(value) {
+  return String(value ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&apos;');
+}
+
 function stripTrailingSlashes(url) {
   return String(url ?? '').trim().replace(/\/+$/, '');
 }
@@ -275,4 +287,38 @@ export function applyRouteMetaToHtml(html, meta) {
   output = upsertMetaTag(output, 'name', 'twitter:image', image);
 
   return output;
+}
+
+/**
+ * Builds an XML sitemap containing the root directory and all valid subdistrict and village/kelurahan routes.
+ */
+export function buildSitemapXml(wilayahData, { siteUrl, env } = {}) {
+  const resolvedSiteUrl =
+    stripTrailingSlashes(siteUrl || resolveSiteUrl(env)) || DEFAULT_SITE_URL;
+  const rootMeta = buildRootMeta({
+    siteUrl: resolvedSiteUrl,
+    includeOgUrl: true,
+  });
+  const routeMetas = buildWilayahRouteMetas(wilayahData, {
+    siteUrl: resolvedSiteUrl,
+    includeOgUrl: true,
+  });
+
+  const urlBlocks = [];
+  const seenUrls = new Set();
+
+  for (const meta of [rootMeta, ...routeMetas]) {
+    const loc = String(meta?.url ?? '').trim();
+    if (!loc || seenUrls.has(loc)) continue;
+    seenUrls.add(loc);
+    urlBlocks.push(`  <url>\n    <loc>${escapeXml(loc)}</loc>\n  </url>`);
+  }
+
+  return [
+    '<?xml version="1.0" encoding="UTF-8"?>',
+    '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">',
+    ...urlBlocks,
+    '</urlset>',
+    '',
+  ].join('\n');
 }

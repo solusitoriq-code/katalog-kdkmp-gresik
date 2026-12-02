@@ -1,4 +1,51 @@
 import { parseFormattedInt } from '../lib/format';
+import { matchesProduct } from '../lib/search';
+
+export const MASTER_PICKER_PAGE_STEP = 20;
+
+export function shouldLoadMasterProductsOnMount({
+  isSuperAdmin = false,
+  initialMasterProducts = null,
+} = {}) {
+  return Boolean(isSuperAdmin && initialMasterProducts === null);
+}
+
+/**
+ * Filters active master products and orders unadopted items ahead of adopted ones.
+ */
+export function filterAndOrderMasterProducts(
+  masterProducts = [],
+  {
+    adoptedMasterIds = new Set(),
+    selectedCategory = '',
+    searchQuery = '',
+    onlyUnadopted = false,
+  } = {}
+) {
+  const adoptedSet =
+    adoptedMasterIds instanceof Set
+      ? adoptedMasterIds
+      : new Set(adoptedMasterIds || []);
+  const unadopted = [];
+  const adopted = [];
+
+  for (const item of masterProducts || []) {
+    if (!item || item.is_active === false) continue;
+    if (selectedCategory && item.category_id !== selectedCategory) continue;
+    if (!matchesProduct(item, searchQuery)) continue;
+
+    if (adoptedSet.has(item.id)) {
+      adopted.push(item);
+    } else {
+      unadopted.push(item);
+    }
+  }
+
+  return {
+    items: onlyUnadopted ? unadopted : [...unadopted, ...adopted],
+    unadoptedCount: unadopted.length,
+  };
+}
 
 export function resolveUnitNames(availableUnits = [], fallbackUnits = []) {
   const list = (availableUnits || []).map((u) => u?.name || u).filter(Boolean);

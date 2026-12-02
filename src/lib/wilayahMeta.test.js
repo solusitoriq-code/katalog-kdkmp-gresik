@@ -6,6 +6,7 @@ import {
   DEFAULT_SITE_URL,
   applyRouteMetaToHtml,
   buildRootMeta,
+  buildSitemapXml,
   buildSubdistrictMeta,
   buildVillageMeta,
   buildWilayahRouteMetas,
@@ -13,7 +14,11 @@ import {
   hasExplicitSiteUrl,
   resolveSiteUrl,
 } from './wilayahMeta';
-import { prerenderWilayahFiles } from '../../scripts/prerenderWilayahHtml.js';
+import {
+  createWilayahPrerenderPlugin,
+  prerenderWilayahFiles,
+  writeSitemapFile,
+} from '../../scripts/prerenderWilayahHtml.js';
 import wilayahData from '../../supabase/data/gresik-wilayah.json';
 
 const SAMPLE_HTML = `<!doctype html>
@@ -232,6 +237,100 @@ describe('wilayahMeta', () => {
       );
       expect(sidayuHtml).toContain('Katalog KDKMP Kec. Sidayu');
       expect(sidayuHtml).toContain('https://kdkmpgresik.my.id/sidayu');
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it('builds valid sitemap.xml with root + all 374 territorial routes and respects resolveSiteUrl & reserved slugs', () => {
+    const xmlDefault = buildSitemapXml(wilayahData);
+    expect(xmlDefault.startsWith('<?xml version="1.0" encoding="UTF-8"?>')).toBe(true);
+    expect(xmlDefault).toContain('<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">');
+    expect(xmlDefault).toContain('<loc>https://kdkmpgresik.my.id/</loc>');
+    expect(xmlDefault).toContain('<loc>https://kdkmpgresik.my.id/sidayu</loc>');
+    expect(xmlDefault).toContain('<loc>https://kdkmpgresik.my.id/sidayu/golokan</loc>');
+    expect(xmlDefault).toContain('<loc>https://kdkmpgresik.my.id/kebomas/gulomantung</loc>');
+    expect(xmlDefault.match(/<url>/g)).toHaveLength(375);
+    expect(xmlDefault.match(/<loc>/g)).toHaveLength(375);
+
+    const previewXml = buildSitemapXml(
+      {
+        subdistricts: [
+          { name: 'Sidayu', slug: 'sidayu' },
+          { name: 'Admin', slug: 'admin' },
+          { name: 'Sidayu Duplicate', slug: 'sidayu' },
+        ],
+        villages: [
+          { name: 'Golokan', slug: 'golokan', subdistrict_slug: 'sidayu', type: 'desa' },
+          { name: 'Assets', slug: 'assets', subdistrict_slug: 'sidayu', type: 'desa' },
+          { name: 'Bad', slug: '../etc', subdistrict_slug: 'sidayu', type: 'desa' },
+        ],
+      },
+      {
+        env: {
+          CF_PAGES: '1',
+          CF_PAGES_BRANCH: 'feat/sitemap',
+          CF_PAGES_URL: 'https://preview.katalog-kdkmp-gresik.pages.dev/',
+        },
+      }
+    );
+
+    expect(previewXml.match(/<loc>/g)).toHaveLength(3);
+    expect(previewXml).toContain(
+      '<loc>https://preview.katalog-kdkmp-gresik.pages.dev/</loc>'
+    );
+    expect(previewXml).toContain(
+      '<loc>https://preview.katalog-kdkmp-gresik.pages.dev/sidayu</loc>'
+    );
+    expect(previewXml).toContain(
+      '<loc>https://preview.katalog-kdkmp-gresik.pages.dev/sidayu/golokan</loc>'
+    );
+    expect(previewXml).not.toContain('/admin');
+    expect(previewXml).not.toContain('/assets');
+    expect(previewXml).not.toContain('../etc');
+
+    const escapedXml = buildSitemapXml(null, {
+      siteUrl: 'https://example.test/?a=1&b=2',
+    });
+    expect(escapedXml).toContain(
+      '<loc>https://example.test/?a=1&amp;b=2/</loc>'
+    );
+  });
+
+  it('writes sitemap.xml into outDir via writeSitemapFile and createWilayahPrerenderPlugin', () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'kdkmp-sitemap-'));
+    try {
+      const sitemapFile = writeSitemapFile({
+        outDir: tmpDir,
+        wilayahData,
+        env: { VITE_SITE_URL: 'https://kdkmpgresik.my.id/' },
+      });
+      expect(sitemapFile).toBe('sitemap.xml');
+
+      const directXml = fs.readFileSync(path.join(tmpDir, 'sitemap.xml'), 'utf8');
+      expect(directXml.match(/<loc>/g)).toHaveLength(375);
+
+      const distDir = path.join(tmpDir, 'dist');
+      fs.mkdirSync(distDir, { recursive: true });
+      fs.writeFileSync(path.join(distDir, 'index.html'), SAMPLE_HTML, 'utf8');
+
+      const plugin = createWilayahPrerenderPlugin({
+        env: { VITE_SITE_URL: 'https://kdkmpgresik.my.id' },
+      });
+      plugin.configResolved({ root: tmpDir, build: { outDir: 'dist' } });
+      plugin.closeBundle();
+
+      const emittedSitemap = fs.readFileSync(
+        path.join(distDir, 'sitemap.xml'),
+        'utf8'
+      );
+      expect(emittedSitemap).toContain('<loc>https://kdkmpgresik.my.id/</loc>');
+      expect(emittedSitemap).toContain(
+        '<loc>https://kdkmpgresik.my.id/sidayu/golokan</loc>'
+      );
+      expect(emittedSitemap.match(/<loc>/g)).toHaveLength(375);
+      expect(fs.existsSync(path.join(distDir, 'sidayu', 'golokan.html'))).toBe(true);
+      expect(fs.existsSync(path.join(distDir, '404.html'))).toBe(false);
     } finally {
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }

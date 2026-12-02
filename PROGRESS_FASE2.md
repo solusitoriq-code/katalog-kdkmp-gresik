@@ -179,6 +179,11 @@ Status: `TODO` · `WIP` · `DONE` · `BLOCKED` · `SKIP`
 - `src/pages/HomePage.jsx`, `src/pages/SubdistrictPage.jsx`, `src/pages/VillageCatalogPage.jsx`, `src/features/checkout/checkoutSubmit.js`, & test (`dataLayer.test.js`, `checkout.test.jsx`, `admin.test.jsx`): arahkan impor publik ke `publicApi.js`, pindahkan helper test `resetDemo*`/`getDemoStorageObject` ke `demoData.js`, dan tambah test `OPT-02`.
 - Bundle & verifikasi: chunk bersama `storeHours-*.js` turun `111,44 kB` → `61,95 kB` gzip (`-49,49 kB` / `-44,4%`), `index-*.js` `89,84` → `89,88 kB` gzip, `AdminApp-*.js` `97,16` → `116,06 kB` gzip, `demoData-*.js` terpisah ke lazy chunk `28,87 kB` gzip (`0` fixture demoData di chunk publik/`AdminApp`); `npm run lint`, `npm test` (`17` file / `205` test), `npm run build`, dan audit R4 lulus.
 
+### Optimasi Free Tier Sesi OPT-03 · 2026-12-02
+- `public/_headers` & `public/robots.txt`: tambah `Cache-Control: public, max-age=86400, stale-while-revalidate=604800` untuk `/logo-kdkmp.jpg`, `/manifest.json`, `/robots.txt`, dan `/sitemap.xml` (mempertahankan `/assets/*` `immutable`, tanpa `404.html`/`_redirects`), serta tambah `Sitemap: https://kdkmpgresik.my.id/sitemap.xml`.
+- `src/pages/VillageCatalogPage.jsx` & `src/App.jsx`: lazy-load `CheckoutSheet` (`Suspense` saat dibuka + prefetch saat keranjang dibuka), pertahankan `CartSheet` agar tidak membentuk chunk mikro baru, dan ubah `NotFoundPage` di `App.jsx` menjadi static import (chunk `NotFoundPage` `0,40 kB` terhapus; `VillageCatalogPage` turun `10,02` → `8,23 kB` gzip; `CheckoutSheet` `2,99 kB` + `checkoutUtils` `1,00 kB` gzip menjadi lazy).
+- `src/lib/wilayahMeta.js`, `scripts/prerenderWilayahHtml.js`, & `src/lib/wilayahMeta.test.js`: tambah `escapeXml`, `buildSitemapXml`, dan `writeSitemapFile` untuk mencetak `dist/sitemap.xml` (`375` `<loc>`) saat build beserta 2 unit/integrasi test; `npm run lint`, `npm test` (`17` file / `207` test), `npm run build`, audit R4, serta cek `dist/_headers` & `dist/sitemap.xml` lulus.
+
 ---
 
 ## Log Bug Fase 2

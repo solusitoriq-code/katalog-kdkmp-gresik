@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo, useCallback } from 'react';
+import { useState, useEffect, useMemo } from 'react';
 import { useInRouterContext, useNavigate, useSearchParams } from 'react-router';
 import {
   Plus,
@@ -47,6 +47,7 @@ import {
   applyOptimisticProductPatch,
   rollbackOptimisticProduct,
   computeQuickPriceChanges,
+  shouldLoadMasterProductsOnMount,
 } from './adminProductUtils';
 
 const NO_CATEGORY_FILTER = '__none__';
@@ -143,12 +144,15 @@ function AdminProductsBody({
   const [masterProducts, setMasterProducts] = useState(
     () => initialMasterProducts ?? []
   );
+  const [hasLoadedMasters, setHasLoadedMasters] = useState(
+    () => initialMasterProducts !== null
+  );
   const [categories, setCategories] = useState(() => initialCategories ?? []);
   const [isLoading, setIsLoading] = useState(
     () => initialProducts === null && Boolean(activeVillageId || isSuperAdmin)
   );
   const [isLoadingMasters, setIsLoadingMasters] = useState(
-    () => initialMasterProducts === null && Boolean(activeVillageId || isSuperAdmin)
+    () => shouldLoadMasterProductsOnMount({ isSuperAdmin, initialMasterProducts })
   );
   const [loadError, setLoadError] = useState('');
   const [masterLoadError, setMasterLoadError] = useState('');
@@ -195,11 +199,12 @@ function AdminProductsBody({
   const [confirmDeleteId, setConfirmDeleteId] = useState(null);
   const [isDeletingId, setIsDeletingId] = useState(null);
 
-  const fetchAll = useCallback(async () => {
+  const fetchAll = async () => {
     const targetVillage = isSuperAdmin ? null : activeVillageId;
     if (!targetVillage && !isSuperAdmin) {
       setProducts([]);
       setMasterProducts([]);
+      setHasLoadedMasters(false);
       setCategories([]);
       setIsLoading(false);
       setIsLoadingMasters(false);
@@ -207,36 +212,49 @@ function AdminProductsBody({
     }
 
     setIsLoading(true);
-    setIsLoadingMasters(true);
+    if (isSuperAdmin) {
+      setIsLoadingMasters(true);
+      setMasterLoadError('');
+    }
     setLoadError('');
-    setMasterLoadError('');
     try {
       const [prodsData, catsData, mastersData] = await Promise.all([
         getAdminProducts(targetVillage, { isDemo, actorUserId, isSuperAdmin }),
         getAdminCategories(targetVillage, { isDemo, actorUserId, isSuperAdmin }),
-        getMasterProducts({
-          activeOnly: !isSuperAdmin,
-          force: true,
-          isDemo,
-          actorUserId,
-          isSuperAdmin,
-        }),
+        isSuperAdmin
+          ? getMasterProducts({
+              activeOnly: false,
+              force: true,
+              isDemo,
+              actorUserId,
+              isSuperAdmin,
+            })
+          : Promise.resolve(null),
       ]);
       setProducts(prodsData);
       setCategories(catsData);
-      setMasterProducts(mastersData);
+      if (mastersData !== null) {
+        setMasterProducts(mastersData);
+        setHasLoadedMasters(true);
+      }
     } catch (err) {
       const msg = err?.message || 'Gagal memuat daftar produk.';
       setLoadError(msg);
-      setMasterLoadError(msg);
+      if (isSuperAdmin) {
+        setMasterLoadError(msg);
+      }
     } finally {
       setIsLoading(false);
       setIsLoadingMasters(false);
     }
-  }, [activeVillageId, isDemo, actorUserId, isSuperAdmin]);
+  };
 
   useEffect(() => {
-    if (initialProducts !== null && initialMasterProducts !== null) {
+    const shouldLoadMasters = shouldLoadMasterProductsOnMount({
+      isSuperAdmin,
+      initialMasterProducts,
+    });
+    if (initialProducts !== null && initialCategories !== null && !shouldLoadMasters) {
       return undefined;
     }
     let active = true;
@@ -248,6 +266,7 @@ function AdminProductsBody({
         if (!targetVillage && !isSuperAdmin) {
           setProducts([]);
           setMasterProducts([]);
+          setHasLoadedMasters(false);
           setCategories([]);
           setIsLoading(false);
           setIsLoadingMasters(false);
@@ -257,7 +276,7 @@ function AdminProductsBody({
           setIsLoading(true);
           setLoadError('');
         }
-        if (initialMasterProducts === null) {
+        if (shouldLoadMasters) {
           setIsLoadingMasters(true);
           setMasterLoadError('');
         }
@@ -276,9 +295,9 @@ function AdminProductsBody({
                 isSuperAdmin,
               })
             : Promise.resolve(null),
-          initialMasterProducts === null
+          shouldLoadMasters
             ? getMasterProducts({
-                activeOnly: !isSuperAdmin,
+                activeOnly: false,
                 isDemo,
                 actorUserId,
                 isSuperAdmin,
@@ -297,6 +316,7 @@ function AdminProductsBody({
         }
         if (res[2] !== null) {
           setMasterProducts(res[2]);
+          setHasLoadedMasters(true);
           setIsLoadingMasters(false);
         }
       })
@@ -307,7 +327,7 @@ function AdminProductsBody({
           setLoadError(msg);
           setIsLoading(false);
         }
-        if (initialMasterProducts === null) {
+        if (shouldLoadMasters) {
           setMasterLoadError(msg);
           setIsLoadingMasters(false);
         }
@@ -556,11 +576,28 @@ function AdminProductsBody({
     }
   };
 
+  const ensureMasterProducts = async () => {
+    if (isSuperAdmin || hasLoadedMasters) return;
+    try {
+      const rows = await getMasterProducts({
+        activeOnly: true,
+        isDemo,
+        actorUserId,
+        isSuperAdmin: false,
+      });
+      setMasterProducts(rows);
+      setHasLoadedMasters(true);
+    } catch {
+      // Non-blocking untuk form manual; picker menangani error muat tersendiri
+    }
+  };
+
   const handleOpenCreate = () => {
     setActionError('');
     setActionNotice('');
     setEditingProduct(null);
     setFormOpen(true);
+    void ensureMasterProducts();
   };
 
   const handleOpenMasterPicker = (preselectedMaster = null) => {
@@ -1838,10 +1875,14 @@ function AdminProductsBody({
           villageId={activeVillageId}
           categories={categories}
           existingProducts={products}
-          initialMasterProducts={masterProducts.length > 0 ? masterProducts : null}
+          initialMasterProducts={hasLoadedMasters ? masterProducts : null}
           initialSelectedMasterProduct={preselectedMasterForPicker}
           isDemo={isDemo}
           actorUserId={actorUserId}
+          onLoaded={(rows) => {
+            setMasterProducts(rows);
+            setHasLoadedMasters(true);
+          }}
           onAdopted={(adoptedProduct) => {
             handleProductSaved(adoptedProduct);
             setActionNotice('Produk master berhasil ditambahkan ke koperasi.');

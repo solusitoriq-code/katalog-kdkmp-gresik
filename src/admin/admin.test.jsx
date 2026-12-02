@@ -9,9 +9,12 @@ import {
 } from './AuthContext';
 import { CheckoutSheet } from '../features/checkout';
 import {
+  MASTER_PICKER_PAGE_STEP,
   applyOptimisticProductPatch,
+  filterAndOrderMasterProducts,
   rollbackOptimisticProduct,
   computeQuickPriceChanges,
+  shouldLoadMasterProductsOnMount,
   swapCategoryOrder,
 } from './adminProductUtils';
 import { ProductFormSheet } from './ProductFormSheet';
@@ -6979,6 +6982,124 @@ describe('Master Produk Pusat & Adopsi KDKMP UI', () => {
     expect(pickerStepBHtml).toContain('Stok Awal');
     expect(pickerStepBHtml).toContain('Tambahkan ke Koperasi');
     expect(pickerStepBHtml).not.toMatch(/\b(Toko|BUMDes)\b/);
+  });
+
+  it('defers Master Produk fetch for village_admin and slices/orders MasterProductPickerSheet gradually with Belum Dipakai toggle', () => {
+    expect(
+      shouldLoadMasterProductsOnMount({
+        isSuperAdmin: false,
+        initialMasterProducts: null,
+      })
+    ).toBe(false);
+    expect(
+      shouldLoadMasterProductsOnMount({
+        isSuperAdmin: true,
+        initialMasterProducts: null,
+      })
+    ).toBe(true);
+    expect(
+      shouldLoadMasterProductsOnMount({
+        isSuperAdmin: true,
+        initialMasterProducts: [],
+      })
+    ).toBe(false);
+
+    const largeMasters = Array.from({ length: 25 }, (_, idx) => {
+      const num = String(idx + 1).padStart(2, '0');
+      return {
+        id: `m-bulk-${num}`,
+        name: `Produk Master ${num}`,
+        category_id: idx % 2 === 0 ? 'cat-a' : 'cat-b',
+        category_name: idx % 2 === 0 ? 'Sembako' : 'Minuman',
+        barcode: `8990001000${num}`,
+        price: 10000 + idx * 500,
+        cost_price: 8000 + idx * 400,
+        unit: 'pcs',
+        is_active: true,
+      };
+    });
+    const inactiveMaster = {
+      id: 'm-inactive',
+      name: 'Produk Nonaktif',
+      price: 5000,
+      unit: 'pcs',
+      is_active: false,
+    };
+    const adoptedExisting = [
+      { id: 'p-adopt-1', master_product_id: 'm-bulk-01' },
+      { id: 'p-adopt-2', master_product_id: 'm-bulk-02' },
+    ];
+    const adoptedIds = new Set(adoptedExisting.map((p) => p.master_product_id));
+
+    const ordered = filterAndOrderMasterProducts([...largeMasters, inactiveMaster], {
+      adoptedMasterIds: adoptedIds,
+    });
+    expect(ordered.unadoptedCount).toBe(23);
+    expect(ordered.items).toHaveLength(25);
+    expect(ordered.items[0].id).toBe('m-bulk-03');
+    expect(ordered.items[23].id).toBe('m-bulk-01');
+    expect(ordered.items[24].id).toBe('m-bulk-02');
+
+    const onlyUnadoptedRes = filterAndOrderMasterProducts(largeMasters, {
+      adoptedMasterIds: adoptedIds,
+      onlyUnadopted: true,
+      selectedCategory: 'cat-a',
+    });
+    expect(onlyUnadoptedRes.items.every((m) => !adoptedIds.has(m.id))).toBe(true);
+    expect(onlyUnadoptedRes.items.every((m) => m.category_id === 'cat-a')).toBe(true);
+    expect(onlyUnadoptedRes.unadoptedCount).toBe(onlyUnadoptedRes.items.length);
+
+    expect(MASTER_PICKER_PAGE_STEP).toBe(20);
+    const pagedHtml = renderToStaticMarkup(
+      <MasterProductPickerSheet
+        open={true}
+        onClose={() => {}}
+        villageId={GOLOKAN.id}
+        categories={[
+          { id: 'cat-a', name: 'Sembako' },
+          { id: 'cat-b', name: 'Minuman' },
+        ]}
+        existingProducts={adoptedExisting}
+        initialMasterProducts={largeMasters}
+        isDemo={true}
+        actorUserId={ADMIN_GOLOKAN_ID}
+      />
+    );
+
+    expect(pagedHtml).toContain(
+      '<span class="tabular-nums">20</span> dari <span class="tabular-nums">25</span> produk'
+    );
+    expect(pagedHtml).toContain('Belum Dipakai');
+    expect(pagedHtml).toContain('>23<');
+    expect(pagedHtml).toContain('Tampilkan lebih banyak');
+    expect(pagedHtml).toContain('<span class="tabular-nums">5</span> lagi');
+    expect(pagedHtml).toContain('Produk Master 03');
+    expect(pagedHtml).toContain('Produk Master 22');
+    // Unadopted items 03..22 take first 20 slots; adopted 01..02 and 23..25 stay deferred behind Load More
+    expect(pagedHtml).not.toContain('Produk Master 01');
+    expect(pagedHtml).not.toContain('Produk Master 23');
+    expect(pagedHtml).not.toContain('Produk Master 25');
+    expect(pagedHtml).toContain('min-h-11');
+    expect(pagedHtml).toContain('tabular-nums');
+    expect(pagedHtml).not.toMatch(/\b(Toko|BUMDes)\b/);
+
+    const filteredUnadoptedHtml = renderToStaticMarkup(
+      <MasterProductPickerSheet
+        open={true}
+        onClose={() => {}}
+        villageId={GOLOKAN.id}
+        categories={[{ id: 'cat-a', name: 'Sembako' }]}
+        existingProducts={adoptedExisting}
+        initialMasterProducts={largeMasters.slice(0, 5)}
+        initialOnlyUnadopted={true}
+        isDemo={true}
+        actorUserId={ADMIN_GOLOKAN_ID}
+      />
+    );
+    expect(filteredUnadoptedHtml).toContain('<span class="tabular-nums">3</span> produk');
+    expect(filteredUnadoptedHtml).not.toContain('Sudah Dipakai');
+    expect(filteredUnadoptedHtml).toContain('Produk Master 03');
+    expect(filteredUnadoptedHtml).toContain('aria-pressed="true"');
   });
 });
 

@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo, useRef, useCallback } from 'react';
+import { useState, useEffect, useMemo, useRef, useCallback, lazy, Suspense } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router';
 import { ChevronRight } from 'lucide-react';
 import { isReservedSlug } from '../config/reservedSlugs';
@@ -18,7 +18,6 @@ import {
   CartRevalidationBanner,
   useOptionalCart,
 } from '../features/cart';
-import { CheckoutSheet } from '../features/checkout';
 import { getVillageCatalog } from '../lib/publicApi';
 import { useQuery } from '../lib/hooks/useQuery';
 import { useDebouncedValue } from '../lib/hooks/useDebouncedValue';
@@ -32,6 +31,9 @@ import { saveLastVisitedVillage } from '../lib/recentVillages';
 import { NotFoundPage } from './NotFoundPage';
 
 const DEFAULT_DOCUMENT_TITLE = 'Katalog KDKMP Gresik';
+
+const loadCheckoutSheet = () => import('../features/checkout/CheckoutSheet');
+const CheckoutSheet = lazy(loadCheckoutSheet);
 
 function slugifyCategory(value) {
   return normalize(value).replace(/\s+/g, '-');
@@ -114,6 +116,11 @@ export function VillageCatalogPage({
   const [checkoutSheetOpen, setCheckoutSheetOpen] = useState(false);
   const debouncedSearch = useDebouncedValue(searchInput, 200);
   const lastSyncedQRef = useRef(urlQ);
+
+  const handleOpenCart = useCallback(() => {
+    setCartSheetOpen(true);
+    void loadCheckoutSheet();
+  }, []);
 
   const handleOpenCheckout = useCallback(
     (payload) => {
@@ -403,7 +410,7 @@ export function VillageCatalogPage({
               onSelectCategory={handleSelectCategory}
               sortBy={sortBy}
               onSortChange={handleSortChange}
-              onOpenCart={() => setCartSheetOpen(true)}
+              onOpenCart={handleOpenCart}
             />
 
             <FeaturedSection
@@ -445,7 +452,7 @@ export function VillageCatalogPage({
           ) : null}
         </div>
 
-        <FloatingCartBar onOpen={() => setCartSheetOpen(true)} />
+        <FloatingCartBar onOpen={handleOpenCart} />
 
         <CartSheet
           open={cartSheetOpen}
@@ -454,12 +461,16 @@ export function VillageCatalogPage({
           onCheckout={handleOpenCheckout}
         />
 
-        <CheckoutSheet
-          open={checkoutSheetOpen}
-          onClose={() => setCheckoutSheetOpen(false)}
-          village={village}
-          now={now}
-        />
+        {checkoutSheetOpen && (
+          <Suspense fallback={null}>
+            <CheckoutSheet
+              open={checkoutSheetOpen}
+              onClose={() => setCheckoutSheetOpen(false)}
+              village={village}
+              now={now}
+            />
+          </Suspense>
+        )}
       </div>
     </CartProvider>
   );

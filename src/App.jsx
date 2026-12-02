@@ -2,6 +2,7 @@ import { lazy, Suspense } from 'react';
 import { BrowserRouter, Routes, Route } from 'react-router';
 import { PublicLayout } from './components/PublicLayout';
 import { Skeleton } from './components/ui';
+import { NotFoundPage } from './pages/NotFoundPage';
 
 const HomePage = lazy(() =>
   import('./pages/HomePage').then((m) => ({ default: m.HomePage }))
@@ -11,9 +12,6 @@ const SubdistrictPage = lazy(() =>
 );
 const VillageCatalogPage = lazy(() =>
   import('./pages/VillageCatalogPage').then((m) => ({ default: m.VillageCatalogPage }))
-);
-const NotFoundPage = lazy(() =>
-  import('./pages/NotFoundPage').then((m) => ({ default: m.NotFoundPage }))
 );
 const AdminApp = lazy(() => import('./admin/AdminApp'));
 const DevUiPage = import.meta.env.DEV

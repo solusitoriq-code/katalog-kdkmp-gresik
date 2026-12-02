@@ -16,7 +16,7 @@ Aturan eksekusi di setiap sesi baru:
 |---|---|---|---|---|
 | `OPT-01` | Fix bug `DELETE` cascade DB (`0019`) + Cache Auth/Profile & payload Opname | `DONE` | — | Migrasi `0019`, update `api.js` & `AuthContext.jsx` |
 | `OPT-02` | Dynamic import `demoData.js` (`229,5 KB`) & pisah API Publik vs Admin | `DONE` | `OPT-01` selesai | `src/lib/publicApi.js`, chunk publik jauh lebih kecil |
-| `OPT-03` | Optimasi chunk katalog, cache header `public/_headers`, & `sitemap.xml` | `TODO` | `OPT-02` selesai | `public/_headers`, lazy `CheckoutSheet`, `dist/sitemap.xml` |
+| `OPT-03` | Optimasi chunk katalog, cache header `public/_headers`, & `sitemap.xml` | `DONE` | `OPT-02` selesai | `public/_headers`, lazy `CheckoutSheet`, `dist/sitemap.xml` |
 
 ---
 
@@ -63,11 +63,11 @@ Aturan eksekusi di setiap sesi baru:
 
 ### Sesi `OPT-03` — Cache Header Cloudflare, Chunk Katalog, & `sitemap.xml`
 **Scope file:** `public/_headers`, `public/robots.txt`, `src/pages/VillageCatalogPage.jsx`, `src/lib/wilayahMeta.js`, `scripts/prerenderWilayahHtml.js`, `src/lib/wilayahMeta.test.js`.
-- [ ] Perbarui `public/_headers`: pertahankan `/assets/*` `immutable` dan tambahkan `Cache-Control: public, max-age=86400, stale-while-revalidate=604800` untuk `/logo-kdkmp.jpg`, `/manifest.json`, `/robots.txt`, dan `/sitemap.xml` (tanpa rule wildcard atau `404.html`).
-- [ ] Lazy-load `CheckoutSheet` (dan evaluasi `CartSheet` / `NotFoundPage`) di `VillageCatalogPage.jsx` agar `checkoutUtils` hanya diunduh saat pembeli membuka checkout/keranjang, serta hilangkan chunk mikro `0,2–0,4 kB` yang tidak perlu.
-- [ ] Tambah generator `sitemap.xml` (menggunakan `resolveSiteUrl` dan `buildWilayahRouteMetas` dari `wilayahMeta.js`) ke `dist/sitemap.xml` saat `npm run build`, serta tambahkan `Sitemap:` pada `public/robots.txt`.
-- [ ] Tambah unit test untuk `buildSitemapXml` & output `dist/sitemap.xml` di `wilayahMeta.test.js`.
-- [ ] Jalankan `npm run lint`, `npm test`, `npm run build`, audit R4, serta cek isi `dist/_headers` dan `dist/sitemap.xml`.
+- [x] Perbarui `public/_headers`: pertahankan `/assets/*` `immutable` dan tambahkan `Cache-Control: public, max-age=86400, stale-while-revalidate=604800` untuk `/logo-kdkmp.jpg`, `/manifest.json`, `/robots.txt`, dan `/sitemap.xml` (tanpa rule wildcard atau `404.html`).
+- [x] Lazy-load `CheckoutSheet` (dan evaluasi `CartSheet` / `NotFoundPage`) di `VillageCatalogPage.jsx` agar `checkoutUtils` hanya diunduh saat pembeli membuka checkout/keranjang, serta hilangkan chunk mikro `0,2–0,4 kB` yang tidak perlu.
+- [x] Tambah generator `sitemap.xml` (menggunakan `resolveSiteUrl` dan `buildWilayahRouteMetas` dari `wilayahMeta.js`) ke `dist/sitemap.xml` saat `npm run build`, serta tambahkan `Sitemap:` pada `public/robots.txt`.
+- [x] Tambah unit test untuk `buildSitemapXml` & output `dist/sitemap.xml` di `wilayahMeta.test.js`.
+- [x] Jalankan `npm run lint`, `npm test`, `npm run build`, audit R4, serta cek isi `dist/_headers` dan `dist/sitemap.xml`.
 
 ---
 
@@ -97,3 +97,9 @@ Copy-paste salah satu prompt singkat berikut di chat baru secara berurutan:
   - `src/lib/api.js` & test (`dataLayer.test.js`, `checkout.test.jsx`, `admin.test.jsx`): hapus static import/export `demoData.js` (dynamic `loadDemoData()` hanya di branch demo/DEV fallback), pertahankan re-export fungsi publik + konstanta di `api.js`, arahkan helper test `resetDemo*`/`getDemoStorageObject` langsung ke `demoData.js`, dan tambah test `OPT-02`.
   - Perbandingan chunk gzip (sebelum vs sesudah): `storeHours-*.js` turun `111,44 kB` → `61,95 kB` (`-49,49 kB` / `-44,4%`), `index-*.js` `89,84 kB` → `89,88 kB`, `VillageCatalogPage-*.js` `10,02 kB` → `10,02 kB`, `AdminApp-*.js` `97,16 kB` → `116,06 kB` (`api.js` pindah dari shared chunk ke admin), dan `demoData-BuvQFCCp.js` terpisah menjadi chunk lazy `28,87 kB` gzip (`0` fixture `demoData` di chunk publik maupun `AdminApp`, hanya placeholder input form di admin).
   - Verifikasi: `npm run lint` (0 error), `npm test` (`17` file / `205` test), `npm run build` (`374` HTML prerender), audit R4 (`0` temuan produksi). Siap lanjut `OPT-03`.
+- **Selesai `OPT-03` · 2026-12-02:**
+  - `public/_headers` & `public/robots.txt`: pertahankan `/assets/*` `immutable`, tambah `Cache-Control: public, max-age=86400, stale-while-revalidate=604800` untuk `/logo-kdkmp.jpg`, `/manifest.json`, `/robots.txt`, `/sitemap.xml` (tanpa `404.html` atau `_redirects`), serta tambah `Sitemap: https://kdkmpgresik.my.id/sitemap.xml`.
+  - `src/pages/VillageCatalogPage.jsx` & `src/App.jsx`: lazy-load `CheckoutSheet` (`Suspense` hanya aktif saat checkout dibuka + prefetch `loadCheckoutSheet` saat keranjang dibuka), `CartSheet` tetap di chunk katalog karena berbagi `CartContent`/`CartRevalidationBanner` agar tidak membuat chunk mikro baru, dan impor `NotFoundPage` secara statis di `App.jsx` sehingga chunk mikro `NotFoundPage-*.js` (`0,40 kB`) hilang (catatan: `reservedSlugs` `0,13 kB` & `useDebouncedValue` `0,22 kB` tetap otomatis dipisah Rolldown; percobaan `codeSplitting` manual malah memicu `rolldown-runtime` `0,59 kB` atau menarik `checkoutUtils`).
+  - `src/lib/wilayahMeta.js`, `scripts/prerenderWilayahHtml.js`, & `src/lib/wilayahMeta.test.js`: tambah `escapeXml` & `buildSitemapXml`, `writeSitemapFile` di `closeBundle()` untuk menghasilkan `dist/sitemap.xml` (`375` `<loc>`: root + `18` kec. + `356` desa/kelurahan), dan 2 test sitemap di `wilayahMeta.test.js`.
+  - Perbandingan chunk: `VillageCatalogPage-*.js` turun `10,02 kB` → `8,23 kB` gzip (`-17,9%`), `CheckoutSheet-Do5uhruF.js` (`2,99 kB` gzip) & `checkoutUtils-YH_K-PAb.js` (`1,00 kB` gzip) hanya dimuat saat membuka keranjang/checkout.
+  - Verifikasi: `npm run lint` (0 error), `npm test` (`17` file / `207` test), `npm run build` (`374` HTML + `sitemap.xml`), audit R4 (`0` temuan produksi), cek `dist/_headers` & `dist/sitemap.xml` (`375` URL, tanpa `404.html`/`_redirects`). Sesi `OPT-01`–`OPT-03` selesai.
