@@ -2,7 +2,11 @@ import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { MemoryRouter, Routes, Route } from 'react-router';
 import AdminApp from './AdminApp';
-import { AuthProvider } from './AuthContext';
+import {
+  AuthProvider,
+  createAuthProfileCoordinator,
+  subscribeAuthSession,
+} from './AuthContext';
 import { CheckoutSheet } from '../features/checkout';
 import {
   applyOptimisticProductPatch,
@@ -6076,10 +6080,14 @@ describe('Stock Opname Multi-Tenant & Hitung Fisik (F2-06)', () => {
       const finalized = await liveApi.finalizeStockOpname('so-live-1', { isDemo: false });
       expect(finalized.status).toBe('finalized');
 
+      const deleted = await liveApi.deleteStockOpnameSession('so-live-1', { isDemo: false });
+      expect(deleted).toEqual({ success: true });
+
       expect(rpcCalls.map((c) => c.fnName)).toEqual([
         'create_stock_opname_session',
         'save_opname_counts',
         'finalize_stock_opname',
+        'delete_stock_opname_session',
       ]);
       expect(rpcCalls[0].args).toEqual({
         p_village_id: GOLOKAN.id,
@@ -6089,10 +6097,91 @@ describe('Stock Opname Multi-Tenant & Hitung Fisik (F2-06)', () => {
         p_note: 'Audit rak',
       });
       expect(rpcCalls[2].args).toEqual({ p_opname_id: 'so-live-1' });
+      expect(rpcCalls[3].args).toEqual({ p_opname_id: 'so-live-1' });
     } finally {
       vi.doUnmock('../lib/supabase');
       vi.resetModules();
     }
+  });
+
+  it('prevents duplicate getAdminProfile fetches in AuthContext on mount (INITIAL_SESSION) and TOKEN_REFRESHED for same user.id', async () => {
+    const sessionA = {
+      access_token: 'tok-1',
+      is_demo: false,
+      user: { id: 'admin-u1', email: 'golokan@kdkmp-gresik.id' },
+    };
+    const sessionARefreshed = {
+      access_token: 'tok-2',
+      is_demo: false,
+      user: { id: 'admin-u1', email: 'golokan@kdkmp-gresik.id' },
+    };
+
+    let currentSessionState = null;
+    let currentAdminState = null;
+    let currentVillagesState = [];
+    let currentLoadingState = true;
+    const fetchProfile = vi.fn(async () => ({
+      admin: { user_id: 'admin-u1', role: 'village_admin', village_id: GOLOKAN.id },
+      villages: [GOLOKAN],
+    }));
+
+    const coordinator = createAuthProfileCoordinator({
+      fetchProfile,
+      onSession: (next) => {
+        currentSessionState = next;
+      },
+      onProfile: (p) => {
+        currentAdminState = p.admin;
+        currentVillagesState = p.villages;
+      },
+      onClear: () => {
+        currentSessionState = null;
+        currentAdminState = null;
+        currentVillagesState = [];
+      },
+      onLoading: (val) => {
+        currentLoadingState = val;
+      },
+    });
+
+    let authListener = null;
+    const unsubscribe = subscribeAuthSession({
+      getSession: async () => sessionA,
+      onAuthStateChange: (cb) => {
+        authListener = cb;
+        // Simulate immediate INITIAL_SESSION from Supabase Auth v2
+        cb(sessionA, 'INITIAL_SESSION');
+        return () => {};
+      },
+      coordinator,
+    });
+
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(fetchProfile).toHaveBeenCalledTimes(1);
+    expect(currentAdminState?.village_id).toBe(GOLOKAN.id);
+    expect(currentVillagesState).toHaveLength(1);
+    expect(currentLoadingState).toBe(false);
+
+    // Simulate TOKEN_REFRESHED for same user.id -> updates session, does NOT call getAdminProfile again
+    authListener(sessionARefreshed, 'TOKEN_REFRESHED');
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(currentSessionState).toBe(sessionARefreshed);
+    expect(fetchProfile).toHaveBeenCalledTimes(1);
+
+    // Explicit refreshProfile (force: true) DOES call fetchProfile
+    await coordinator.load(sessionARefreshed, { force: true });
+    expect(fetchProfile).toHaveBeenCalledTimes(2);
+    expect(fetchProfile).toHaveBeenLastCalledWith('admin-u1', { isDemo: false, force: true });
+
+    // Sign out clears state, subsequent sign-in fetches again
+    authListener(null, 'SIGNED_OUT');
+    expect(currentSessionState).toBeNull();
+    expect(currentAdminState).toBeNull();
+    authListener(sessionA, 'SIGNED_IN');
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(fetchProfile).toHaveBeenCalledTimes(3);
+
+    unsubscribe();
   });
 
   it('renders AdminStockOpnamePage, StockOpnameWorkPage, AdminProductsPage shortcut, and respects RBAC + R1-R4', async () => {

@@ -45,6 +45,114 @@ function writeStoredVillageId(villageId) {
 
 const AuthContext = createContext(null);
 
+// eslint-disable-next-line react-refresh/only-export-components
+export function createAuthProfileCoordinator({
+  fetchProfile,
+  onSession,
+  onProfile,
+  onClear,
+  onLoading,
+  initialLoadedKey = null,
+}) {
+  let loadedKey = initialLoadedKey;
+  let inFlight = null;
+  let epoch = 0;
+
+  const clear = () => {
+    epoch += 1;
+    loadedKey = null;
+    inFlight = null;
+    onClear();
+    onLoading(false);
+  };
+
+  const load = async (targetSession, { force = false } = {}) => {
+    if (!targetSession?.user?.id) {
+      clear();
+      return null;
+    }
+
+    const uid = String(targetSession.user.id);
+    const isDemo = Boolean(targetSession.is_demo);
+    const key = `${isDemo ? 'demo' : 'live'}:${uid}`;
+
+    onSession(targetSession);
+
+    if (!force) {
+      if (loadedKey === key) {
+        onLoading(false);
+        return null;
+      }
+      if (inFlight?.key === key) {
+        return inFlight.promise;
+      }
+    }
+
+    const requestEpoch = ++epoch;
+    if (force) {
+      loadedKey = null;
+      inFlight = null;
+    }
+
+    const promise = Promise.resolve()
+      .then(() => fetchProfile(uid, { isDemo, force }))
+      .then((profile) => {
+        if (requestEpoch !== epoch) return null;
+        loadedKey = key;
+        onProfile(profile ?? { admin: null, villages: [] });
+        return profile ?? { admin: null, villages: [] };
+      })
+      .catch(() => {
+        if (requestEpoch !== epoch) return null;
+        loadedKey = null;
+        onProfile({ admin: null, villages: [] });
+        return null;
+      })
+      .finally(() => {
+        if (inFlight?.promise === promise) {
+          inFlight = null;
+        }
+        if (requestEpoch === epoch) {
+          onLoading(false);
+        }
+      });
+
+    inFlight = { key, epoch: requestEpoch, promise };
+    return promise;
+  };
+
+  return { load, clear };
+}
+
+// eslint-disable-next-line react-refresh/only-export-components
+export function subscribeAuthSession({
+  getSession,
+  onAuthStateChange,
+  coordinator,
+  isMounted = () => true,
+}) {
+  let authEventReceived = false;
+
+  Promise.resolve()
+    .then(() => getSession())
+    .then((currentSession) => {
+      if (!isMounted()) return null;
+      if (!currentSession && authEventReceived) return null;
+      return coordinator.load(currentSession, { event: 'INITIAL_SESSION' });
+    })
+    .catch(() => {
+      if (!isMounted()) return;
+      if (authEventReceived) return;
+      coordinator.clear();
+    });
+
+  return onAuthStateChange((nextSession, event) => {
+    if (!isMounted()) return;
+    authEventReceived = true;
+    coordinator.load(nextSession, { event });
+  });
+}
+
 export function AuthProvider({ children, initialState = null }) {
   const [session, setSession] = useState(() => initialState?.session ?? null);
   const [admin, setAdmin] = useState(() => initialState?.admin ?? null);
@@ -57,58 +165,45 @@ export function AuthProvider({ children, initialState = null }) {
     initialState ? Boolean(initialState.isLoading) : true
   );
 
-  const loadSessionAndProfile = useCallback(async (targetSession) => {
-    if (!targetSession?.user?.id) {
-      setSession(null);
-      setAdmin(null);
-      setVillages([]);
-      setIsLoading(false);
-      return;
-    }
+  const [coordinator] = useState(() => {
+    const initialLoadedKey =
+      initialState?.session?.user?.id && initialState?.admin
+        ? `${initialState.session.is_demo ? 'demo' : 'live'}:${initialState.session.user.id}`
+        : null;
 
-    setSession(targetSession);
-    try {
-      const profile = await getAdminProfile(targetSession.user.id, {
-        isDemo: Boolean(targetSession.is_demo),
-      });
-      setAdmin(profile.admin ?? null);
-      setVillages(profile.villages ?? []);
-    } catch {
-      setAdmin(null);
-      setVillages([]);
-    } finally {
-      setIsLoading(false);
-    }
-  }, []);
+    return createAuthProfileCoordinator({
+      fetchProfile: (userId, opts) => getAdminProfile(userId, opts),
+      onSession: (nextSession) => setSession(nextSession),
+      onProfile: (profile) => {
+        setAdmin(profile?.admin ?? null);
+        setVillages(profile?.villages ?? []);
+      },
+      onClear: () => {
+        setSession(null);
+        setAdmin(null);
+        setVillages([]);
+      },
+      onLoading: (loading) => setIsLoading(loading),
+      initialLoadedKey,
+    });
+  });
 
   useEffect(() => {
     if (initialState) return undefined;
 
     let mounted = true;
-
-    getAdminSession()
-      .then((currentSession) => {
-        if (!mounted) return;
-        return loadSessionAndProfile(currentSession);
-      })
-      .catch(() => {
-        if (!mounted) return;
-        setSession(null);
-        setAdmin(null);
-        setVillages([]);
-        setIsLoading(false);
-      });
-
-    const unsubscribe = onAdminAuthStateChange((nextSession) => {
-      if (!mounted) return;
-      loadSessionAndProfile(nextSession);
+    const unsubscribe = subscribeAuthSession({
+      getSession: getAdminSession,
+      onAuthStateChange: onAdminAuthStateChange,
+      coordinator,
+      isMounted: () => mounted,
     });
 
     return () => {
       mounted = false;
       unsubscribe();
     };
-  }, [initialState, loadSessionAndProfile]);
+  }, [initialState, coordinator]);
 
   const role = admin?.role ?? null;
 
@@ -149,24 +244,21 @@ export function AuthProvider({ children, initialState = null }) {
       setIsLoading(true);
       try {
         const result = await signInAdmin({ email, password });
-        await loadSessionAndProfile(result.session);
+        await coordinator.load(result.session);
         return result;
       } catch (err) {
         setIsLoading(false);
         throw err;
       }
     },
-    [loadSessionAndProfile]
+    [coordinator]
   );
 
   const signOut = useCallback(async () => {
     await signOutAdmin();
-    setSession(null);
-    setAdmin(null);
-    setVillages([]);
+    coordinator.clear();
     setSelectedSuperVillageId('');
-    setIsLoading(false);
-  }, []);
+  }, [coordinator]);
 
   const resetPassword = useCallback(async (email, options) => {
     return resetAdminPassword(email, options);
@@ -178,8 +270,8 @@ export function AuthProvider({ children, initialState = null }) {
 
   const refreshProfile = useCallback(async () => {
     if (!session?.user?.id) return;
-    await loadSessionAndProfile(session);
-  }, [session, loadSessionAndProfile]);
+    await coordinator.load(session, { force: true });
+  }, [session, coordinator]);
 
   const value = useMemo(
     () => ({

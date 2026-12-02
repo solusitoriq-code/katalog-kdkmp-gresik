@@ -169,6 +169,11 @@ Status: `TODO` · `WIP` · `DONE` · `BLOCKED` · `SKIP`
 - `vite.config.js`, `index.html`, `.env.example`, & `README.md`: pasang plugin Vite `createWilayahPrerenderPlugin` (`apply: 'build'`) yang memperkaya `dist/index.html` dan menghasilkan 374 file HTML rute wilayah dari `supabase/data/gresik-wilayah.json` (`18` kecamatan + `356` desa/kelurahan; total `390` file di `dist/`, tanpa `404.html` maupun `_redirects`).
 - `src/lib/wilayahMeta.test.js`: tambah 6 unit/integrasi test (resolusi URL, slug terlarang, desa/kelurahan, escape apostrof, inject/deduplikasi tag `og:*`/`twitter:*`, dan prerender ke disk); `npm run lint` (0 error/warning), `npm run build` (`index-C64I16pH.js` `89.83 kB` gzip, `index-BiuBaRmM.css` `9.87 kB` gzip), `npm run test` (17 file / 200 test), dan audit R4 lulus.
 
+### Optimasi Free Tier Sesi OPT-01 · 2026-12-02
+- `supabase/migrations/0019_fix_cascade_delete_guards.sql` & `supabase/README.md`: perbaikan trigger `guard_stock_opname_*` & `guard_purchase_order_*` agar cascade `DELETE` tidak memicu `P0002`, serta RPC atomik `delete_stock_opname_session(UUID)` dan `delete_purchase_order(UUID)`.
+- `src/lib/api.js` & `src/admin/AuthContext.jsx`: `deleteStockOpnameSession` memakai RPC `delete_stock_opname_session`; `getAdminProfile` memakai cache TTL + *in-flight deduplication* (invalidasi pada auth/profil/wilayah); `getAdminStockOpnames` menghapus join bersarang `stock_opname_items`; `AuthContext` menduplikasi-nol panggilan `getAdminProfile` saat mount (`INITIAL_SESSION`) dan `TOKEN_REFRESHED`.
+- `src/lib/dataLayer.test.js` & `src/admin/admin.test.jsx`: tambah unit test cache/dedup `getAdminProfile`, query ringan `getAdminStockOpnames`, RPC `delete_stock_opname_session`, & `AuthContext`; `npm run lint`, `npm test` (17 file / 203 test), `npm run build`, dan audit R4 lulus (`0019` belum dieksekusi di Supabase live).
+
 ---
 
 ## Log Bug Fase 2

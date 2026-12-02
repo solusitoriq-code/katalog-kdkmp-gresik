@@ -62,7 +62,11 @@ describe('cooperativeLogo helpers', () => {
     const fillRect = vi.fn();
     const drawImage = vi.fn();
     const fillText = vi.fn();
-    const measureText = vi.fn((text) => ({ width: text.length * 24 }));
+    const measureText = vi.fn((text) => {
+      const match = /\b(\d+)px\b/.exec(ctx.font);
+      const size = match ? Number(match[1]) : 24;
+      return { width: text.length * size * 0.68 };
+    });
     const ctx = {
       fillStyle: '',
       font: '',
@@ -93,6 +97,30 @@ describe('cooperativeLogo helpers', () => {
     expect(drawImage).toHaveBeenCalledWith(mockImage, 0, 0, 800, 607);
     expect(fillText).toHaveBeenCalledTimes(1);
     expect(fillText.mock.calls[0][0]).toBe('DESA GOLOKAN');
+    expect(fillText.mock.calls[0][3]).toBe(420);
+    expect(ctx.font).toContain('30px');
+
+    fillText.mockClear();
+    drawCooperativeLogoToCanvas(
+      canvas,
+      mockImage,
+      { type: 'desa', name: 'Abar-abir' },
+      { bgColor: 'rgb(255, 255, 255)', textColor: 'rgb(28, 25, 23)' }
+    );
+    expect(fillText).toHaveBeenCalledTimes(1);
+    expect(fillText.mock.calls[0][0]).toBe('DESA ABAR-ABIR');
+    expect(ctx.font).toContain('30px');
+
+    fillText.mockClear();
+    drawCooperativeLogoToCanvas(
+      canvas,
+      mockImage,
+      { type: 'kelurahan', name: 'Gending' },
+      { bgColor: 'rgb(255, 255, 255)', textColor: 'rgb(28, 25, 23)' }
+    );
+    expect(fillText).toHaveBeenCalledTimes(1);
+    expect(fillText.mock.calls[0][0]).toBe('KELURAHAN GENDING');
+    expect(ctx.font).toContain('30px');
 
     fillText.mockClear();
     drawCooperativeLogoToCanvas(
@@ -105,5 +133,7 @@ describe('cooperativeLogo helpers', () => {
     expect(fillText).toHaveBeenCalledTimes(2);
     expect(fillText.mock.calls[0][0]).toBe('DESA AMBENG-AMBENG');
     expect(fillText.mock.calls[1][0]).toBe('WATANGREJO');
+    expect(fillText.mock.calls[0][3]).toBe(420);
+    expect(ctx.font).toContain('24px');
   });
 });

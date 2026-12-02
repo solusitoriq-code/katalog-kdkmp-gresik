@@ -1,5 +1,5 @@
 import { supabase, isDemoMode } from './supabase';
-import { withCache, DEFAULT_TTL_MS, invalidateCache } from './cache';
+import { withCache, DEFAULT_TTL_MS, invalidateCache, getCache, setCache } from './cache';
 import {
   getDemoSubdistricts,
   createDemoSubdistrict,
@@ -413,7 +413,7 @@ export async function getAdminSession({ demo = false } = {}) {
 
 export function onAdminAuthStateChange(callback) {
   const handleDemoEvent = (event) => {
-    callback(event?.detail?.session ?? readDemoSession());
+    callback(event?.detail?.session ?? readDemoSession(), 'DEMO_AUTH_CHANGE');
   };
 
   if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
@@ -422,11 +422,11 @@ export function onAdminAuthStateChange(callback) {
 
   let authSubscription = null;
   if (!isDemoMode() && supabase) {
-    const { data } = supabase.auth.onAuthStateChange((_event, session) => {
+    const { data } = supabase.auth.onAuthStateChange((event, session) => {
       if (session) {
-        callback(session);
+        callback(session, event);
       } else {
-        callback(readDemoSession());
+        callback(readDemoSession(), event);
       }
     });
     authSubscription = data?.subscription ?? null;
@@ -458,6 +458,7 @@ export async function signInAdmin({ email, password, demo = false } = {}) {
 
     if (!error && data?.session) {
       writeDemoSession(null);
+      invalidateAdminProfileCache();
       return { session: data.session, user: data.user };
     }
 
@@ -473,6 +474,7 @@ export async function signInAdmin({ email, password, demo = false } = {}) {
           },
         };
         writeDemoSession(session);
+        invalidateAdminProfileCache();
         return { session, user: session.user };
       }
     }
@@ -494,10 +496,12 @@ export async function signInAdmin({ email, password, demo = false } = {}) {
     },
   };
   writeDemoSession(session);
+  invalidateAdminProfileCache();
   return { session, user: session.user };
 }
 
 export async function signOutAdmin({ demo = false } = {}) {
+  invalidateAdminProfileCache();
   writeDemoSession(null);
   const storage = getStorage();
   if (storage) {
@@ -577,16 +581,27 @@ export async function updateAdminPassword(
   return { ok: true, user: data?.user ?? null };
 }
 
-export async function getAdminProfile(
-  userId,
-  { isDemo = false, demo = false } = {}
-) {
-  const uid = String(userId ?? '').trim();
-  if (!uid) {
-    return { admin: null, villages: [] };
-  }
+const ADMIN_PROFILE_CACHE_PREFIX = 'admin:profile:';
+const inFlightAdminProfiles = new Map();
+let adminProfileCacheEpoch = 0;
 
-  if (demo || isDemo || isDemoMode() || !supabase) {
+export function invalidateAdminProfileCache(userId = null) {
+  adminProfileCacheEpoch += 1;
+  if (userId) {
+    const uid = String(userId).trim();
+    if (!uid) return;
+    invalidateCache(`${ADMIN_PROFILE_CACHE_PREFIX}live:${uid}`);
+    invalidateCache(`${ADMIN_PROFILE_CACHE_PREFIX}demo:${uid}`);
+    inFlightAdminProfiles.delete(`live:${uid}`);
+    inFlightAdminProfiles.delete(`demo:${uid}`);
+    return;
+  }
+  invalidateCache(ADMIN_PROFILE_CACHE_PREFIX);
+  inFlightAdminProfiles.clear();
+}
+
+async function fetchAdminProfileUncached(uid, useDemo) {
+  if (useDemo) {
     const admin = getDemoAdminByUserId(uid);
     if (!admin) {
       return { admin: null, villages: [] };
@@ -657,6 +672,51 @@ export async function getAdminProfile(
     admin: adminRow,
     villages: list,
   };
+}
+
+export async function getAdminProfile(
+  userId,
+  { isDemo = false, demo = false, force = false } = {}
+) {
+  const uid = String(userId ?? '').trim();
+  if (!uid) {
+    return { admin: null, villages: [] };
+  }
+
+  const useDemo = Boolean(demo || isDemo || isDemoMode() || !supabase);
+  const modeKey = useDemo ? 'demo' : 'live';
+  const flightKey = `${modeKey}:${uid}`;
+  const cacheKey = `${ADMIN_PROFILE_CACHE_PREFIX}${flightKey}`;
+
+  if (force) {
+    invalidateAdminProfileCache(uid);
+  } else {
+    const cached = getCache(cacheKey);
+    if (cached !== undefined) {
+      return cached;
+    }
+
+    const existingFlight = inFlightAdminProfiles.get(flightKey);
+    if (existingFlight) {
+      return existingFlight;
+    }
+  }
+
+  const fetchEpoch = adminProfileCacheEpoch;
+  const fetchPromise = (async () => {
+    const result = await fetchAdminProfileUncached(uid, useDemo);
+    if (fetchEpoch === adminProfileCacheEpoch && result?.admin) {
+      setCache(cacheKey, result, DEFAULT_TTL_MS);
+    }
+    return result;
+  })().finally(() => {
+    if (inFlightAdminProfiles.get(flightKey) === fetchPromise) {
+      inFlightAdminProfiles.delete(flightKey);
+    }
+  });
+
+  inFlightAdminProfiles.set(flightKey, fetchPromise);
+  return fetchPromise;
 }
 
 export async function getAdminProductSummary(
@@ -2889,6 +2949,7 @@ export async function updateAdminVillageSettings(
     }
 
     invalidateVillageCatalogCache();
+    invalidateAdminProfileCache();
     return normalizeAdminVillage(updatedRow);
   }
 
@@ -2921,6 +2982,7 @@ export async function updateAdminVillageSettings(
   }
 
   invalidateVillageCatalogCache();
+  invalidateAdminProfileCache();
   return normalizeAdminVillage(data);
 }
 
@@ -2998,6 +3060,7 @@ export async function createAdminSubdistrict(payload, { demo = false } = {}) {
     const res = createDemoSubdistrict({ ...payload, name, code, slug });
     invalidateCache('subdistricts:');
     invalidateCache('admin:subdistricts:all');
+    invalidateAdminProfileCache();
     return res;
   }
 
@@ -3025,6 +3088,7 @@ export async function createAdminSubdistrict(payload, { demo = false } = {}) {
 
   invalidateCache('subdistricts:');
   invalidateCache('admin:subdistricts:all');
+  invalidateAdminProfileCache();
   return { ...data, village_count: 0 };
 }
 
@@ -3041,6 +3105,7 @@ export async function updateAdminSubdistrict(id, payload, { demo = false } = {})
     const res = updateDemoSubdistrict(sid, payload);
     invalidateCache('subdistricts:');
     invalidateCache('admin:subdistricts:all');
+    invalidateAdminProfileCache();
     return res;
   }
 
@@ -3068,6 +3133,7 @@ export async function updateAdminSubdistrict(id, payload, { demo = false } = {})
 
   invalidateCache('subdistricts:');
   invalidateCache('admin:subdistricts:all');
+  invalidateAdminProfileCache();
   return data;
 }
 
@@ -3262,6 +3328,7 @@ export async function createAdminVillage(payload, { demo = false } = {}) {
     invalidateCache('directory:');
     invalidateCache('admin:villages:');
     invalidateCache('catalog:');
+    invalidateAdminProfileCache();
     return res;
   }
 
@@ -3309,6 +3376,7 @@ export async function createAdminVillage(payload, { demo = false } = {}) {
   invalidateCache('directory:');
   invalidateCache('admin:villages:');
   invalidateCache('catalog:');
+  invalidateAdminProfileCache();
   return {
     ...data,
     is_temp_closed: Boolean(data.is_temp_closed),
@@ -3331,6 +3399,7 @@ export async function updateAdminVillage(id, payload, { demo = false } = {}) {
     invalidateCache('directory:');
     invalidateCache('admin:villages:');
     invalidateCache('catalog:');
+    invalidateAdminProfileCache();
     return res;
   }
 
@@ -3379,6 +3448,7 @@ export async function updateAdminVillage(id, payload, { demo = false } = {}) {
   invalidateCache('directory:');
   invalidateCache('admin:villages:');
   invalidateCache('catalog:');
+  invalidateAdminProfileCache();
   return {
     ...data,
     is_temp_closed: Boolean(data.is_temp_closed),
@@ -3397,6 +3467,7 @@ export async function toggleAdminVillageActive(id, isActive, { demo = false } = 
     invalidateCache('directory:');
     invalidateCache('admin:villages:');
     invalidateCache('catalog:');
+    invalidateAdminProfileCache();
     return res;
   }
 
@@ -3447,6 +3518,7 @@ export async function assignVillageAdmin({
       saveDemoPassword(normEmail, initialPassword);
     }
     invalidateCache('admin:village_admins:');
+    invalidateAdminProfileCache();
     return res;
   }
 
@@ -3479,6 +3551,7 @@ export async function assignVillageAdmin({
   }
 
   invalidateCache('admin:village_admins:');
+  invalidateAdminProfileCache();
   return data;
 }
 
@@ -3534,6 +3607,7 @@ export async function revokeVillageAdmin(userId, { demo = false } = {}) {
   if (isDemo) {
     const res = revokeDemoVillageAdmin(uid);
     invalidateCache('admin:village_admins:');
+    invalidateAdminProfileCache(uid);
     return res;
   }
 
@@ -3546,6 +3620,7 @@ export async function revokeVillageAdmin(userId, { demo = false } = {}) {
   }
 
   invalidateCache('admin:village_admins:');
+  invalidateAdminProfileCache(uid);
   return data;
 }
 
@@ -5391,6 +5466,14 @@ export const OPNAME_REASON_LABELS = {
   lainnya: 'Lainnya',
 };
 
+const OPNAME_LIST_LIVE_SELECT = `
+  id, opname_number, village_id, scope_type, category_id, status,
+  total_items, total_diff_qty, total_diff_value, note,
+  created_by, finalized_by, finalized_at, created_at, updated_at,
+  villages(id, name, business_name),
+  category:categories(id, name)
+`;
+
 const OPNAME_LIVE_SELECT = `
   *,
   villages(id, name, business_name),
@@ -5505,7 +5588,7 @@ export async function getAdminStockOpnames(
 
   let query = supabase
     .from('stock_opnames')
-    .select(OPNAME_LIVE_SELECT, { count: 'exact' });
+    .select(OPNAME_LIST_LIVE_SELECT, { count: 'exact' });
 
   if (!effectiveSuperAdmin && villageId) {
     query = query.eq('village_id', villageId);
@@ -5784,15 +5867,35 @@ export async function deleteStockOpnameSession(opnameId, options = {}) {
     return res;
   }
 
-  let query = supabase.from('stock_opnames').delete().eq('id', opnameId);
-  if (options.villageId) {
-    query = query.eq('village_id', options.villageId);
-  }
+  const { error } = await supabase.rpc('delete_stock_opname_session', {
+    p_opname_id: opnameId,
+  });
 
-  const { error } = await query;
   if (error) {
+    const errCode = String(error.code || '');
+    const errMsg = String(error.message || '');
+    const isMissingRpc =
+      errCode === 'PGRST202' ||
+      errCode === '42883' ||
+      (/delete_stock_opname_session/i.test(errMsg) &&
+        /not find|does not exist/i.test(errMsg));
+
+    if (isMissingRpc && typeof supabase.from === 'function') {
+      let query = supabase.from('stock_opnames').delete().eq('id', opnameId);
+      if (options.villageId) {
+        query = query.eq('village_id', options.villageId);
+      }
+      const { error: fallbackError } = await query;
+      if (fallbackError) {
+        throw new Error(fallbackError.message || 'Gagal menghapus sesi stock opname.');
+      }
+      invalidateCache();
+      return { success: true };
+    }
+
     throw new Error(error.message || 'Gagal menghapus sesi stock opname.');
   }
+
   invalidateCache();
   return { success: true };
 }

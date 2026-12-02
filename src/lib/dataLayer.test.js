@@ -1071,3 +1071,269 @@ describe('Master Produk Pusat, Adopsi KDKMP, Sinkronisasi & Proteksi Edit', () =
     }
   });
 });
+
+describe('OPT-01 getAdminProfile cache/deduplication, light stock opname list, & deleteStockOpnameSession RPC', () => {
+  beforeEach(() => {
+    clearCache();
+    resetDemoAdminData();
+  });
+
+  it('caches getAdminProfile with TTL, deduplicates concurrent in-flight requests, and invalidates on signOut/profile/wilayah mutations', async () => {
+    vi.resetModules();
+    let adminQueryCount = 0;
+    let villageQueryCount = 0;
+    let businessName = 'KDKMP Desa Golokan';
+
+    const makeVillageRow = () => ({
+      id: GOLOKAN_VILLAGE_ID,
+      code: '35.25.09.2008',
+      subdistrict_id: '00000000-0000-4000-8000-000035250900',
+      name: 'Golokan',
+      slug: 'golokan',
+      type: 'desa',
+      business_name: businessName,
+      whatsapp_number: '6281234567801',
+      address: 'Jl. Raya Golokan',
+      gmaps_url: null,
+      logo_url: null,
+      opening_hour: '07:00:00',
+      closing_hour: '20:00:00',
+      free_delivery_min: 50000,
+      delivery_note: null,
+      is_temp_closed: false,
+      temp_close_note: null,
+      delivery_fee: 0,
+      is_active: true,
+      subdistricts: {
+        id: '00000000-0000-4000-8000-000035250900',
+        code: '35.25.09',
+        name: 'Sidayu',
+        slug: 'sidayu',
+        is_active: true,
+        sort_order: 9,
+      },
+    });
+
+    const mockFrom = vi.fn((table) => {
+      if (table === 'admins') {
+        return {
+          select: vi.fn(() => ({
+            eq: vi.fn(() => ({
+              maybeSingle: vi.fn(async () => {
+                adminQueryCount += 1;
+                await new Promise((resolve) => setTimeout(resolve, 15));
+                return {
+                  data: {
+                    user_id: ADMIN_GOLOKAN_ID,
+                    role: 'village_admin',
+                    village_id: GOLOKAN_VILLAGE_ID,
+                    created_at: '2026-11-09T00:00:00Z',
+                  },
+                  error: null,
+                };
+              }),
+            })),
+          })),
+        };
+      }
+      if (table === 'villages') {
+        return {
+          select: vi.fn(() => ({
+            eq: vi.fn(() => ({
+              maybeSingle: vi.fn(async () => {
+                villageQueryCount += 1;
+                return { data: makeVillageRow(), error: null };
+              }),
+            })),
+          })),
+          update: vi.fn((patch) => {
+            if (patch?.business_name) {
+              businessName = patch.business_name;
+            }
+            return {
+              eq: vi.fn(() => ({
+                select: vi.fn(() => ({
+                  single: vi.fn(async () => ({ data: makeVillageRow(), error: null })),
+                })),
+              })),
+            };
+          }),
+        };
+      }
+      return {};
+    });
+
+    const mockRpc = vi.fn(async () => ({ data: { success: true }, error: null }));
+    const mockAuth = { signOut: vi.fn(async () => ({ error: null })) };
+
+    vi.doMock('./supabase', () => ({
+      supabase: { from: mockFrom, rpc: mockRpc, auth: mockAuth },
+      isSupabaseConfigured: () => true,
+      isDemoMode: () => false,
+    }));
+
+    try {
+      const mockedApi = await import('./api');
+      mockedApi.invalidateAdminProfileCache();
+
+      // 1. Concurrent calls deduplicate in-flight query
+      const [p1, p2] = await Promise.all([
+        mockedApi.getAdminProfile(ADMIN_GOLOKAN_ID),
+        mockedApi.getAdminProfile(ADMIN_GOLOKAN_ID),
+      ]);
+      expect(adminQueryCount).toBe(1);
+      expect(villageQueryCount).toBe(1);
+      expect(p1).toEqual(p2);
+      expect(p1.villages[0].business_name).toBe('KDKMP Desa Golokan');
+
+      // 2. Subsequent sequential call hits TTL cache
+      const p3 = await mockedApi.getAdminProfile(ADMIN_GOLOKAN_ID);
+      expect(adminQueryCount).toBe(1);
+      expect(villageQueryCount).toBe(1);
+      expect(p3.villages[0].business_name).toBe('KDKMP Desa Golokan');
+
+      // 3. updateAdminVillageSettings invalidates profile cache
+      await mockedApi.updateAdminVillageSettings(GOLOKAN_VILLAGE_ID, {
+        business_name: 'KDKMP Golokan Baru',
+        whatsapp_number: '6281234567801',
+        opening_hour: '07:00',
+        closing_hour: '20:00',
+        free_delivery_min: 50000,
+      });
+      const p4 = await mockedApi.getAdminProfile(ADMIN_GOLOKAN_ID);
+      expect(adminQueryCount).toBe(2);
+      expect(p4.villages[0].business_name).toBe('KDKMP Golokan Baru');
+
+      // 4. updateAdminVillage & signOutAdmin & revokeVillageAdmin invalidate profile cache
+      await mockedApi.updateAdminVillage(GOLOKAN_VILLAGE_ID, { business_name: 'KDKMP Golokan V3' });
+      const p5 = await mockedApi.getAdminProfile(ADMIN_GOLOKAN_ID);
+      expect(adminQueryCount).toBe(3);
+      expect(p5.villages[0].business_name).toBe('KDKMP Golokan V3');
+
+      await mockedApi.signOutAdmin();
+      await mockedApi.getAdminProfile(ADMIN_GOLOKAN_ID);
+      expect(adminQueryCount).toBe(4);
+
+      await mockedApi.revokeVillageAdmin(ADMIN_GOLOKAN_ID);
+      await mockedApi.getAdminProfile(ADMIN_GOLOKAN_ID);
+      expect(adminQueryCount).toBe(5);
+    } finally {
+      vi.doUnmock('./supabase');
+      vi.resetModules();
+    }
+  });
+
+  it('uses light select without nested items on getAdminStockOpnames and invokes delete_stock_opname_session RPC in live mode', async () => {
+    vi.resetModules();
+    const selectStrings = [];
+    const rpcCalls = [];
+
+    const mockListRow = {
+      id: 'so-list-1',
+      opname_number: 'OPN-20261202-000001',
+      village_id: GOLOKAN_VILLAGE_ID,
+      scope_type: 'all',
+      category_id: null,
+      status: 'draft',
+      total_items: 12,
+      total_diff_qty: -1,
+      total_diff_value: -15000,
+      note: 'Opname pagi',
+      created_by: ADMIN_GOLOKAN_ID,
+      finalized_by: null,
+      finalized_at: null,
+      created_at: '2026-12-02T03:00:00Z',
+      updated_at: '2026-12-02T03:05:00Z',
+      villages: { id: GOLOKAN_VILLAGE_ID, name: 'Golokan', business_name: 'KDKMP Desa Golokan' },
+      category: null,
+    };
+
+    const makeQueryChain = () => {
+      const chain = {
+        eq: vi.fn(() => chain),
+        or: vi.fn(() => chain),
+        order: vi.fn(() => chain),
+        range: vi.fn(async () => ({ data: [mockListRow], count: 1, error: null })),
+      };
+      return chain;
+    };
+
+    const mockFrom = vi.fn((table) => {
+      if (table === 'stock_opnames') {
+        return {
+          select: vi.fn((sel) => {
+            selectStrings.push(sel);
+            return makeQueryChain();
+          }),
+          delete: vi.fn(() => ({
+            eq: vi.fn(() => ({
+              eq: vi.fn(async () => ({ error: null })),
+              then: (res) => Promise.resolve({ error: null }).then(res),
+            })),
+          })),
+        };
+      }
+      return {};
+    });
+
+    const mockRpc = vi.fn(async (fnName, params) => {
+      rpcCalls.push({ fnName, params });
+      if (params.p_opname_id === 'so-finalized') {
+        return {
+          data: null,
+          error: { code: '42501', message: 'Sesi stock opname yang sudah difinalisasi terkunci permanen dan tidak dapat dihapus.' },
+        };
+      }
+      if (params.p_opname_id === 'so-missing-rpc') {
+        return {
+          data: null,
+          error: { code: 'PGRST202', message: 'Could not find the function public.delete_stock_opname_session' },
+        };
+      }
+      return { data: { success: true, id: params.p_opname_id }, error: null };
+    });
+
+    vi.doMock('./supabase', () => ({
+      supabase: { from: mockFrom, rpc: mockRpc },
+      isSupabaseConfigured: () => true,
+      isDemoMode: () => false,
+    }));
+
+    try {
+      const mockedApi = await import('./api');
+      const listRes = await mockedApi.getAdminStockOpnames({
+        villageId: GOLOKAN_VILLAGE_ID,
+      });
+      expect(selectStrings).toHaveLength(1);
+      expect(selectStrings[0]).not.toMatch(/stock_opname_items|items:/);
+      expect(listRes.stockOpnames).toHaveLength(1);
+      expect(listRes.stockOpnames[0]).toMatchObject({
+        id: 'so-list-1',
+        total_items: 12,
+        total_diff_qty: -1,
+        total_diff_value: -15000,
+        items: [],
+      });
+
+      const delRes = await mockedApi.deleteStockOpnameSession('so-list-1');
+      expect(delRes).toEqual({ success: true });
+      expect(rpcCalls[0]).toEqual({
+        fnName: 'delete_stock_opname_session',
+        params: { p_opname_id: 'so-list-1' },
+      });
+
+      await expect(
+        mockedApi.deleteStockOpnameSession('so-finalized')
+      ).rejects.toThrow(/terkunci permanen/i);
+
+      // Safe fallback only when RPC does not exist yet
+      const fallbackRes = await mockedApi.deleteStockOpnameSession('so-missing-rpc', {
+        villageId: GOLOKAN_VILLAGE_ID,
+      });
+      expect(fallbackRes).toEqual({ success: true });
+    } finally {
+      vi.doUnmock('./supabase');
+      vi.resetModules();
+    }
+  });
+});

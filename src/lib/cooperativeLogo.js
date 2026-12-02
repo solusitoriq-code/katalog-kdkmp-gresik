@@ -4,7 +4,7 @@ export const COOPERATIVE_LOGO_HEIGHT = 607;
 
 const TEXT_CENTER_X = 428;
 const TEXT_CENTER_Y = 544;
-const TEXT_MAX_WIDTH = 520;
+const TEXT_MAX_WIDTH = 420;
 
 /**
  * Formats the territorial label rendered inside the KDKMP emblem
@@ -149,8 +149,8 @@ export function drawCooperativeLogoToCanvas(
 
   if (lines.length === 1) {
     const fontSize = fitFontSize(ctx, lines, {
-      startSize: 42,
-      minSize: 22,
+      startSize: 30,
+      minSize: 16,
       maxWidth: TEXT_MAX_WIDTH,
     });
     ctx.font = `800 ${fontSize}px "Plus Jakarta Sans", ui-sans-serif, system-ui, sans-serif`;
@@ -159,8 +159,8 @@ export function drawCooperativeLogoToCanvas(
   }
 
   const fontSize = fitFontSize(ctx, lines, {
-    startSize: 32,
-    minSize: 18,
+    startSize: 24,
+    minSize: 14,
     maxWidth: TEXT_MAX_WIDTH,
   });
   ctx.font = `800 ${fontSize}px "Plus Jakarta Sans", ui-sans-serif, system-ui, sans-serif`;
