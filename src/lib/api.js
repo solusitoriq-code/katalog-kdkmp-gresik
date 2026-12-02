@@ -1448,14 +1448,14 @@ function validateAndSanitizeProductInput(payload, { isPartial = false } = {}) {
   if (payload.min_stock !== undefined) {
     const rawMin =
       payload.min_stock === '' || payload.min_stock === null
-        ? 5
+        ? 0
         : Number(payload.min_stock);
     if (!Number.isFinite(rawMin) || !Number.isInteger(rawMin) || rawMin < 0) {
       throw new Error('Stok minimum harus berupa bilangan bulat minimal 0.');
     }
     out.min_stock = rawMin;
   } else if (!isPartial) {
-    out.min_stock = 5;
+    out.min_stock = 0;
   }
 
   if (payload.cost_price !== undefined) {
@@ -2530,7 +2530,7 @@ export async function adoptMasterProduct(
 
   const rawMinStock =
     payload.min_stock === '' || payload.min_stock === null || payload.min_stock === undefined
-      ? 5
+      ? 0
       : Number(payload.min_stock);
   if (!Number.isFinite(rawMinStock) || !Number.isInteger(rawMinStock) || rawMinStock < 0) {
     throw new Error('Stok minimum harus berupa bilangan bulat minimal 0.');

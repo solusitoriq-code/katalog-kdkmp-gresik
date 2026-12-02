@@ -70,7 +70,7 @@ export function MasterProductPickerSheet({
   );
   const [trackStock, setTrackStock] = useState(true);
   const [stockQtyInput, setStockQtyInput] = useState('0');
-  const [minStockInput, setMinStockInput] = useState('5');
+  const [minStockInput, setMinStockInput] = useState('0');
   const [stockStatus, setStockStatus] = useState('habis');
   const [isFeatured, setIsFeatured] = useState(false);
   const [formError, setFormError] = useState('');
@@ -155,7 +155,7 @@ export function MasterProductPickerSheet({
     setSelectedMaster(masterItem);
     setTrackStock(true);
     setStockQtyInput('0');
-    setMinStockInput('5');
+    setMinStockInput('0');
     setStockStatus('habis');
     setIsFeatured(false);
     setFormError('');
@@ -174,7 +174,7 @@ export function MasterProductPickerSheet({
     }
 
     const parsedMinStock =
-      minStockInput.trim() === '' ? 5 : parseFormattedInt(minStockInput);
+      minStockInput.trim() === '' ? 0 : parseFormattedInt(minStockInput);
     if (trackStock && (parsedMinStock === null || parsedMinStock < 0)) {
       setFormError('Stok minimum minimal 0.');
       return;
@@ -187,7 +187,7 @@ export function MasterProductPickerSheet({
           villageId,
           masterProductId: selectedMaster.id,
           stock_qty: parsedStockQty ?? 0,
-          min_stock: parsedMinStock ?? 5,
+          min_stock: parsedMinStock ?? 0,
           track_stock: trackStock,
           stock_status: stockStatus,
           is_featured: isFeatured,
@@ -386,7 +386,7 @@ export function MasterProductPickerSheet({
                     onChange={(e) =>
                       setMinStockInput(formatDigitsInput(e.target.value))
                     }
-                    placeholder="5"
+                    placeholder="0"
                     className="tabular-nums text-right"
                   />
                 </div>

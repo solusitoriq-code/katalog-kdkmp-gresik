@@ -4304,6 +4304,17 @@ describe('Operasional Kondisi Koperasi & Manajemen Stok UI (F2-03)', () => {
     expect(html).toContain('aria-label="Pantau Jumlah Stok"');
     expect(html).toContain('Jumlah Stok');
     expect(html).toContain('Stok Minimum');
+
+    const createHtml = renderToStaticMarkup(
+      <ProductFormSheet
+        open
+        onClose={() => {}}
+        villageId={GOLOKAN_VILLAGE.id}
+        isDemo
+        initialProduct={null}
+      />
+    );
+    expect(createHtml).toMatch(/Stok Minimum[\s\S]*?placeholder="0"[\s\S]*?value="0"/);
   });
 
   it('supports Stok Menipis filter, stock qty badge, and Kartu Stok button on AdminProductsPage', () => {
@@ -6980,8 +6991,20 @@ describe('Master Produk Pusat & Adopsi KDKMP UI', () => {
     expect(pickerStepBHtml).toContain('Atur Stok Awal Produk');
     expect(pickerStepBHtml).toContain('Beras SPHP Bulog 5kg');
     expect(pickerStepBHtml).toContain('Stok Awal');
+    expect(pickerStepBHtml).toMatch(/Stok Minimum[\s\S]*?placeholder="0"[\s\S]*?value="0"/);
     expect(pickerStepBHtml).toContain('Tambahkan ke Koperasi');
     expect(pickerStepBHtml).not.toMatch(/\b(Toko|BUMDes)\b/);
+
+    const createdDefaultProduct = await createAdminProduct(
+      {
+        village_id: GOLOKAN.id,
+        name: 'Gula Merah Organik 500g',
+        price: 18000,
+        unit: 'pack',
+      },
+      { demo: true, actorUserId: ADMIN_GOLOKAN_ID }
+    );
+    expect(createdDefaultProduct.min_stock).toBe(0);
   });
 
   it('defers Master Produk fetch for village_admin and slices/orders MasterProductPickerSheet gradually with Belum Dipakai toggle', () => {

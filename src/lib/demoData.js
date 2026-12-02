@@ -2073,7 +2073,7 @@ export function adoptDemoMasterProduct({
   villageId,
   masterProductId,
   stock_qty = 0,
-  min_stock = 5,
+  min_stock = 0,
   track_stock = true,
   stock_status = 'ready',
   is_featured = false,
@@ -2103,7 +2103,7 @@ export function adoptDemoMasterProduct({
   }
 
   const parsedStockQty = Math.max(0, Math.floor(Number(stock_qty ?? 0) || 0));
-  const parsedMinStock = Math.max(0, Math.floor(Number(min_stock ?? 5) || 0));
+  const parsedMinStock = Math.max(0, Math.floor(Number(min_stock ?? 0) || 0));
   const parsedTrackStock = track_stock === undefined ? true : Boolean(track_stock);
   const resolvedStatus = ['ready', 'pre-order', 'habis'].includes(String(stock_status || 'ready'))
     ? String(stock_status || 'ready')

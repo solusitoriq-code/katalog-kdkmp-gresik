@@ -104,7 +104,7 @@ export function ProductFormSheet({
     formatDigitsInput(initialProduct?.stock_qty ?? 0)
   );
   const [minStockInput, setMinStockInput] = useState(() =>
-    formatDigitsInput(initialProduct?.min_stock ?? 5)
+    formatDigitsInput(initialProduct?.min_stock ?? 0)
   );
   const [isFeatured, setIsFeatured] = useState(() =>
     Boolean(initialProduct?.is_featured)
@@ -269,7 +269,7 @@ export function ProductFormSheet({
         ? {
             stock_status: stockStatus,
             track_stock: trackStock,
-            min_stock: parsedMinStock ?? 5,
+            min_stock: parsedMinStock ?? 0,
             is_featured: isFeatured,
           }
         : {
@@ -283,7 +283,7 @@ export function ProductFormSheet({
             unit: resolvedUnit,
             stock_status: stockStatus,
             track_stock: trackStock,
-            min_stock: parsedMinStock ?? 5,
+            min_stock: parsedMinStock ?? 0,
             is_featured: isFeatured,
             description: description.trim() || null,
             image_url: imageUrl.trim() ? driveImageUrl(imageUrl.trim()) : null,
@@ -649,7 +649,7 @@ export function ProductFormSheet({
                     }
                   }}
                   error={errors.min_stock}
-                  placeholder="5"
+                  placeholder="0"
                   className="tabular-nums text-right"
                 />
               </div>
