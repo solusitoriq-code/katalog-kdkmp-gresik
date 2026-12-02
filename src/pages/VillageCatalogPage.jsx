@@ -2,14 +2,16 @@ import { useState, useEffect, useMemo, useRef, useCallback, lazy, Suspense } fro
 import { Link, useParams, useSearchParams } from 'react-router';
 import { ChevronRight } from 'lucide-react';
 import { isReservedSlug } from '../config/reservedSlugs';
-import { EmptyState } from '../components/ui';
+import { Button, EmptyState, Num } from '../components/ui';
 import {
   StoreHeader,
   ProductCard,
+  ProductDetailSheet,
   CatalogToolbar,
   CategorySidebar,
   FeaturedSection,
   CatalogSkeleton,
+  slugifyCategory,
 } from '../features/catalog';
 import {
   CartProvider,
@@ -24,20 +26,17 @@ import { useDebouncedValue } from '../lib/hooks/useDebouncedValue';
 import {
   SORT_OPTIONS,
   matchesProduct,
-  normalize,
   sortProducts,
 } from '../lib/search';
 import { saveLastVisitedVillage } from '../lib/recentVillages';
 import { NotFoundPage } from './NotFoundPage';
 
 const DEFAULT_DOCUMENT_TITLE = 'Katalog KDKMP Gresik';
+const INITIAL_VISIBLE_PRODUCTS = 24;
+const LOAD_MORE_STEP = 24;
 
 const loadCheckoutSheet = () => import('../features/checkout/CheckoutSheet');
 const CheckoutSheet = lazy(loadCheckoutSheet);
-
-function slugifyCategory(value) {
-  return normalize(value).replace(/\s+/g, '-');
-}
 
 function matchesCategoryFilter(product, rawKat, matchedCategory = null) {
   if (!rawKat) return true;
@@ -73,6 +72,23 @@ function matchesCategoryFilter(product, rawKat, matchedCategory = null) {
     prodCatId === trimmed ||
     prodCatName.toLowerCase() === lower ||
     (Boolean(slug) && slugifyCategory(prodCatName) === slug)
+  );
+}
+
+function CatalogPageShell({ children }) {
+  const cart = useOptionalCart();
+  const hasCartItems = Number(cart?.totalItems ?? 0) > 0;
+
+  return (
+    <div
+      className={
+        hasCartItems
+          ? 'space-y-4 pb-24 md:space-y-5'
+          : 'space-y-4 pb-6 md:space-y-5'
+      }
+    >
+      {children}
+    </div>
   );
 }
 
@@ -114,6 +130,11 @@ export function VillageCatalogPage({
   const [searchInput, setSearchInput] = useState(urlQ);
   const [cartSheetOpen, setCartSheetOpen] = useState(false);
   const [checkoutSheetOpen, setCheckoutSheetOpen] = useState(false);
+  const [selectedProductId, setSelectedProductId] = useState(null);
+  const [visibleState, setVisibleState] = useState({
+    key: '',
+    count: INITIAL_VISIBLE_PRODUCTS,
+  });
   const debouncedSearch = useDebouncedValue(searchInput, 200);
   const lastSyncedQRef = useRef(urlQ);
 
@@ -217,7 +238,7 @@ export function VillageCatalogPage({
   }, [categories, urlKat]);
 
   const activeCategoryKey = matchedCategory
-    ? String(matchedCategory.name || matchedCategory.id || '')
+    ? slugifyCategory(matchedCategory.name) || String(matchedCategory.id || '')
     : urlKat;
 
   const countsByCategory = useMemo(() => {
@@ -256,6 +277,24 @@ export function VillageCatalogPage({
     return sortProducts(matched, sortBy);
   }, [products, urlKat, matchedCategory, debouncedSearch, sortBy]);
 
+  const selectedProduct = useMemo(() => {
+    if (!selectedProductId) return null;
+    return (
+      products.find(
+        (product) => String(product.id) === String(selectedProductId)
+      ) ?? null
+    );
+  }, [products, selectedProductId]);
+
+  const handleSelectProduct = useCallback((product) => {
+    if (!product?.id) return;
+    setSelectedProductId(String(product.id));
+  }, []);
+
+  const handleCloseProductDetail = useCallback(() => {
+    setSelectedProductId(null);
+  }, []);
+
   const handleClearSearch = useCallback(() => {
     lastSyncedQRef.current = '';
     setSearchInput('');
@@ -272,11 +311,12 @@ export function VillageCatalogPage({
   const handleSelectCategory = useCallback(
     (categoryKey) => {
       const trimmed = String(categoryKey ?? '').trim();
+      const normalized = trimmed ? slugifyCategory(trimmed) || trimmed : '';
       setSearchParams(
         (prev) => {
           const next = new URLSearchParams(prev);
-          if (trimmed) {
-            next.set('kat', trimmed);
+          if (normalized) {
+            next.set('kat', normalized);
           } else {
             next.delete('kat');
           }
@@ -349,18 +389,32 @@ export function VillageCatalogPage({
   const subdistrictName = subdistrict?.name || village.subdistrict_name || '';
   const subdistrictSlug =
     subdistrict?.slug || village.subdistrict_slug || kecSlug;
-  const hasActiveFilter = Boolean(urlKat || debouncedSearch.trim());
+  const trimmedSearch = debouncedSearch.trim();
+  const hasActiveFilter = Boolean(urlKat || trimmedSearch);
+  const isDefaultBrowse = !hasActiveFilter && sortBy === 'ready';
+  const showFeaturedSection = isDefaultBrowse && featuredProducts.length > 0;
+
+  const filterKey = `${kecSlug}:${desaSlug}:${urlKat}:${trimmedSearch}:${sortBy}`;
+  const visibleLimit =
+    visibleState.key === filterKey
+      ? visibleState.count
+      : INITIAL_VISIBLE_PRODUCTS;
+  const visibleProducts = filteredProducts.slice(0, visibleLimit);
+  const remainingProductsCount = Math.max(
+    0,
+    filteredProducts.length - visibleProducts.length
+  );
 
   return (
     <CartProvider villageId={village.id} products={products}>
-      <div className="space-y-5 pb-24">
+      <CatalogPageShell>
         <nav
           aria-label="Breadcrumb"
           className="flex min-w-0 items-center gap-1.5 text-xs text-text-2"
         >
           <Link
             to="/"
-            className="shrink-0 rounded hover:text-primary-700 focus-visible:ring-2 focus-visible:ring-primary-600 outline-none"
+            className="inline-flex min-h-11 -my-3 shrink-0 items-center rounded py-2 hover:text-primary-700 focus-visible:ring-2 focus-visible:ring-primary-600 outline-none"
           >
             Beranda
           </Link>
@@ -372,7 +426,7 @@ export function VillageCatalogPage({
               />
               <Link
                 to={`/${subdistrictSlug}`}
-                className="shrink-0 rounded hover:text-primary-700 focus-visible:ring-2 focus-visible:ring-primary-600 outline-none"
+                className="inline-flex min-h-11 -my-3 shrink-0 items-center rounded py-2 hover:text-primary-700 focus-visible:ring-2 focus-visible:ring-primary-600 outline-none"
               >
                 Kec. {subdistrictName}
               </Link>
@@ -391,7 +445,7 @@ export function VillageCatalogPage({
 
         <CatalogRevalidationNotice />
 
-        <div className="flex flex-col gap-5 lg:flex-row lg:items-start lg:gap-6">
+        <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:gap-6">
           <CategorySidebar
             categories={categories}
             countsByCategory={countsByCategory}
@@ -400,12 +454,14 @@ export function VillageCatalogPage({
             onSelectCategory={handleSelectCategory}
           />
 
-          <div className="min-w-0 flex-1 space-y-5">
+          <div className="min-w-0 flex-1 space-y-4 md:space-y-5">
             <CatalogToolbar
               searchValue={searchInput}
               onSearchChange={setSearchInput}
               onSearchClear={handleClearSearch}
               categories={categories}
+              countsByCategory={countsByCategory}
+              totalCount={products.length}
               selectedCategory={activeCategoryKey}
               onSelectCategory={handleSelectCategory}
               sortBy={sortBy}
@@ -413,10 +469,13 @@ export function VillageCatalogPage({
               onOpenCart={handleOpenCart}
             />
 
-            <FeaturedSection
-              products={featuredProducts}
-              onAddProduct={onAddProduct}
-            />
+            {showFeaturedSection && (
+              <FeaturedSection
+                products={featuredProducts}
+                onAddProduct={onAddProduct}
+                onSelectProduct={handleSelectProduct}
+              />
+            )}
 
             {filteredProducts.length === 0 ? (
               <EmptyState
@@ -426,18 +485,62 @@ export function VillageCatalogPage({
               />
             ) : (
               <section aria-label="Daftar produk" className="space-y-3">
-                {featuredProducts.length > 0 && (
+                {showFeaturedSection ? (
                   <h2 className="text-base font-bold text-text">Semua Produk</h2>
+                ) : (
+                  <div className="flex min-h-7 items-center justify-between gap-2 text-xs text-text-2">
+                    <span className="min-w-0 truncate">
+                      <Num
+                        value={filteredProducts.length}
+                        className="font-semibold text-text"
+                      />{' '}
+                      produk
+                      {matchedCategory?.name ? ` · ${matchedCategory.name}` : ''}
+                      {trimmedSearch ? ` · "${trimmedSearch}"` : ''}
+                    </span>
+                    {hasActiveFilter && (
+                      <button
+                        type="button"
+                        onClick={handleResetAll}
+                        className="inline-flex min-h-11 -my-2.5 shrink-0 items-center rounded-lg px-2 font-semibold text-primary-700 hover:bg-primary-50 focus-visible:ring-2 focus-visible:ring-primary-600 outline-none cursor-pointer"
+                      >
+                        Reset
+                      </button>
+                    )}
+                  </div>
                 )}
+
                 <div className="grid grid-cols-2 gap-3 md:grid-cols-3 md:gap-4 lg:grid-cols-3 lg:gap-4 xl:grid-cols-4">
-                  {filteredProducts.map((product) => (
+                  {visibleProducts.map((product) => (
                     <ProductCard
                       key={product.id}
                       product={product}
                       onAdd={onAddProduct}
+                      onSelectProduct={handleSelectProduct}
                     />
                   ))}
                 </div>
+
+                {remainingProductsCount > 0 && (
+                  <div className="flex justify-center pt-1">
+                    <Button
+                      variant="secondary"
+                      size="md"
+                      onClick={() =>
+                        setVisibleState({
+                          key: filterKey,
+                          count: visibleLimit + LOAD_MORE_STEP,
+                        })
+                      }
+                      className="min-h-11 w-full md:w-auto md:min-w-60"
+                    >
+                      <span>
+                        Tampilkan lebih banyak (
+                        <Num value={remainingProductsCount} /> lagi)
+                      </span>
+                    </Button>
+                  </div>
+                )}
               </section>
             )}
           </div>
@@ -453,6 +556,13 @@ export function VillageCatalogPage({
         </div>
 
         <FloatingCartBar onOpen={handleOpenCart} />
+
+        <ProductDetailSheet
+          product={selectedProduct}
+          open={Boolean(selectedProduct)}
+          onClose={handleCloseProductDetail}
+          onAdd={onAddProduct}
+        />
 
         <CartSheet
           open={cartSheetOpen}
@@ -471,7 +581,7 @@ export function VillageCatalogPage({
             />
           </Suspense>
         )}
-      </div>
+      </CatalogPageShell>
     </CartProvider>
   );
 }

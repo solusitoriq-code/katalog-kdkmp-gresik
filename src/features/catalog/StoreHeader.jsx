@@ -35,16 +35,16 @@ export function StoreHeader({ village, now }) {
   const mapsHref = String(village.gmaps_url ?? '').trim();
 
   return (
-    <header className="flex flex-col gap-3.5 rounded-xl border border-border bg-surface p-4 md:flex-row md:items-center md:justify-between md:gap-4">
-      <div className="flex min-w-0 flex-1 flex-col gap-3 md:flex-row md:items-center md:gap-4">
+    <header className="flex flex-col gap-3 rounded-xl border border-border bg-surface p-3.5 md:flex-row md:items-center md:justify-between md:gap-4 md:p-4">
+      <div className="flex min-w-0 flex-1 flex-row items-start gap-3 md:items-center md:gap-4">
         <CooperativeLogo village={village} size="md" />
 
-        <div className="min-w-0 flex-1 space-y-1.5">
-          <h1 className="truncate font-bold text-text">
+        <div className="min-w-0 flex-1 space-y-1">
+          <h1 className="line-clamp-2 text-base font-bold leading-snug text-text md:text-xl">
             {village.business_name}
           </h1>
 
-          <div className="flex flex-wrap items-center gap-2 text-xs text-text-2">
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-text-2">
             {locationLabel && <span>{locationLabel}</span>}
             <Badge variant={storeStatus.isOpen ? 'ok' : 'mute'}>
               {storeStatus.label}
@@ -62,7 +62,7 @@ export function StoreHeader({ village, now }) {
           )}
 
           {hasDeliveryMeta && (
-            <div className="flex min-w-0 flex-col gap-0.5 text-xs text-text-2 md:flex-row md:flex-wrap md:items-baseline md:gap-x-2 md:gap-y-0.5">
+            <div className="flex min-w-0 flex-row flex-wrap items-baseline gap-x-2 gap-y-0.5 text-xs text-text-2">
               {hasDeliveryFee && (
                 <span className="shrink-0">
                   Ongkir{' '}
@@ -73,7 +73,7 @@ export function StoreHeader({ village, now }) {
                 </span>
               )}
               {hasDeliveryFee && (hasFreeDelivery || deliveryNote) && (
-                <span aria-hidden="true" className="hidden text-text-3 md:inline">
+                <span aria-hidden="true" className="text-text-3">
                   ·
                 </span>
               )}
@@ -87,13 +87,13 @@ export function StoreHeader({ village, now }) {
                 </span>
               )}
               {hasFreeDelivery && deliveryNote && (
-                <span aria-hidden="true" className="hidden text-text-3 md:inline">
+                <span aria-hidden="true" className="text-text-3">
                   ·
                 </span>
               )}
               {deliveryNote && (
                 <span
-                  className="min-w-0 break-words text-text-2"
+                  className="min-w-0 max-w-full truncate text-text-2"
                   title={deliveryNote}
                 >
                   {deliveryNote}
@@ -111,7 +111,7 @@ export function StoreHeader({ village, now }) {
               href={waHref}
               target="_blank"
               rel="noopener noreferrer"
-              className="inline-flex min-h-11 flex-1 items-center justify-center gap-1.5 rounded-lg border border-border bg-surface px-3.5 py-2 text-xs font-medium text-text transition-colors hover:bg-surface-3 focus-visible:ring-2 focus-visible:ring-primary-600 outline-none md:flex-initial md:text-sm"
+              className="inline-flex min-h-11 flex-1 items-center justify-center gap-1.5 rounded-lg border border-border bg-surface px-3 py-2 text-xs font-medium text-text transition-colors hover:bg-surface-3 focus-visible:ring-2 focus-visible:ring-primary-600 outline-none md:flex-initial md:px-3.5 md:text-sm"
             >
               <MessageCircle
                 className="h-4 w-4 shrink-0 text-ok-700"
@@ -125,7 +125,7 @@ export function StoreHeader({ village, now }) {
               href={mapsHref}
               target="_blank"
               rel="noopener noreferrer"
-              className="inline-flex min-h-11 flex-1 items-center justify-center gap-1.5 rounded-lg border border-border bg-surface px-3.5 py-2 text-xs font-medium text-text transition-colors hover:bg-surface-3 focus-visible:ring-2 focus-visible:ring-primary-600 outline-none md:flex-initial md:text-sm"
+              className="inline-flex min-h-11 flex-1 items-center justify-center gap-1.5 rounded-lg border border-border bg-surface px-3 py-2 text-xs font-medium text-text transition-colors hover:bg-surface-3 focus-visible:ring-2 focus-visible:ring-primary-600 outline-none md:flex-initial md:px-3.5 md:text-sm"
             >
               <MapPin
                 className="h-4 w-4 shrink-0 text-primary-700"

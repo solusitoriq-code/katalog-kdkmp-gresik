@@ -1,6 +1,10 @@
 import { ProductCard } from './ProductCard';
 
-export function FeaturedSection({ products = [], onAddProduct }) {
+export function FeaturedSection({
+  products = [],
+  onAddProduct,
+  onSelectProduct,
+}) {
   if (!Array.isArray(products) || products.length === 0) {
     return null;
   }
@@ -14,7 +18,11 @@ export function FeaturedSection({ products = [], onAddProduct }) {
             key={`featured-${product.id}`}
             className="w-44 shrink-0 snap-start md:w-56 lg:w-auto"
           >
-            <ProductCard product={product} onAdd={onAddProduct} />
+            <ProductCard
+              product={product}
+              onAdd={onAddProduct}
+              onSelectProduct={onSelectProduct}
+            />
           </div>
         ))}
       </div>

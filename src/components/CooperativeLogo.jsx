@@ -8,13 +8,13 @@ import { getVillageInitials } from '../lib/recentVillages';
 
 const CONTAINER_SIZE_CLASSES = {
   sm: 'w-[76px] rounded-lg',
-  md: 'w-24 rounded-xl md:w-28',
+  md: 'w-20 rounded-xl md:w-28',
   lg: 'w-32 rounded-xl sm:w-36',
 };
 
 const BAND_PADDING_CLASSES = {
   sm: 'px-1 pb-1 pt-0.5',
-  md: 'px-1.5 pb-1.5 pt-0.5',
+  md: 'px-1 pb-1 pt-0.5 md:px-1.5 md:pb-1.5',
   lg: 'px-2 pb-2 pt-0.5',
 };
 
@@ -26,10 +26,10 @@ const TEXT_SIZE_TABLE = {
     multiLong: 'text-[5.5px] leading-[1.1] tracking-tight',
   },
   md: {
-    singleShort: 'text-[9px] leading-tight md:text-[10.5px]',
-    singleLong: 'text-[8px] leading-tight tracking-tight md:text-[9px]',
-    multiShort: 'text-[8px] leading-[1.12] md:text-[9px]',
-    multiLong: 'text-[7px] leading-[1.12] tracking-tight md:text-[8px]',
+    singleShort: 'text-[7.5px] leading-tight md:text-[10.5px]',
+    singleLong: 'text-[6.5px] leading-tight tracking-tight md:text-[9px]',
+    multiShort: 'text-[6.5px] leading-[1.1] md:text-[9px]',
+    multiLong: 'text-[5.5px] leading-[1.1] tracking-tight md:text-[8px]',
   },
   lg: {
     singleShort: 'text-[12px] leading-tight sm:text-[13px]',

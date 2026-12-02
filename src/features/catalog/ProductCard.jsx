@@ -1,19 +1,9 @@
 import { Plus } from 'lucide-react';
 import { Badge, Button, Money, Num } from '../../components/ui';
 import { ProductImage } from '../../components/ProductImage';
-import { getAvailableStockLimit } from '../../lib/inventory';
 import { useOptionalCart } from '../cart/CartContext';
 import { QtyStepper } from '../cart/QtyStepper';
-import {
-  resolveStockStatus,
-  calculateDiscountPercent,
-} from './productUtils';
-
-const STATUS_MAP = {
-  ready: { label: 'Tersedia', variant: 'ok' },
-  'pre-order': { label: 'Pre-Order', variant: 'warn' },
-  habis: { label: 'Habis', variant: 'mute' },
-};
+import { getProductDisplayState } from './productUtils';
 
 export function ProductCard({
   product,
@@ -21,37 +11,37 @@ export function ProductCard({
   onAdd,
   onIncrement,
   onDecrement,
+  onSelectProduct,
   actionSlot,
   className = '',
 }) {
   const cart = useOptionalCart();
 
-  if (!product) return null;
-
-  const name = product.name || '';
-  const categoryName = product.category_name || product.category || '';
-  const price = Number(product.price ?? 0);
-  const originalPrice =
-    product.original_price !== null && product.original_price !== undefined
-      ? Number(product.original_price)
-      : null;
-  const unit = String(product.unit ?? '').trim();
-  const stockKey = resolveStockStatus(product.stock_status);
-  const status = STATUS_MAP[stockKey] || STATUS_MAP.ready;
-  const maxStockLimit = getAvailableStockLimit(product);
-  const soldOut = stockKey === 'habis' || maxStockLimit <= 0;
-
-  const discountPercent = calculateDiscountPercent(price, originalPrice);
-  const hasDiscount = discountPercent > 0;
-
   const rawQty =
     propQty !== undefined
       ? Number(propQty)
-      : cart
+      : cart && product
         ? cart.getItemQty(product.id)
         : 0;
-  const qty = !soldOut && Number.isFinite(rawQty) && rawQty > 0 ? Math.floor(rawQty) : 0;
-  const atStockLimit = Number.isFinite(maxStockLimit) && qty >= maxStockLimit;
+  const state = getProductDisplayState(product, rawQty);
+
+  if (!state) return null;
+
+  const {
+    name,
+    categoryName,
+    price,
+    originalPrice,
+    unit,
+    status,
+    maxStockLimit,
+    soldOut,
+    discountPercent,
+    hasDiscount,
+    qty,
+    hasTrackedStock,
+    atStockLimit,
+  } = state;
 
   const handleAdd = () => {
     if (soldOut) return;
@@ -83,26 +73,48 @@ export function ProductCard({
     cart?.decrementItem(product.id);
   };
 
+  const showStockHint =
+    !soldOut &&
+    ((qty > 0 && atStockLimit) || (hasTrackedStock && maxStockLimit <= 5));
+
+  const imageContent = (
+    <ProductImage
+      src={product.image_url || product.image}
+      alt={name}
+      width="400"
+      height="300"
+      loading="lazy"
+      decoding="async"
+      className="h-full w-full object-contain"
+      fallbackClassName="flex h-full w-full items-center justify-center text-text-3"
+      iconClassName="h-10 w-10 stroke-[1.25]"
+    />
+  );
+
   return (
     <article
       className={`flex h-full flex-col overflow-hidden rounded-xl border border-border bg-surface transition-colors ${
         soldOut ? 'opacity-60' : ''
       } ${className}`.trim()}
     >
-      <div className="relative flex aspect-[4/3] w-full shrink-0 items-center justify-center overflow-hidden bg-white p-2">
-        <ProductImage
-          src={product.image_url || product.image}
-          alt={name}
-          width="400"
-          height="300"
-          loading="lazy"
-          decoding="async"
-          className="h-full w-full object-contain"
-          fallbackClassName="flex h-full w-full items-center justify-center text-text-3"
-          iconClassName="h-10 w-10 stroke-[1.25]"
-        />
+      <div className="relative flex aspect-[4/3] w-full shrink-0 items-center justify-center overflow-hidden border-b border-border/60 bg-white p-2">
+        {onSelectProduct ? (
+          <button
+            type="button"
+            onClick={() => onSelectProduct(product)}
+            aria-label={`Lihat detail ${name}`}
+            className="flex h-full w-full items-center justify-center rounded-lg outline-none focus-visible:ring-2 focus-visible:ring-primary-600 cursor-pointer"
+          >
+            {imageContent}
+          </button>
+        ) : (
+          imageContent
+        )}
 
-        <Badge variant={status.variant} className="absolute top-2 right-2">
+        <Badge
+          variant={status.variant}
+          className="pointer-events-none absolute top-2 right-2"
+        >
           {status.label}
         </Badge>
       </div>
@@ -116,7 +128,17 @@ export function ProductCard({
           className="mt-1 line-clamp-2 min-h-[2.5rem] text-sm leading-5 font-semibold text-text"
           title={name}
         >
-          {name}
+          {onSelectProduct ? (
+            <button
+              type="button"
+              onClick={() => onSelectProduct(product)}
+              className="line-clamp-2 w-full text-left transition-colors hover:text-primary-700 focus-visible:underline outline-none cursor-pointer"
+            >
+              {name}
+            </button>
+          ) : (
+            name
+          )}
         </h3>
 
         <div className="mt-2">
@@ -148,6 +170,18 @@ export function ProductCard({
         </div>
 
         <div className="mt-auto pt-2.5">
+          {showStockHint && (
+            <p className="mb-1.5 text-[11px] font-medium text-warn-700">
+              {atStockLimit ? (
+                'Maks. stok tersedia'
+              ) : (
+                <>
+                  Sisa <Num value={maxStockLimit} />
+                </>
+              )}
+            </p>
+          )}
+
           {actionSlot ? (
             actionSlot
           ) : !soldOut && qty > 0 ? (

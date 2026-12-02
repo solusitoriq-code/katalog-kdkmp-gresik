@@ -4,13 +4,19 @@ import { MemoryRouter, Routes, Route } from 'react-router';
 import {
   StoreHeader,
   ProductCard,
+  ProductDetailSheet,
   CatalogToolbar,
   CategorySidebar,
   FeaturedSection,
   CatalogSkeleton,
   calculateDiscountPercent,
   resolveStockStatus,
+  slugifyCategory,
+  buildCategoryFilterItems,
+  isCategoryItemSelected,
+  getProductDisplayState,
 } from './index';
+import { PublicLayout } from '../../components/PublicLayout';
 import { VillageCatalogPage } from '../../pages/VillageCatalogPage';
 
 describe('Catalog components (S05)', () => {
@@ -237,6 +243,142 @@ describe('Catalog components (S05)', () => {
 
     const skelHtml = renderToStaticMarkup(<CatalogSkeleton count={4} />);
     expect(skelHtml).toContain('xl:grid-cols-4');
+  });
+
+  it('optimizes StoreHeader mobile layout, CatalogToolbar search & scalable category navigation, ProductDetailSheet, and PublicLayout', () => {
+    // 1. StoreHeader compact horizontal mobile layout + heading hierarchy
+    const headerHtml = renderToStaticMarkup(
+      <StoreHeader
+        village={{
+          id: 'v-golokan',
+          name: 'Golokan',
+          slug: 'golokan',
+          type: 'desa',
+          business_name: 'KDKMP Desa Golokan',
+          subdistrict_name: 'Sidayu',
+          subdistrict_slug: 'sidayu',
+        }}
+        now="10:00"
+      />
+    );
+    expect(headerHtml).toContain('flex-row items-start');
+    expect(headerHtml).toContain('line-clamp-2');
+    expect(headerHtml).toContain('text-base font-bold');
+    expect(headerHtml).toContain('md:text-xl');
+
+    // 2. Category helpers: slugify, buildCategoryFilterItems, isCategoryItemSelected
+    expect(slugifyCategory('Beras & Pangan Pokok')).toBe('beras-pangan-pokok');
+    const manyCategories = Array.from({ length: 12 }, (_, idx) => ({
+      id: `c-${idx + 1}`,
+      name: `Kategori ${idx + 1}`,
+    }));
+    const builtItems = buildCategoryFilterItems(
+      manyCategories,
+      { 'Kategori 1': 4 },
+      20
+    );
+    expect(builtItems[0].label).toBe('Semua Kategori');
+    expect(builtItems[1].key).toBe('kategori-1');
+    expect(builtItems[1].count).toBe(4);
+    expect(isCategoryItemSelected('kategori-1', builtItems[1])).toBe(true);
+    expect(isCategoryItemSelected('Kategori 1', builtItems[1])).toBe(true);
+    expect(isCategoryItemSelected('', builtItems[0])).toBe(true);
+
+    // 3. CatalogToolbar mobile search (16px anti-zoom), compact w-11 sort, & Kategori trigger (>= 4)
+    const manyToolbarHtml = renderToStaticMarkup(
+      <CatalogToolbar
+        searchValue=""
+        categories={manyCategories}
+        selectedCategory="kategori-1"
+        sortBy="termurah"
+      />
+    );
+    expect(manyToolbarHtml).toContain('enterKeyHint="search"');
+    expect(manyToolbarHtml).toContain('text-base');
+    expect(manyToolbarHtml).toContain('md:text-sm');
+    expect(manyToolbarHtml).toContain('h-11 w-11 shrink-0 md:h-auto md:w-52');
+    expect(manyToolbarHtml).toContain('Pilih kategori produk');
+    expect(manyToolbarHtml).toContain('Kategori');
+
+    // 4. CategorySidebar scrollable + searchable when > 10 categories
+    const manySidebarHtml = renderToStaticMarkup(
+      <CategorySidebar
+        categories={manyCategories}
+        countsByCategory={{ 'Kategori 1': 4 }}
+        totalCount={20}
+        selectedCategory="kategori-1"
+      />
+    );
+    expect(manySidebarHtml).toContain('lg:max-h-[calc(100dvh-6rem)]');
+    expect(manySidebarHtml).toContain('overflow-y-auto');
+    expect(manySidebarHtml).toContain('Cari kategori...');
+
+    // 5. ProductCard quick-view trigger, stock limit hint, & ProductDetailSheet
+    const trackedProduct = {
+      id: 'p-track',
+      name: 'Minyak Goreng 2L',
+      category_name: 'Sembako',
+      description: 'Minyak goreng kemasan pouch 2 liter kualitas premium.',
+      price: 34000,
+      original_price: 38000,
+      unit: 'pouch',
+      stock_status: 'ready',
+      track_stock: true,
+      stock_qty: 3,
+    };
+
+    const cardState = getProductDisplayState(trackedProduct, 3);
+    expect(cardState.atStockLimit).toBe(true);
+    expect(cardState.hasTrackedStock).toBe(true);
+
+    const cardHtml = renderToStaticMarkup(
+      <ProductCard
+        product={trackedProduct}
+        qty={3}
+        onSelectProduct={() => {}}
+      />
+    );
+    expect(cardHtml).toContain('Lihat detail Minyak Goreng 2L');
+    expect(cardHtml).toContain('border-b border-border/60');
+    expect(cardHtml).toContain('Maks. stok tersedia');
+
+    const detailHtml = renderToStaticMarkup(
+      <ProductDetailSheet
+        product={trackedProduct}
+        open
+        onClose={() => {}}
+        qty={1}
+      />
+    );
+    expect(detailHtml).toContain('Detail Produk');
+    expect(detailHtml).toContain('Minyak goreng kemasan pouch 2 liter kualitas premium.');
+    expect(detailHtml).toContain('Stok tersedia:');
+    expect(detailHtml).toContain('3 pouch');
+    expect(detailHtml).toContain('Rp 34.000');
+
+    // 6. PublicLayout non-sticky header on /:kecamatan/:desa mobile vs sticky on /
+    const homeLayoutHtml = renderToStaticMarkup(
+      <MemoryRouter initialEntries={['/']}>
+        <Routes>
+          <Route element={<PublicLayout />}>
+            <Route index element={<div>Home</div>} />
+          </Route>
+        </Routes>
+      </MemoryRouter>
+    );
+    expect(homeLayoutHtml).toContain('sticky top-0 z-40');
+
+    const catalogLayoutHtml = renderToStaticMarkup(
+      <MemoryRouter initialEntries={['/sidayu/golokan']}>
+        <Routes>
+          <Route element={<PublicLayout />}>
+            <Route path="/:kecamatan/:desa" element={<div>Katalog</div>} />
+          </Route>
+        </Routes>
+      </MemoryRouter>
+    );
+    expect(catalogLayoutHtml).toContain('md:sticky md:top-0 md:z-40');
+    expect(catalogLayoutHtml).not.toContain('class="border-b border-border bg-surface sticky top-0');
   });
 });
 

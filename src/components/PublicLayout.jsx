@@ -1,9 +1,23 @@
-import { Link, Outlet } from 'react-router';
+import { Link, Outlet, useMatch } from 'react-router';
+import { isReservedSlug } from '../config/reservedSlugs';
 
 export function PublicLayout({ children }) {
+  const catalogMatch = useMatch('/:kecamatan/:desa');
+  const isCatalogRoute = Boolean(
+    catalogMatch &&
+      !isReservedSlug(catalogMatch.params?.kecamatan) &&
+      !isReservedSlug(catalogMatch.params?.desa)
+  );
+
   return (
     <div className="min-h-dvh bg-surface text-text">
-      <header className="sticky top-0 z-40 border-b border-border bg-surface">
+      <header
+        className={`border-b border-border bg-surface ${
+          isCatalogRoute
+            ? 'md:sticky md:top-0 md:z-40'
+            : 'sticky top-0 z-40'
+        }`}
+      >
         <div className="mx-auto flex h-14 max-w-7xl items-center justify-between px-4 md:h-16 md:px-6 lg:px-8">
           <Link
             to="/"
@@ -24,7 +38,7 @@ export function PublicLayout({ children }) {
         </div>
       </header>
 
-      <main className="mx-auto max-w-7xl px-4 py-6 md:px-6 lg:px-8">
+      <main className="mx-auto max-w-7xl px-4 py-4 md:px-6 md:py-6 lg:px-8">
         {children || <Outlet />}
       </main>
     </div>
