@@ -19,7 +19,7 @@ import {
   useOptionalCart,
 } from '../features/cart';
 import { CheckoutSheet } from '../features/checkout';
-import { getVillageCatalog } from '../lib/api';
+import { getVillageCatalog } from '../lib/publicApi';
 import { useQuery } from '../lib/hooks/useQuery';
 import { useDebouncedValue } from '../lib/hooks/useDebouncedValue';
 import {

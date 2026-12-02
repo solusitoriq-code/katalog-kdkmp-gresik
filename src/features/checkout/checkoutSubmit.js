@@ -1,5 +1,5 @@
 import { buildOrderMessage, buildWaUrl } from '../../lib/whatsapp';
-import { recordOrderLog, createOrder } from '../../lib/api';
+import { recordOrderLog, createOrder } from '../../lib/publicApi';
 import { calculateCartTotals } from '../cart/cartUtils';
 import {
   computeOrderPricing,

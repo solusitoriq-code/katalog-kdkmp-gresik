@@ -1,97 +1,23 @@
 import { supabase, isDemoMode } from './supabase';
 import { withCache, DEFAULT_TTL_MS, invalidateCache, getCache, setCache } from './cache';
 import {
-  getDemoSubdistricts,
-  createDemoSubdistrict,
-  updateDemoSubdistrict,
-  getDemoVillages,
-  createDemoVillage,
-  updateDemoVillage,
-  toggleDemoVillageActive,
-  getDemoVillageDirectory,
-  getDemoVillageById,
-  updateDemoVillageById,
-  getDemoVillageCatalog,
-  getDemoVillageAdmins,
-  assignDemoVillageAdmin,
-  revokeDemoVillageAdmin,
-  findDemoAdminUserById,
-  findDemoAuthUserByEmail,
-  getDemoAdminByUserId,
-  findDemoCategoryById,
-  addDemoGlobalCategory,
-  updateDemoCategoryInStore,
-  reorderDemoCategories,
-  deleteDemoCategoryInStore,
-  getDemoAdminProductsByVillageId,
-  setDemoAdminProductsByVillageId,
-  findDemoProductById,
-  syncDemoProductStockStatus,
-  adjustDemoProductStock,
-  getDemoProductStockMovements,
-  putDemoStorageObject,
-  deleteDemoStorageObject,
-  getDemoStorageObject,
-  listDemoStorageObjects,
-  resetDemoAdminData,
-  getAllDemoCategories,
-  getAllDemoAdminProducts,
-  getDemoMasterProducts,
-  findDemoMasterProductById,
-  createDemoMasterProduct,
-  updateDemoMasterProduct,
-  adoptDemoMasterProduct,
-  getDemoProductUnits,
-  createDemoProductUnit,
-  updateDemoProductUnit,
-  deleteDemoProductUnit,
-  moveDemoProductUnit,
-  recordDemoOrderLog,
-  getDemoVillageStats,
-  getDemoOrders,
-  getDemoOrderById,
-  createDemoOrder,
-  transitionDemoOrderStatus,
-  createDemoPosOrder,
-  updateDemoOrder,
-  deleteDemoOrder,
-  resetDemoOrders,
-  resetDemoCashShifts,
-  getDemoActiveCashShift,
-  listDemoCashShifts,
-  openDemoCashShift,
-  getDemoCashDrawerLogs,
-  addDemoCashDrawerLog,
-  closeDemoCashShift,
-  resetDemoSuppliersAndPOs,
-  listDemoSuppliers,
-  createDemoSupplier,
-  updateDemoSupplier,
-  deleteDemoSupplier,
-  listDemoPurchaseOrders,
-  getDemoPurchaseOrderById,
-  createDemoPurchaseOrder,
-  updateDemoPurchaseOrder,
-  cancelDemoPurchaseOrder,
-  deleteDemoPurchaseOrder,
-  receiveDemoPurchaseOrder,
-  createDemoDirectPurchase,
-  returnDemoPurchaseOrderItems,
-  recordDemoPoPayment,
-  resetDemoStockOpnames,
-  listDemoStockOpnames,
-  getDemoStockOpnameById,
-  createDemoStockOpnameSession,
-  saveDemoOpnameCounts,
-  finalizeDemoStockOpname,
-  cancelDemoStockOpnameSession,
-  deleteDemoStockOpnameSession,
-  getDemoOperationalReport,
-  ORDER_STATUSES,
   SUPER_ADMIN_USER_ID,
-} from './demoData';
+  ORDER_STATUSES,
+  DEMO_SESSION_KEY,
+  readDemoSession,
+} from './demoConstants';
+import {
+  isDemoActive,
+  getSubdistricts,
+  getVillageDirectory,
+  getVillageCatalog,
+  recordOrderLog,
+  createOrder,
+  invalidateVillageCatalogCache,
+  invalidateSubdistrictCache,
+  invalidatePublicCache,
+} from './publicApi';
 import { isReservedSlug } from '../config/reservedSlugs';
-import { matchesTextFields } from './search';
 import { normalizePhone, isValidPhone } from './whatsapp';
 import { computePoDueDate, getJakartaTodayDateString, shiftIsoDate } from './inventory';
 import {
@@ -108,6 +34,20 @@ import {
   compressImageToWebp,
   driveImageUrl,
 } from './image';
+
+let demoDataPromise = null;
+
+async function loadDemoData() {
+  if (!demoDataPromise) {
+    demoDataPromise = import('./demoData');
+  }
+  return demoDataPromise;
+}
+
+function resolveOptionsDemo(options = {}) {
+  if (options.isDemo !== undefined) return Boolean(options.isDemo);
+  return isDemoActive(Boolean(options.demo));
+}
 
 export { SUPER_ADMIN_USER_ID };
 
@@ -128,7 +68,6 @@ export const PRODUCT_STOCK_OPTIONS = [
   { value: 'habis', label: 'Habis' },
 ];
 
-const DEMO_SESSION_KEY = 'kdkmp:demo_session';
 const DEMO_PASSWORDS_KEY = 'kdkmp:demo_passwords';
 const DEMO_AUTH_EVENT = 'kdkmp:auth-change';
 const DEFAULT_DEMO_PASSWORDS = ['password123', 'admin123', 'kdkmp123'];
@@ -140,22 +79,6 @@ function getStorage() {
     }
   } catch {
     // ignore storage errors
-  }
-  return null;
-}
-
-function readDemoSession() {
-  const storage = getStorage();
-  if (!storage) return null;
-  try {
-    const raw = storage.getItem(DEMO_SESSION_KEY);
-    if (!raw) return null;
-    const parsed = JSON.parse(raw);
-    if (parsed && parsed.user && parsed.user.id) {
-      return parsed;
-    }
-  } catch {
-    // ignore
   }
   return null;
 }
@@ -246,13 +169,6 @@ function normalizeAdminVillage(row) {
   };
 }
 
-export function isDemoActive(explicitDemo = false) {
-  if (explicitDemo) return true;
-  if (isDemoMode() || !supabase) return true;
-  if (typeof window !== 'undefined' && readDemoSession()?.is_demo) return true;
-  return false;
-}
-
 export function summarizeProductsByStock(products = []) {
   let total = 0;
   let ready = 0;
@@ -272,123 +188,6 @@ export function summarizeProductsByStock(products = []) {
   }
 
   return { total, ready, habis, preOrder };
-}
-
-
-export async function getSubdistricts({
-  force = false,
-  ttlMs = DEFAULT_TTL_MS,
-  demo = false,
-} = {}) {
-  return withCache(
-    'subdistricts:active',
-    async () => {
-      if (isDemoActive(demo)) {
-        return getDemoSubdistricts();
-      }
-
-      const { data, error } = await supabase
-        .from('subdistricts')
-        .select('id, code, name, slug, is_active, sort_order, created_at')
-        .eq('is_active', true)
-        .order('sort_order', { ascending: true })
-        .order('name', { ascending: true });
-
-      if (error) throw error;
-      return data ?? [];
-    },
-    { force, ttlMs }
-  );
-}
-
-export async function getVillageDirectory({
-  kecamatan = '',
-  q = '',
-  force = false,
-  ttlMs = DEFAULT_TTL_MS,
-  demo = false,
-} = {}) {
-  const kecSlug = String(kecamatan ?? '').trim().toLowerCase();
-  const cacheKey = `directory:${kecSlug || 'all'}`;
-
-  const rows = await withCache(
-    cacheKey,
-    async () => {
-      if (isDemoActive(demo)) {
-        const activeSubIds = new Set(
-          getDemoSubdistricts({ all: false }).map((s) => s.id)
-        );
-        let allDemo = getDemoVillageDirectory().filter(
-          (v) => v.is_active && activeSubIds.has(v.subdistrict_id)
-        );
-        if (!kecSlug) return allDemo;
-        return allDemo.filter((v) => v.subdistrict_slug === kecSlug);
-      }
-
-      let query = supabase
-        .from('v_village_directory')
-        .select('*')
-        .order('subdistrict_sort_order', { ascending: true })
-        .order('name', { ascending: true });
-
-      if (kecSlug) {
-        query = query.eq('subdistrict_slug', kecSlug);
-      }
-
-      const { data, error } = await query;
-      if (error) throw error;
-      return data ?? [];
-    },
-    { force, ttlMs }
-  );
-
-  const searchQuery = String(q ?? '').trim();
-  if (!searchQuery) {
-    return rows;
-  }
-
-  return rows.filter((row) =>
-    matchesTextFields(
-      [
-        row.business_name,
-        row.name,
-        row.type,
-        row.subdistrict_name,
-        row.address,
-      ],
-      searchQuery
-    )
-  );
-}
-
-export async function getVillageCatalog(
-  kecamatan,
-  desa,
-  { force = false, ttlMs = DEFAULT_TTL_MS, demo = false } = {}
-) {
-  const kecSlug = String(kecamatan ?? '').trim().toLowerCase();
-  const desaSlug = String(desa ?? '').trim().toLowerCase();
-  if (!kecSlug || !desaSlug) return null;
-
-  const cacheKey = `catalog:${kecSlug}:${desaSlug}`;
-
-  return withCache(
-    cacheKey,
-    async () => {
-      if (isDemoActive(demo)) {
-        return getDemoVillageCatalog(kecSlug, desaSlug);
-      }
-
-      const { data, error } = await supabase.rpc('get_village_catalog', {
-        p_kecamatan: kecSlug,
-        p_desa: desaSlug,
-      });
-
-      if (error) throw error;
-      return data ?? null;
-    },
-    { force, ttlMs }
-  );
 }
 
 export async function getAdminSession({ demo = false } = {}) {
@@ -463,6 +262,7 @@ export async function signInAdmin({ email, password, demo = false } = {}) {
     }
 
     if (import.meta.env?.DEV) {
+      const { findDemoAuthUserByEmail } = await loadDemoData();
       const demoUser = findDemoAuthUserByEmail(normalizedEmail);
       if (demoUser && isValidDemoPassword(normalizedEmail, rawPassword)) {
         const session = {
@@ -482,6 +282,7 @@ export async function signInAdmin({ email, password, demo = false } = {}) {
     throw new Error('Email atau kata sandi salah.');
   }
 
+  const { findDemoAuthUserByEmail } = await loadDemoData();
   const demoUser = findDemoAuthUserByEmail(normalizedEmail);
   if (!demoUser || !isValidDemoPassword(normalizedEmail, rawPassword)) {
     throw new Error('Email atau kata sandi salah.');
@@ -538,8 +339,15 @@ export async function resetAdminPassword(
         redirectTo: targetRedirect,
       }
     );
-    if (error && !(import.meta.env?.DEV && findDemoAuthUserByEmail(normalizedEmail))) {
-      throw new Error(error.message || 'Gagal mengirim tautan reset kata sandi.');
+    if (error) {
+      let hasDevDemoUser = false;
+      if (import.meta.env?.DEV) {
+        const { findDemoAuthUserByEmail } = await loadDemoData();
+        hasDevDemoUser = Boolean(findDemoAuthUserByEmail(normalizedEmail));
+      }
+      if (!hasDevDemoUser) {
+        throw new Error(error.message || 'Gagal mengirim tautan reset kata sandi.');
+      }
     }
   }
 
@@ -602,6 +410,7 @@ export function invalidateAdminProfileCache(userId = null) {
 
 async function fetchAdminProfileUncached(uid, useDemo) {
   if (useDemo) {
+    const { getDemoAdminByUserId, getDemoVillageDirectory } = await loadDemoData();
     const admin = getDemoAdminByUserId(uid);
     if (!admin) {
       return { admin: null, villages: [] };
@@ -724,24 +533,42 @@ export async function getAdminProductSummary(
   { isDemo = false, demo = false, isSuperAdmin = false, actorUserId } = {}
 ) {
   const vid = String(villageId ?? '').trim();
+  const useDemo = isDemoActive(demo || isDemo);
   const resolvedUserId =
     actorUserId !== undefined
       ? String(actorUserId ?? '').trim()
       : String(readDemoSession()?.user?.id ?? '').trim();
-  const admin = resolvedUserId ? getDemoAdminByUserId(resolvedUserId) : null;
-  const effectiveSuperAdmin = isSuperAdmin || admin?.role === 'super_admin';
 
-  if (!vid && !effectiveSuperAdmin) {
-    return { total: 0, ready: 0, habis: 0, preOrder: 0 };
-  }
+  if (useDemo) {
+    const {
+      getDemoAdminByUserId,
+      getAllDemoAdminProducts,
+      getDemoAdminProductsByVillageId,
+    } = await loadDemoData();
+    const admin = resolvedUserId ? getDemoAdminByUserId(resolvedUserId) : null;
+    const effectiveSuperAdmin = Boolean(
+      isSuperAdmin ||
+        admin?.role === 'super_admin' ||
+        (resolvedUserId && resolvedUserId === SUPER_ADMIN_USER_ID)
+    );
 
-  if (demo || isDemo || isDemoMode() || !supabase) {
+    if (!vid && !effectiveSuperAdmin) {
+      return { total: 0, ready: 0, habis: 0, preOrder: 0 };
+    }
+
     if (effectiveSuperAdmin && !vid) {
       const products = getAllDemoAdminProducts();
       return summarizeProductsByStock(products);
     }
     const products = getDemoAdminProductsByVillageId(vid);
     return summarizeProductsByStock(products);
+  }
+
+  const effectiveSuperAdmin = Boolean(
+    isSuperAdmin || (resolvedUserId && resolvedUserId === SUPER_ADMIN_USER_ID)
+  );
+  if (!vid && !effectiveSuperAdmin) {
+    return { total: 0, ready: 0, habis: 0, preOrder: 0 };
   }
 
   let query = supabase.from('products').select('id, stock_status');
@@ -760,7 +587,7 @@ function createRlsError(message) {
   return err;
 }
 
-function assertDemoVillageAccess(targetVillageId, actorUserId) {
+async function assertDemoVillageAccess(targetVillageId, actorUserId) {
   const vid = String(targetVillageId ?? '').trim();
   if (!vid) {
     throw new Error('village_id wajib diisi.');
@@ -773,6 +600,7 @@ function assertDemoVillageAccess(targetVillageId, actorUserId) {
 
   if (!resolvedUserId) return;
 
+  const { getDemoAdminByUserId } = await loadDemoData();
   const admin = getDemoAdminByUserId(resolvedUserId);
   if (!admin) {
     throw createRlsError('Akun belum terdaftar sebagai admin.');
@@ -788,13 +616,14 @@ function assertDemoVillageAccess(targetVillageId, actorUserId) {
   );
 }
 
-function assertDemoProductMutationAccess(targetVillageId, actorUserId) {
+async function assertDemoProductMutationAccess(targetVillageId, actorUserId) {
   const resolvedUserId =
     actorUserId !== undefined
       ? String(actorUserId ?? '').trim()
       : String(readDemoSession()?.user?.id ?? '').trim();
 
   if (resolvedUserId) {
+    const { getDemoAdminByUserId } = await loadDemoData();
     const admin = getDemoAdminByUserId(resolvedUserId);
     if (admin?.role === 'super_admin') {
       throw createRlsError(
@@ -802,10 +631,10 @@ function assertDemoProductMutationAccess(targetVillageId, actorUserId) {
       );
     }
   }
-  assertDemoVillageAccess(targetVillageId, actorUserId);
+  await assertDemoVillageAccess(targetVillageId, actorUserId);
 }
 
-function assertDemoStorageAccess(objectPath, actorUserId) {
+async function assertDemoStorageAccess(objectPath, actorUserId) {
   const cleanPath = String(objectPath ?? '').trim();
   const [folder, file] = cleanPath.split('/');
   if (!folder || !file) {
@@ -816,6 +645,7 @@ function assertDemoStorageAccess(objectPath, actorUserId) {
       actorUserId !== undefined
         ? String(actorUserId ?? '').trim()
         : String(readDemoSession()?.user?.id ?? '').trim();
+    const { getDemoAdminByUserId } = await loadDemoData();
     const admin = resolvedUserId ? getDemoAdminByUserId(resolvedUserId) : null;
     if (admin?.role !== 'super_admin') {
       throw createRlsError(
@@ -831,12 +661,7 @@ function assertDemoStorageAccess(objectPath, actorUserId) {
   ) {
     throw createRlsError('Format path storage tidak valid.');
   }
-  assertDemoVillageAccess(folder, actorUserId);
-}
-
-function invalidateVillageCatalogCache() {
-  invalidateCache('catalog:');
-  invalidateCache('directory:');
+  await assertDemoVillageAccess(folder, actorUserId);
 }
 
 export const MASTER_LOCKED_PRODUCT_FIELDS = [
@@ -891,16 +716,28 @@ function normalizeProductRow(row) {
   };
 }
 
-function resolveCategoryActor({ actorUserId, isSuperAdmin = false } = {}) {
+async function resolveCategoryActor({
+  actorUserId,
+  isSuperAdmin = false,
+  useDemo = false,
+} = {}) {
   const resolvedUserId =
     actorUserId !== undefined
       ? String(actorUserId ?? '').trim()
       : String(readDemoSession()?.user?.id ?? '').trim();
-  const admin = resolvedUserId ? getDemoAdminByUserId(resolvedUserId) : null;
+  let admin = null;
+  if (useDemo && resolvedUserId) {
+    const { getDemoAdminByUserId } = await loadDemoData();
+    admin = getDemoAdminByUserId(resolvedUserId);
+  }
   return {
     resolvedUserId,
     admin,
-    effectiveSuperAdmin: Boolean(isSuperAdmin || admin?.role === 'super_admin'),
+    effectiveSuperAdmin: Boolean(
+      isSuperAdmin ||
+        admin?.role === 'super_admin' ||
+        (resolvedUserId && resolvedUserId === SUPER_ADMIN_USER_ID)
+    ),
   };
 }
 
@@ -909,17 +746,20 @@ export async function getAdminCategories(
   { isDemo = false, demo = false, actorUserId, isSuperAdmin = false } = {}
 ) {
   const vid = String(villageId ?? '').trim();
-  const { effectiveSuperAdmin } = resolveCategoryActor({
+  const useDemo = isDemoActive(demo || isDemo);
+  const { effectiveSuperAdmin } = await resolveCategoryActor({
     actorUserId,
     isSuperAdmin,
+    useDemo,
   });
 
   if (!vid && !effectiveSuperAdmin) return [];
 
-  if (demo || isDemo || isDemoMode() || !supabase) {
+  if (useDemo) {
     if (vid) {
-      assertDemoVillageAccess(vid, actorUserId);
+      await assertDemoVillageAccess(vid, actorUserId);
     }
+    const { getAllDemoCategories } = await loadDemoData();
     return getAllDemoCategories();
   }
 
@@ -939,9 +779,11 @@ export async function createAdminCategory(
 ) {
   const vid = String(villageId ?? '').trim();
   const cleanName = String(name ?? '').trim();
-  const { effectiveSuperAdmin } = resolveCategoryActor({
+  const useDemo = isDemoActive(demo || isDemo);
+  const { effectiveSuperAdmin } = await resolveCategoryActor({
     actorUserId,
     isSuperAdmin,
+    useDemo,
   });
 
   if (!vid && !effectiveSuperAdmin) {
@@ -954,10 +796,11 @@ export async function createAdminCategory(
     throw new Error('Nama kategori maksimal 50 karakter.');
   }
 
-  if (demo || isDemo || isDemoMode() || !supabase) {
+  if (useDemo) {
     if (vid) {
-      assertDemoVillageAccess(vid, actorUserId);
+      await assertDemoVillageAccess(vid, actorUserId);
     }
+    const { getAllDemoCategories, addDemoGlobalCategory } = await loadDemoData();
     const allExisting = getAllDemoCategories();
     const duplicate = allExisting.some(
       (c) => c.name.trim().toLowerCase() === cleanName.toLowerCase()
@@ -1031,9 +874,11 @@ export async function updateAdminCategory(
     throw new Error('ID kategori wajib diisi.');
   }
 
-  const { admin, effectiveSuperAdmin } = resolveCategoryActor({
+  const useDemo = isDemoActive(demo || isDemo);
+  const { admin, effectiveSuperAdmin } = await resolveCategoryActor({
     actorUserId,
     isSuperAdmin,
+    useDemo,
   });
   if (admin && admin.role !== 'super_admin') {
     throw createRlsError(
@@ -1041,7 +886,12 @@ export async function updateAdminCategory(
     );
   }
 
-  if (demo || isDemo || isDemoMode() || !supabase) {
+  if (useDemo) {
+    const {
+      findDemoCategoryById,
+      getAllDemoCategories,
+      updateDemoCategoryInStore,
+    } = await loadDemoData();
     const found = findDemoCategoryById(cid);
     if (!found) {
       throw createRlsError('Kategori tidak ditemukan atau akses ditolak.');
@@ -1053,7 +903,7 @@ export async function updateAdminCategory(
     }
     const checkVid = found.village_id || String(villageId ?? '').trim();
     if (checkVid) {
-      assertDemoVillageAccess(checkVid, actorUserId);
+      await assertDemoVillageAccess(checkVid, actorUserId);
     }
 
     const nextName =
@@ -1134,9 +984,11 @@ export async function reorderAdminCategories(
   { isDemo = false, demo = false, actorUserId, isSuperAdmin = false } = {}
 ) {
   const vid = String(villageId ?? '').trim();
-  const { admin, effectiveSuperAdmin } = resolveCategoryActor({
+  const useDemo = isDemoActive(demo || isDemo);
+  const { admin, effectiveSuperAdmin } = await resolveCategoryActor({
     actorUserId,
     isSuperAdmin,
+    useDemo,
   });
 
   if (!vid && !effectiveSuperAdmin) {
@@ -1152,10 +1004,11 @@ export async function reorderAdminCategories(
     );
   }
 
-  if (demo || isDemo || isDemoMode() || !supabase) {
+  if (useDemo) {
     if (vid) {
-      assertDemoVillageAccess(vid, actorUserId);
+      await assertDemoVillageAccess(vid, actorUserId);
     }
+    const { findDemoCategoryById, reorderDemoCategories } = await loadDemoData();
 
     for (const id of idList) {
       const cat = findDemoCategoryById(id);
@@ -1204,9 +1057,11 @@ export async function moveAdminCategory(
     throw new Error('Parameter urutan kategori tidak valid.');
   }
 
-  const { admin, effectiveSuperAdmin } = resolveCategoryActor({
+  const useDemo = isDemoActive(demo || isDemo);
+  const { admin, effectiveSuperAdmin } = await resolveCategoryActor({
     actorUserId,
     isSuperAdmin,
+    useDemo,
   });
   if (admin && admin.role !== 'super_admin') {
     throw createRlsError(
@@ -1214,10 +1069,11 @@ export async function moveAdminCategory(
     );
   }
 
-  const targetVid =
-    String(villageId ?? '').trim() ||
-    findDemoCategoryById(cid)?.village_id ||
-    '';
+  let targetVid = String(villageId ?? '').trim();
+  if (!targetVid && useDemo) {
+    const { findDemoCategoryById } = await loadDemoData();
+    targetVid = findDemoCategoryById(cid)?.village_id || '';
+  }
 
   const current = await getAdminCategories(targetVid || null, {
     isDemo,
@@ -1258,9 +1114,11 @@ export async function deleteAdminCategory(
     throw new Error('ID kategori wajib diisi.');
   }
 
-  const { admin, effectiveSuperAdmin } = resolveCategoryActor({
+  const useDemo = isDemoActive(demo || isDemo);
+  const { admin, effectiveSuperAdmin } = await resolveCategoryActor({
     actorUserId,
     isSuperAdmin,
+    useDemo,
   });
   if (admin && admin.role !== 'super_admin') {
     throw createRlsError(
@@ -1268,7 +1126,8 @@ export async function deleteAdminCategory(
     );
   }
 
-  if (demo || isDemo || isDemoMode() || !supabase) {
+  if (useDemo) {
+    const { findDemoCategoryById, deleteDemoCategoryInStore } = await loadDemoData();
     const found = findDemoCategoryById(cid);
     if (!found) {
       throw createRlsError('Kategori tidak ditemukan atau akses ditolak.');
@@ -1280,7 +1139,7 @@ export async function deleteAdminCategory(
     }
     const checkVid = found.village_id || String(villageId ?? '').trim();
     if (checkVid) {
-      assertDemoVillageAccess(checkVid, actorUserId);
+      await assertDemoVillageAccess(checkVid, actorUserId);
     }
 
     deleteDemoCategoryInStore(cid);
@@ -1305,20 +1164,22 @@ export async function getAdminProducts(
   { isDemo = false, demo = false, actorUserId, isSuperAdmin = false } = {}
 ) {
   const vid = String(villageId ?? '').trim();
-  const resolvedUserId =
-    actorUserId !== undefined
-      ? String(actorUserId ?? '').trim()
-      : String(readDemoSession()?.user?.id ?? '').trim();
-  const admin = resolvedUserId ? getDemoAdminByUserId(resolvedUserId) : null;
-  const effectiveSuperAdmin = isSuperAdmin || admin?.role === 'super_admin';
+  const useDemo = isDemoActive(demo || isDemo);
+  const { effectiveSuperAdmin } = await resolveCategoryActor({
+    actorUserId,
+    isSuperAdmin,
+    useDemo,
+  });
 
   if (!vid && !effectiveSuperAdmin) return [];
 
-  if (demo || isDemo || isDemoMode() || !supabase) {
+  if (useDemo) {
+    const { getAllDemoAdminProducts, getDemoAdminProductsByVillageId } =
+      await loadDemoData();
     if (effectiveSuperAdmin && !vid) {
       return getAllDemoAdminProducts();
     }
-    assertDemoVillageAccess(vid, actorUserId);
+    await assertDemoVillageAccess(vid, actorUserId);
     return getDemoAdminProductsByVillageId(vid);
   }
 
@@ -1350,12 +1211,14 @@ export async function uploadProductImage(
     throw new Error('village_id wajib diisi untuk mengunggah foto.');
   }
 
+  const useDemo = isDemoActive(demo || isDemo);
   if (isMasterScope) {
-    const { admin, effectiveSuperAdmin } = resolveCategoryActor({
+    const { admin, effectiveSuperAdmin } = await resolveCategoryActor({
       actorUserId,
       isSuperAdmin,
+      useDemo,
     });
-    if ((admin && admin.role !== 'super_admin') || (isDemoActive(demo || isDemo) && !effectiveSuperAdmin)) {
+    if ((admin && admin.role !== 'super_admin') || (useDemo && !effectiveSuperAdmin)) {
       throw createRlsError(
         'Akses ditolak: hanya Super Admin yang dapat mengunggah foto Master Produk.'
       );
@@ -1371,11 +1234,12 @@ export async function uploadProductImage(
     ? buildMasterProductImagePath()
     : buildProductImagePath(vid);
 
-  if (isDemoActive(demo || isDemo)) {
+  if (useDemo) {
     if (!isMasterScope) {
-      assertDemoProductMutationAccess(vid, actorUserId);
+      await assertDemoProductMutationAccess(vid, actorUserId);
     }
-    assertDemoStorageAccess(objectPath, actorUserId);
+    await assertDemoStorageAccess(objectPath, actorUserId);
+    const { putDemoStorageObject } = await loadDemoData();
     putDemoStorageObject(objectPath, {
       bucket: PRODUCT_IMAGES_BUCKET,
       villageId: isMasterScope ? null : vid,
@@ -1474,16 +1338,18 @@ export async function deleteProductImage(
     return { deleted: false, objectPath: null, reason: 'external' };
   }
 
+  const useDemo = isDemoActive(demo || isDemo);
   if (isMasterStorageObjectPath(extracted)) {
     if (scope !== 'master') {
       // Foto master dipakai bersama oleh banyak KDKMP — village_admin tidak boleh menghapusnya
       return { deleted: false, objectPath: extracted, reason: 'master_shared' };
     }
-    const { admin, effectiveSuperAdmin } = resolveCategoryActor({
+    const { admin, effectiveSuperAdmin } = await resolveCategoryActor({
       actorUserId,
       isSuperAdmin,
+      useDemo,
     });
-    if ((admin && admin.role !== 'super_admin') || (isDemoActive(demo || isDemo) && !effectiveSuperAdmin)) {
+    if ((admin && admin.role !== 'super_admin') || (useDemo && !effectiveSuperAdmin)) {
       throw createRlsError(
         'Akses ditolak: hanya Super Admin yang dapat menghapus foto Master Produk.'
       );
@@ -1497,8 +1363,9 @@ export async function deleteProductImage(
     }
   }
 
-  if (demo || isDemo || isDemoMode() || !supabase) {
-    assertDemoStorageAccess(extracted, actorUserId);
+  if (useDemo) {
+    await assertDemoStorageAccess(extracted, actorUserId);
+    const { deleteDemoStorageObject } = await loadDemoData();
     const removed = deleteDemoStorageObject(extracted);
     return { deleted: removed, objectPath: extracted };
   }
@@ -1657,8 +1524,14 @@ export async function createAdminProduct(
     throw new Error('Harga coret harus lebih besar dari harga jual.');
   }
 
-  if (demo || isDemo || isDemoMode() || !supabase) {
-    assertDemoProductMutationAccess(vid, actorUserId);
+  if (isDemoActive(demo || isDemo)) {
+    await assertDemoProductMutationAccess(vid, actorUserId);
+    const {
+      findDemoCategoryById,
+      getDemoAdminProductsByVillageId,
+      syncDemoProductStockStatus,
+      setDemoAdminProductsByVillageId,
+    } = await loadDemoData();
 
     let categoryName = null;
     if (sanitized.category_id) {
@@ -1747,7 +1620,14 @@ export async function updateAdminProduct(
 
   const sanitized = validateAndSanitizeProductInput(patch, { isPartial: true });
 
-  if (demo || isDemo || isDemoMode() || !supabase) {
+  if (isDemoActive(demo || isDemo)) {
+    const {
+      findDemoProductById,
+      findDemoCategoryById,
+      syncDemoProductStockStatus,
+      getDemoAdminProductsByVillageId,
+      setDemoAdminProductsByVillageId,
+    } = await loadDemoData();
     const existing = findDemoProductById(pid);
     if (!existing) {
       throw createRlsError('Produk tidak ditemukan atau akses ditolak.');
@@ -1757,7 +1637,7 @@ export async function updateAdminProduct(
         'Akses ditolak: Anda hanya dapat mengelola data KDKMP milik sendiri.'
       );
     }
-    assertDemoProductMutationAccess(existing.village_id, actorUserId);
+    await assertDemoProductMutationAccess(existing.village_id, actorUserId);
 
     if (existing.master_product_id) {
       if (
@@ -1971,7 +1851,8 @@ export async function adjustProductStock(
 
   const { villageId, isDemo = false, demo = false, actorUserId } = opts;
 
-  if (demo || isDemo || isDemoMode() || !supabase) {
+  if (isDemoActive(demo || isDemo)) {
+    const { findDemoProductById, adjustDemoProductStock } = await loadDemoData();
     const existing = findDemoProductById(productId);
     if (!existing) {
       throw createRlsError('Produk tidak ditemukan atau akses ditolak.');
@@ -1981,7 +1862,7 @@ export async function adjustProductStock(
         'Akses ditolak: Anda hanya dapat mengelola data KDKMP milik sendiri.'
       );
     }
-    assertDemoProductMutationAccess(existing.village_id, actorUserId);
+    await assertDemoProductMutationAccess(existing.village_id, actorUserId);
 
     const res = adjustDemoProductStock(productId, parsedQty, note, {
       actorUserId,
@@ -2037,7 +1918,12 @@ export async function getProductStockMovements(
     isSuperAdmin = false,
   } = opts;
 
-  if (demo || isDemo || isDemoMode() || !supabase) {
+  if (isDemoActive(demo || isDemo)) {
+    const {
+      findDemoProductById,
+      getDemoAdminByUserId,
+      getDemoProductStockMovements,
+    } = await loadDemoData();
     const existing = findDemoProductById(pid);
     if (!existing) {
       throw createRlsError('Produk tidak ditemukan atau akses ditolak.');
@@ -2056,7 +1942,7 @@ export async function getProductStockMovements(
           'Akses ditolak: Anda hanya dapat melihat riwayat stok KDKMP milik sendiri.'
         );
       }
-      assertDemoVillageAccess(existing.village_id, actorUserId);
+      await assertDemoVillageAccess(existing.village_id, actorUserId);
     }
 
     return getDemoProductStockMovements(pid, parsedLimit);
@@ -2091,8 +1977,12 @@ export async function batchUpdateAdminProductPrices(
     }
   }
 
-  if (demo || isDemo || isDemoMode() || !supabase) {
-    assertDemoProductMutationAccess(vid, actorUserId);
+  if (isDemoActive(demo || isDemo)) {
+    await assertDemoProductMutationAccess(vid, actorUserId);
+    const {
+      getDemoAdminProductsByVillageId,
+      setDemoAdminProductsByVillageId,
+    } = await loadDemoData();
     const existing = getDemoAdminProductsByVillageId(vid);
     const byId = new Map(existing.map((p) => [p.id, p]));
 
@@ -2191,7 +2081,12 @@ export async function deleteAdminProduct(
     throw new Error('ID produk wajib diisi.');
   }
 
-  if (demo || isDemo || isDemoMode() || !supabase) {
+  if (isDemoActive(demo || isDemo)) {
+    const {
+      findDemoProductById,
+      getDemoAdminProductsByVillageId,
+      setDemoAdminProductsByVillageId,
+    } = await loadDemoData();
     const existing = findDemoProductById(pid);
     if (!existing) {
       throw createRlsError('Produk tidak ditemukan atau akses ditolak.');
@@ -2201,7 +2096,7 @@ export async function deleteAdminProduct(
         'Akses ditolak: Anda hanya dapat mengelola data KDKMP milik sendiri.'
       );
     }
-    assertDemoProductMutationAccess(existing.village_id, actorUserId);
+    await assertDemoProductMutationAccess(existing.village_id, actorUserId);
 
     const allInVillage = getDemoAdminProductsByVillageId(existing.village_id);
     setDemoAdminProductsByVillageId(
@@ -2399,7 +2294,8 @@ export async function getMasterProducts({
   demo = false,
 } = {}) {
   const onlyActive = Boolean(activeOnly);
-  if (demo || isDemo || isDemoMode() || !supabase) {
+  if (isDemoActive(demo || isDemo)) {
+    const { getDemoMasterProducts } = await loadDemoData();
     return getDemoMasterProducts({ activeOnly: onlyActive });
   }
 
@@ -2430,11 +2326,13 @@ export async function createMasterProduct(
   payload,
   { isDemo = false, demo = false, actorUserId, isSuperAdmin = false } = {}
 ) {
-  const { admin, effectiveSuperAdmin } = resolveCategoryActor({
+  const useDemo = isDemoActive(demo || isDemo);
+  const { admin, effectiveSuperAdmin } = await resolveCategoryActor({
     actorUserId,
     isSuperAdmin,
+    useDemo,
   });
-  if ((admin && admin.role !== 'super_admin') || (isDemoActive(demo || isDemo) && !effectiveSuperAdmin)) {
+  if ((admin && admin.role !== 'super_admin') || (useDemo && !effectiveSuperAdmin)) {
     throw createRlsError(
       'Akses ditolak: Hanya Super Admin yang dapat menambahkan Master Produk.'
     );
@@ -2451,7 +2349,8 @@ export async function createMasterProduct(
     throw new Error('Harga coret harus lebih besar dari harga jual.');
   }
 
-  if (demo || isDemo || isDemoMode() || !supabase) {
+  if (useDemo) {
+    const { createDemoMasterProduct } = await loadDemoData();
     const created = createDemoMasterProduct(sanitized, {
       actorUserId: actorUserId || SUPER_ADMIN_USER_ID,
     });
@@ -2500,11 +2399,13 @@ export async function updateMasterProduct(
     throw new Error('ID Master Produk wajib diisi.');
   }
 
-  const { admin, effectiveSuperAdmin } = resolveCategoryActor({
+  const useDemo = isDemoActive(demo || isDemo);
+  const { admin, effectiveSuperAdmin } = await resolveCategoryActor({
     actorUserId,
     isSuperAdmin,
+    useDemo,
   });
-  if ((admin && admin.role !== 'super_admin') || (isDemoActive(demo || isDemo) && !effectiveSuperAdmin)) {
+  if ((admin && admin.role !== 'super_admin') || (useDemo && !effectiveSuperAdmin)) {
     throw createRlsError(
       'Akses ditolak: Hanya Super Admin yang dapat mengubah Master Produk.'
     );
@@ -2514,7 +2415,9 @@ export async function updateMasterProduct(
     isPartial: true,
   });
 
-  if (demo || isDemo || isDemoMode() || !supabase) {
+  if (useDemo) {
+    const { findDemoMasterProductById, updateDemoMasterProduct } =
+      await loadDemoData();
     const existing = findDemoMasterProductById(mid);
     if (!existing) {
       throw createRlsError('Master Produk tidak ditemukan.');
@@ -2640,8 +2543,9 @@ export async function adoptMasterProduct(
   }
   const isFeatured = Boolean(payload.is_featured);
 
-  if (demo || isDemo || isDemoMode() || !supabase) {
-    assertDemoProductMutationAccess(vid, actorUserId);
+  if (isDemoActive(demo || isDemo)) {
+    await assertDemoProductMutationAccess(vid, actorUserId);
+    const { adoptDemoMasterProduct } = await loadDemoData();
     const adopted = adoptDemoMasterProduct({
       villageId: vid,
       masterProductId: mid,
@@ -2788,7 +2692,8 @@ export async function getAdminVillageSettings(
   if (!vid) return null;
 
   if (isDemoActive(demo || isDemo)) {
-    assertDemoVillageAccess(vid, actorUserId);
+    await assertDemoVillageAccess(vid, actorUserId);
+    const { getDemoVillageById } = await loadDemoData();
     const found = getDemoVillageById(vid);
     return normalizeAdminVillage(found);
   }
@@ -2823,7 +2728,8 @@ export async function uploadVillageLogo(
   const objectPath = buildProductImagePath(vid);
 
   if (isDemoActive(demo || isDemo)) {
-    assertDemoStorageAccess(objectPath, actorUserId);
+    await assertDemoStorageAccess(objectPath, actorUserId);
+    const { putDemoStorageObject } = await loadDemoData();
     putDemoStorageObject(objectPath, {
       bucket: PRODUCT_IMAGES_BUCKET,
       villageId: vid,
@@ -2913,7 +2819,12 @@ export async function updateAdminVillageSettings(
   const sanitized = validateAndSanitizeVillageSettings(payload);
 
   if (isDemoActive(demo || isDemo)) {
-    assertDemoVillageAccess(vid, actorUserId);
+    await assertDemoVillageAccess(vid, actorUserId);
+    const {
+      getDemoVillageById,
+      getDemoAdminByUserId,
+      updateDemoVillageById,
+    } = await loadDemoData();
     const existing = getDemoVillageById(vid);
     if (!existing) {
       throw createRlsError('Koperasi tidak ditemukan atau akses ditolak.');
@@ -3006,6 +2917,7 @@ export async function getAdminSubdistricts({ force = false, demo = false } = {})
     cacheKey,
     async () => {
       if (isDemoActive(demo)) {
+        const { getDemoSubdistricts } = await loadDemoData();
         return getDemoSubdistricts({ all: true });
       }
 
@@ -3057,8 +2969,9 @@ export async function createAdminSubdistrict(payload, { demo = false } = {}) {
   }
 
   if (isDemo) {
+    const { createDemoSubdistrict } = await loadDemoData();
     const res = createDemoSubdistrict({ ...payload, name, code, slug });
-    invalidateCache('subdistricts:');
+    invalidateSubdistrictCache();
     invalidateCache('admin:subdistricts:all');
     invalidateAdminProfileCache();
     return res;
@@ -3102,8 +3015,9 @@ export async function updateAdminSubdistrict(id, payload, { demo = false } = {})
   }
 
   if (isDemo) {
+    const { updateDemoSubdistrict } = await loadDemoData();
     const res = updateDemoSubdistrict(sid, payload);
-    invalidateCache('subdistricts:');
+    invalidateSubdistrictCache();
     invalidateCache('admin:subdistricts:all');
     invalidateAdminProfileCache();
     return res;
@@ -3236,6 +3150,7 @@ export async function getAdminVillages({ subdistrictId = '', force = false, demo
     cacheKey,
     async () => {
       if (isDemoActive(demo)) {
+        const { getDemoVillages } = await loadDemoData();
         return getDemoVillages({ all: true, subdistrictId });
       }
 
@@ -3324,10 +3239,10 @@ export async function getAdminVillages({ subdistrictId = '', force = false, demo
 export async function createAdminVillage(payload, { demo = false } = {}) {
   const isDemo = isDemoActive(demo);
   if (isDemo) {
+    const { createDemoVillage } = await loadDemoData();
     const res = createDemoVillage(payload);
-    invalidateCache('directory:');
+    invalidateVillageCatalogCache();
     invalidateCache('admin:villages:');
-    invalidateCache('catalog:');
     invalidateAdminProfileCache();
     return res;
   }
@@ -3395,10 +3310,10 @@ export async function updateAdminVillage(id, payload, { demo = false } = {}) {
   if (!vid) throw new Error('ID koperasi wajib.');
 
   if (isDemo) {
+    const { updateDemoVillage } = await loadDemoData();
     const res = updateDemoVillage(vid, payload);
-    invalidateCache('directory:');
+    invalidateVillageCatalogCache();
     invalidateCache('admin:villages:');
-    invalidateCache('catalog:');
     invalidateAdminProfileCache();
     return res;
   }
@@ -3463,10 +3378,10 @@ export async function updateAdminVillage(id, payload, { demo = false } = {}) {
 export async function toggleAdminVillageActive(id, isActive, { demo = false } = {}) {
   const isDemo = isDemoActive(demo);
   if (isDemo) {
+    const { toggleDemoVillageActive } = await loadDemoData();
     const res = toggleDemoVillageActive(id, isActive);
-    invalidateCache('directory:');
+    invalidateVillageCatalogCache();
     invalidateCache('admin:villages:');
-    invalidateCache('catalog:');
     invalidateAdminProfileCache();
     return res;
   }
@@ -3480,6 +3395,7 @@ export async function getAdminVillageAdmins({ force = false, demo = false } = {}
     cacheKey,
     async () => {
       if (isDemoActive(demo)) {
+        const { getDemoVillageAdmins } = await loadDemoData();
         return getDemoVillageAdmins();
       }
 
@@ -3510,6 +3426,7 @@ export async function assignVillageAdmin({
   }
 
   if (isDemo) {
+    const { assignDemoVillageAdmin } = await loadDemoData();
     const res = assignDemoVillageAdmin(normEmail, vid, {
       autoCreate,
       initialPassword,
@@ -3572,6 +3489,7 @@ export async function superAdminResetUserPassword({
   }
 
   if (isDemo) {
+    const { findDemoAdminUserById } = await loadDemoData();
     const user = findDemoAdminUserById(uid);
     if (!user) {
       const err = new Error('Pengguna tidak ditemukan.');
@@ -3605,6 +3523,7 @@ export async function revokeVillageAdmin(userId, { demo = false } = {}) {
   if (!uid) throw new Error('User ID wajib diisi.');
 
   if (isDemo) {
+    const { revokeDemoVillageAdmin } = await loadDemoData();
     const res = revokeDemoVillageAdmin(uid);
     invalidateCache('admin:village_admins:');
     invalidateAdminProfileCache(uid);
@@ -3632,7 +3551,8 @@ export async function getAdminProductUnits({
   isDemo = false,
   demo = false,
 } = {}) {
-  if (demo || isDemo || isDemoMode() || !supabase) {
+  if (isDemoActive(demo || isDemo)) {
+    const { getDemoProductUnits } = await loadDemoData();
     return getDemoProductUnits();
   }
 
@@ -3643,6 +3563,7 @@ export async function getAdminProductUnits({
     .order('name', { ascending: true });
 
   if (error) {
+    const { getDemoProductUnits } = await loadDemoData();
     return getDemoProductUnits();
   }
   return data ?? [];
@@ -3660,18 +3581,16 @@ export async function createAdminProductUnit(
     throw new Error('Nama satuan maksimal 30 karakter.');
   }
 
-  const resolvedUserId =
-    actorUserId !== undefined
-      ? String(actorUserId ?? '').trim()
-      : String(readDemoSession()?.user?.id ?? '').trim();
-  const admin = resolvedUserId ? getDemoAdminByUserId(resolvedUserId) : null;
+  const useDemo = isDemoActive(demo || isDemo);
+  const { admin } = await resolveCategoryActor({ actorUserId, useDemo });
   if (admin && admin.role !== 'super_admin') {
     throw createRlsError(
       'Hanya Super Admin yang dapat menambah satuan produk.'
     );
   }
 
-  if (demo || isDemo || isDemoMode() || !supabase) {
+  if (useDemo) {
+    const { createDemoProductUnit } = await loadDemoData();
     return createDemoProductUnit({ name: cleanName, sort_order });
   }
 
@@ -3708,18 +3627,16 @@ export async function updateAdminProductUnit(
     throw new Error('ID satuan wajib diisi.');
   }
 
-  const resolvedUserId =
-    actorUserId !== undefined
-      ? String(actorUserId ?? '').trim()
-      : String(readDemoSession()?.user?.id ?? '').trim();
-  const admin = resolvedUserId ? getDemoAdminByUserId(resolvedUserId) : null;
+  const useDemo = isDemoActive(demo || isDemo);
+  const { admin } = await resolveCategoryActor({ actorUserId, useDemo });
   if (admin && admin.role !== 'super_admin') {
     throw createRlsError(
       'Hanya Super Admin yang dapat mengubah satuan produk.'
     );
   }
 
-  if (demo || isDemo || isDemoMode() || !supabase) {
+  if (useDemo) {
+    const { updateDemoProductUnit } = await loadDemoData();
     return updateDemoProductUnit(uid, { name, sort_order });
   }
 
@@ -3760,18 +3677,16 @@ export async function deleteAdminProductUnit(
     throw new Error('ID satuan wajib diisi.');
   }
 
-  const resolvedUserId =
-    actorUserId !== undefined
-      ? String(actorUserId ?? '').trim()
-      : String(readDemoSession()?.user?.id ?? '').trim();
-  const admin = resolvedUserId ? getDemoAdminByUserId(resolvedUserId) : null;
+  const useDemo = isDemoActive(demo || isDemo);
+  const { admin } = await resolveCategoryActor({ actorUserId, useDemo });
   if (admin && admin.role !== 'super_admin') {
     throw createRlsError(
       'Hanya Super Admin yang dapat menghapus satuan produk.'
     );
   }
 
-  if (demo || isDemo || isDemoMode() || !supabase) {
+  if (useDemo) {
+    const { deleteDemoProductUnit } = await loadDemoData();
     return deleteDemoProductUnit(uid);
   }
 
@@ -3791,18 +3706,16 @@ export async function moveAdminProductUnit(
     throw new Error('Parameter urutan tidak valid.');
   }
 
-  const resolvedUserId =
-    actorUserId !== undefined
-      ? String(actorUserId ?? '').trim()
-      : String(readDemoSession()?.user?.id ?? '').trim();
-  const admin = resolvedUserId ? getDemoAdminByUserId(resolvedUserId) : null;
+  const useDemo = isDemoActive(demo || isDemo);
+  const { admin } = await resolveCategoryActor({ actorUserId, useDemo });
   if (admin && admin.role !== 'super_admin') {
     throw createRlsError(
       'Hanya Super Admin yang dapat mengubah urutan satuan produk.'
     );
   }
 
-  if (demo || isDemo || isDemoMode() || !supabase) {
+  if (useDemo) {
+    const { moveDemoProductUnit } = await loadDemoData();
     return moveDemoProductUnit(uid, dir);
   }
 
@@ -3833,74 +3746,12 @@ export async function moveAdminProductUnit(
   return getAdminProductUnits({ isDemo, demo });
 }
 
-export async function recordOrderLog(
-  {
-    villageId,
-    items,
-    itemsCount,
-    total,
-    deliveryMethod,
-    paymentMethod,
-  },
-  options = {}
-) {
-  const isDemo = options.isDemo ?? isDemoMode();
-  if (!villageId) return null;
-
-  const safeItems = Array.isArray(items)
-    ? items.map((it) => ({
-        product_id: String(it.product_id ?? it.productId ?? it.id ?? '').trim(),
-        qty: Math.max(1, Math.round(Number(it.qty) || 1)),
-        price: Math.max(0, Math.round(Number(it.price) || 0)),
-      }))
-    : [];
-
-  const safeCount = Math.min(100, Math.max(1, Number(itemsCount) || safeItems.length || 1));
-  const safeTotal = Math.max(0, Math.round(Number(total) || 0));
-  const safeDelivery = String(deliveryMethod || 'Diantar').trim();
-  const safePayment = String(paymentMethod || 'COD').trim();
-
-  if (isDemo) {
-    return recordDemoOrderLog({
-      villageId,
-      items: safeItems,
-      itemsCount: safeCount,
-      total: safeTotal,
-      deliveryMethod: safeDelivery,
-      paymentMethod: safePayment,
-    });
-  }
-
-  try {
-    const { data, error } = await supabase
-      .from('order_logs')
-      .insert({
-        village_id: villageId,
-        items: safeItems,
-        items_count: safeCount,
-        total: safeTotal,
-        delivery_method: safeDelivery,
-        payment_method: safePayment,
-      })
-      .select('id')
-      .single();
-
-    if (error) {
-      console.warn('Gagal mencatat statistik checkout:', error.message);
-      return null;
-    }
-    return data;
-  } catch (err) {
-    console.warn('Gagal mencatat statistik checkout:', err?.message || err);
-    return null;
-  }
-}
-
 export async function getVillageStats(villageId, days = 7, options = {}) {
-  const isDemo = options.isDemo ?? isDemoMode();
+  const isDemo = resolveOptionsDemo(options);
   const isSuperAdmin = Boolean(options.isSuperAdmin);
 
   if (isDemo) {
+    const { getDemoVillageStats } = await loadDemoData();
     return getDemoVillageStats(villageId, days, { isSuperAdmin });
   }
 
@@ -3920,97 +3771,6 @@ export async function getVillageStats(villageId, days = 7, options = {}) {
 // S14: CRUD TRANSAKSI / ORDERS API
 // -------------------------------------------------------------
 
-export async function createOrder(
-  {
-    villageId,
-    customerName,
-    customerPhone = '',
-    customerAddress = '',
-    deliveryMethod = 'Diantar',
-    paymentMethod = 'COD',
-    items = [],
-    itemsCount,
-    total,
-    note = '',
-    status = 'pending',
-  },
-  options = {}
-) {
-  const isDemo = options.isDemo ?? isDemoMode();
-  if (!villageId) return null;
-
-  const safeItems = Array.isArray(items)
-    ? items.map((it) => ({
-        product_id: String(it.product_id ?? it.productId ?? it.id ?? '').trim(),
-        name: String(it.name || 'Produk').trim(),
-        qty: Math.max(1, Math.round(Number(it.qty) || 1)),
-        price: Math.max(0, Math.round(Number(it.price) || 0)),
-        unit: String(it.unit || 'pcs').trim(),
-      }))
-    : [];
-
-  const safeTotal = total !== undefined
-    ? Math.max(0, Math.round(Number(total) || 0))
-    : safeItems.reduce((sum, it) => sum + it.qty * it.price, 0);
-
-  const totalQty = safeItems.reduce((sum, it) => sum + it.qty, 0);
-  const safeCount = Math.max(1, Math.round(Number(itemsCount) || totalQty || 1));
-  const safeDelivery = String(deliveryMethod || 'Diantar').trim();
-  const safePayment = String(paymentMethod || 'COD').trim();
-  const safeName = String(customerName || '').trim();
-  const safePhone = String(customerPhone || '').trim();
-  const safeAddress = String(customerAddress || '').trim();
-  const safeNote = String(note || '').trim();
-
-  if (isDemo) {
-    const created = createDemoOrder({
-      villageId,
-      customerName: safeName,
-      customerPhone: safePhone,
-      customerAddress: safeAddress,
-      deliveryMethod: safeDelivery,
-      paymentMethod: safePayment,
-      items: safeItems,
-      itemsCount: safeCount,
-      total: safeTotal,
-      note: safeNote,
-      status,
-    });
-    invalidateCache();
-    return created;
-  }
-
-  try {
-    const { data, error } = await supabase
-      .from('orders')
-      .insert({
-        village_id: villageId,
-        customer_name: safeName,
-        customer_phone: safePhone || null,
-        customer_address: safeAddress || null,
-        delivery_method: safeDelivery,
-        payment_method: safePayment,
-        items: safeItems,
-        items_count: safeCount,
-        total: safeTotal,
-        note: safeNote || null,
-        status: ORDER_STATUSES.includes(status) ? status : 'pending',
-      })
-      .select()
-      .single();
-
-    if (error) {
-      console.warn('Gagal menyimpan pesanan:', error.message);
-      return null;
-    }
-    invalidateCache();
-    return data;
-  } catch (err) {
-    console.warn('Gagal menyimpan pesanan:', err?.message || err);
-    return null;
-  }
-}
-
 export async function getAdminOrders(
   {
     villageId = null,
@@ -4022,11 +3782,12 @@ export async function getAdminOrders(
   } = {},
   options = {}
 ) {
-  const isDemo = options.isDemo ?? isDemoMode();
+  const isDemo = resolveOptionsDemo(options);
   const safePage = Math.max(1, Number(page) || 1);
   const safePageSize = Math.max(1, Math.min(100, Number(pageSize) || 10));
 
   if (isDemo) {
+    const { getDemoOrders } = await loadDemoData();
     const all = getDemoOrders({
       villageId,
       status,
@@ -4129,13 +3890,14 @@ export async function getAdminOrders(
 }
 
 export async function getAdminOrderById(orderId, options = {}) {
-  const isDemo = options.isDemo ?? isDemoMode();
+  const isDemo = resolveOptionsDemo(options);
   const isSuperAdmin = Boolean(options.isSuperAdmin);
   const villageId = options.villageId || null;
 
   if (!orderId) return null;
 
   if (isDemo) {
+    const { getDemoOrderById } = await loadDemoData();
     return getDemoOrderById(orderId, { isSuperAdmin, villageId });
   }
 
@@ -4162,10 +3924,11 @@ export async function updateAdminOrderStatus(
   status,
   options = {}
 ) {
-  const isDemo = options.isDemo ?? isDemoMode();
-  const { effectiveSuperAdmin: isSuperAdmin } = resolveCategoryActor({
+  const isDemo = resolveOptionsDemo(options);
+  const { effectiveSuperAdmin: isSuperAdmin } = await resolveCategoryActor({
     actorUserId: options.actorUserId,
     isSuperAdmin: Boolean(options.isSuperAdmin),
+    useDemo: isDemo,
   });
   const villageId = options.villageId || null;
 
@@ -4174,6 +3937,7 @@ export async function updateAdminOrderStatus(
   }
 
   if (isDemo) {
+    const { transitionDemoOrderStatus } = await loadDemoData();
     const updated = transitionDemoOrderStatus(orderId, status, {
       isSuperAdmin,
       villageId,
@@ -4212,10 +3976,11 @@ export async function createPosOrder(
   } = {},
   options = {}
 ) {
-  const isDemo = options.isDemo ?? isDemoMode();
-  const { effectiveSuperAdmin: isSuperAdmin } = resolveCategoryActor({
+  const isDemo = resolveOptionsDemo(options);
+  const { effectiveSuperAdmin: isSuperAdmin } = await resolveCategoryActor({
     actorUserId: options.actorUserId,
     isSuperAdmin: Boolean(options.isSuperAdmin),
+    useDemo: isDemo,
   });
 
   if (!villageId) {
@@ -4223,6 +3988,7 @@ export async function createPosOrder(
   }
 
   if (isDemo) {
+    const { createDemoPosOrder } = await loadDemoData();
     const created = createDemoPosOrder({
       villageId,
       items,
@@ -4267,9 +4033,10 @@ export async function createPosOrder(
 
 export async function getActiveCashShift(villageId, options = {}) {
   if (!villageId) return null;
-  const isDemo = options.isDemo ?? isDemoMode();
+  const isDemo = resolveOptionsDemo(options);
 
   if (isDemo) {
+    const { getDemoActiveCashShift } = await loadDemoData();
     return getDemoActiveCashShift(villageId);
   }
 
@@ -4293,14 +4060,16 @@ export async function listCashShifts(
   { villageId = null, isSuperAdmin = false, limit = 20 } = {},
   options = {}
 ) {
-  const isDemo = options.isDemo ?? isDemoMode();
-  const { effectiveSuperAdmin: effSuperAdmin } = resolveCategoryActor({
+  const isDemo = resolveOptionsDemo(options);
+  const { effectiveSuperAdmin: effSuperAdmin } = await resolveCategoryActor({
     actorUserId: options.actorUserId,
     isSuperAdmin: Boolean(isSuperAdmin),
+    useDemo: isDemo,
   });
   const safeLimit = Math.min(Math.max(Number(limit) || 20, 1), 100);
 
   if (isDemo) {
+    const { listDemoCashShifts } = await loadDemoData();
     return listDemoCashShifts({
       villageId,
       isSuperAdmin: effSuperAdmin,
@@ -4334,10 +4103,11 @@ export async function openCashShift(
   { villageId, openingCash = 0, note = '' } = {},
   options = {}
 ) {
-  const isDemo = options.isDemo ?? isDemoMode();
-  const { effectiveSuperAdmin: isSuperAdmin } = resolveCategoryActor({
+  const isDemo = resolveOptionsDemo(options);
+  const { effectiveSuperAdmin: isSuperAdmin } = await resolveCategoryActor({
     actorUserId: options.actorUserId,
     isSuperAdmin: Boolean(options.isSuperAdmin),
+    useDemo: isDemo,
   });
 
   if (!villageId) {
@@ -4345,6 +4115,7 @@ export async function openCashShift(
   }
 
   if (isDemo) {
+    const { openDemoCashShift } = await loadDemoData();
     const shift = openDemoCashShift({
       villageId,
       openingCash,
@@ -4374,10 +4145,11 @@ export async function addCashDrawerLog(
   { shiftId, type, amount, category = 'lainnya', note = '' } = {},
   options = {}
 ) {
-  const isDemo = options.isDemo ?? isDemoMode();
-  const { effectiveSuperAdmin: isSuperAdmin } = resolveCategoryActor({
+  const isDemo = resolveOptionsDemo(options);
+  const { effectiveSuperAdmin: isSuperAdmin } = await resolveCategoryActor({
     actorUserId: options.actorUserId,
     isSuperAdmin: Boolean(options.isSuperAdmin),
+    useDemo: isDemo,
   });
 
   if (!shiftId) {
@@ -4385,6 +4157,7 @@ export async function addCashDrawerLog(
   }
 
   if (isDemo) {
+    const { addDemoCashDrawerLog } = await loadDemoData();
     const log = addDemoCashDrawerLog({
       shiftId,
       type,
@@ -4419,13 +4192,15 @@ export async function getCashDrawerLogs(
   { shiftId = null, villageId = null, isSuperAdmin = false } = {},
   options = {}
 ) {
-  const isDemo = options.isDemo ?? isDemoMode();
-  const { effectiveSuperAdmin: effSuperAdmin } = resolveCategoryActor({
+  const isDemo = resolveOptionsDemo(options);
+  const { effectiveSuperAdmin: effSuperAdmin } = await resolveCategoryActor({
     actorUserId: options.actorUserId,
     isSuperAdmin: Boolean(isSuperAdmin),
+    useDemo: isDemo,
   });
 
   if (isDemo) {
+    const { getDemoCashDrawerLogs } = await loadDemoData();
     return getDemoCashDrawerLogs({
       shiftId,
       villageId,
@@ -4461,10 +4236,11 @@ export async function closeCashShift(
   { shiftId, actualCash, note = '' } = {},
   options = {}
 ) {
-  const isDemo = options.isDemo ?? isDemoMode();
-  const { effectiveSuperAdmin: isSuperAdmin } = resolveCategoryActor({
+  const isDemo = resolveOptionsDemo(options);
+  const { effectiveSuperAdmin: isSuperAdmin } = await resolveCategoryActor({
     actorUserId: options.actorUserId,
     isSuperAdmin: Boolean(options.isSuperAdmin),
+    useDemo: isDemo,
   });
 
   if (!shiftId) {
@@ -4472,6 +4248,7 @@ export async function closeCashShift(
   }
 
   if (isDemo) {
+    const { closeDemoCashShift } = await loadDemoData();
     const closed = closeDemoCashShift({
       shiftId,
       actualCash,
@@ -4503,10 +4280,11 @@ export async function updateAdminOrder(
   patch = {},
   options = {}
 ) {
-  const isDemo = options.isDemo ?? isDemoMode();
-  const { effectiveSuperAdmin: isSuperAdmin } = resolveCategoryActor({
+  const isDemo = resolveOptionsDemo(options);
+  const { effectiveSuperAdmin: isSuperAdmin } = await resolveCategoryActor({
     actorUserId: options.actorUserId,
     isSuperAdmin: Boolean(options.isSuperAdmin),
+    useDemo: isDemo,
   });
   const villageId = options.villageId || null;
 
@@ -4515,6 +4293,7 @@ export async function updateAdminOrder(
   }
 
   if (isDemo) {
+    const { updateDemoOrder } = await loadDemoData();
     const updated = updateDemoOrder(orderId, patch, {
       isSuperAdmin,
       villageId,
@@ -4542,10 +4321,11 @@ export async function deleteAdminOrder(
   orderId,
   options = {}
 ) {
-  const isDemo = options.isDemo ?? isDemoMode();
-  const { effectiveSuperAdmin: isSuperAdmin } = resolveCategoryActor({
+  const isDemo = resolveOptionsDemo(options);
+  const { effectiveSuperAdmin: isSuperAdmin } = await resolveCategoryActor({
     actorUserId: options.actorUserId,
     isSuperAdmin: Boolean(options.isSuperAdmin),
+    useDemo: isDemo,
   });
   const villageId = options.villageId || null;
 
@@ -4554,6 +4334,7 @@ export async function deleteAdminOrder(
   }
 
   if (isDemo) {
+    const { deleteDemoOrder } = await loadDemoData();
     const res = deleteDemoOrder(orderId, {
       isSuperAdmin,
       villageId,
@@ -4664,13 +4445,15 @@ export async function getAdminSuppliers(
   { villageId = null, isSuperAdmin = false, activeOnly = false } = {},
   options = {}
 ) {
-  const isDemo = options.isDemo ?? (isDemoMode() || !supabase);
-  const { effectiveSuperAdmin } = resolveCategoryActor({
+  const isDemo = resolveOptionsDemo(options);
+  const { effectiveSuperAdmin } = await resolveCategoryActor({
     actorUserId: options.actorUserId,
     isSuperAdmin: Boolean(isSuperAdmin),
+    useDemo: isDemo,
   });
 
   if (isDemo) {
+    const { listDemoSuppliers } = await loadDemoData();
     return listDemoSuppliers({
       villageId,
       isSuperAdmin: effectiveSuperAdmin,
@@ -4705,10 +4488,11 @@ export async function getAdminSuppliers(
 }
 
 export async function createAdminSupplier(villageId, payload = {}, options = {}) {
-  const isDemo = options.isDemo ?? (isDemoMode() || !supabase);
-  const { effectiveSuperAdmin } = resolveCategoryActor({
+  const isDemo = resolveOptionsDemo(options);
+  const { effectiveSuperAdmin } = await resolveCategoryActor({
     actorUserId: options.actorUserId,
     isSuperAdmin: Boolean(options.isSuperAdmin),
+    useDemo: isDemo,
   });
 
   if (effectiveSuperAdmin) {
@@ -4732,8 +4516,9 @@ export async function createAdminSupplier(villageId, payload = {}, options = {})
 
   if (isDemo) {
     if (options.actorUserId) {
-      assertDemoVillageAccess(villageId, options.actorUserId);
+      await assertDemoVillageAccess(villageId, options.actorUserId);
     }
+    const { createDemoSupplier } = await loadDemoData();
     const created = createDemoSupplier(villageId, {
       ...payload,
       name: cleanName,
@@ -4769,10 +4554,11 @@ export async function createAdminSupplier(villageId, payload = {}, options = {})
 }
 
 export async function updateAdminSupplier(supplierId, patch = {}, options = {}) {
-  const isDemo = options.isDemo ?? (isDemoMode() || !supabase);
-  const { effectiveSuperAdmin } = resolveCategoryActor({
+  const isDemo = resolveOptionsDemo(options);
+  const { effectiveSuperAdmin } = await resolveCategoryActor({
     actorUserId: options.actorUserId,
     isSuperAdmin: Boolean(options.isSuperAdmin),
+    useDemo: isDemo,
   });
 
   if (effectiveSuperAdmin) {
@@ -4790,6 +4576,7 @@ export async function updateAdminSupplier(supplierId, patch = {}, options = {}) 
   }
 
   if (isDemo) {
+    const { updateDemoSupplier } = await loadDemoData();
     const updated = updateDemoSupplier(supplierId, patch, {
       isSuperAdmin: effectiveSuperAdmin,
       villageId: options.villageId || null,
@@ -4831,10 +4618,11 @@ export async function updateAdminSupplier(supplierId, patch = {}, options = {}) 
 }
 
 export async function deleteAdminSupplier(supplierId, options = {}) {
-  const isDemo = options.isDemo ?? (isDemoMode() || !supabase);
-  const { effectiveSuperAdmin } = resolveCategoryActor({
+  const isDemo = resolveOptionsDemo(options);
+  const { effectiveSuperAdmin } = await resolveCategoryActor({
     actorUserId: options.actorUserId,
     isSuperAdmin: Boolean(options.isSuperAdmin),
+    useDemo: isDemo,
   });
 
   if (effectiveSuperAdmin) {
@@ -4845,6 +4633,7 @@ export async function deleteAdminSupplier(supplierId, options = {}) {
   }
 
   if (isDemo) {
+    const { deleteDemoSupplier } = await loadDemoData();
     const res = deleteDemoSupplier(supplierId, {
       isSuperAdmin: effectiveSuperAdmin,
       villageId: options.villageId || null,
@@ -4878,15 +4667,17 @@ export async function getAdminPurchaseOrders(
   } = {},
   options = {}
 ) {
-  const isDemo = options.isDemo ?? (isDemoMode() || !supabase);
+  const isDemo = resolveOptionsDemo(options);
   const safePage = Math.max(1, Number(page) || 1);
   const safePageSize = Math.max(1, Math.min(100, Number(pageSize) || 20));
-  const { effectiveSuperAdmin } = resolveCategoryActor({
+  const { effectiveSuperAdmin } = await resolveCategoryActor({
     actorUserId: options.actorUserId,
     isSuperAdmin: Boolean(isSuperAdmin),
+    useDemo: isDemo,
   });
 
   if (isDemo) {
+    const { listDemoPurchaseOrders } = await loadDemoData();
     const all = listDemoPurchaseOrders({
       villageId,
       isSuperAdmin: effectiveSuperAdmin,
@@ -4954,15 +4745,17 @@ export async function getAdminPurchaseOrders(
 }
 
 export async function getAdminPurchaseOrderById(poId, options = {}) {
-  const isDemo = options.isDemo ?? (isDemoMode() || !supabase);
-  const { effectiveSuperAdmin } = resolveCategoryActor({
+  const isDemo = resolveOptionsDemo(options);
+  const { effectiveSuperAdmin } = await resolveCategoryActor({
     actorUserId: options.actorUserId,
     isSuperAdmin: Boolean(options.isSuperAdmin),
+    useDemo: isDemo,
   });
 
   if (!poId) return null;
 
   if (isDemo) {
+    const { getDemoPurchaseOrderById } = await loadDemoData();
     return getDemoPurchaseOrderById(poId, {
       isSuperAdmin: effectiveSuperAdmin,
       villageId: options.villageId || null,
@@ -4986,10 +4779,11 @@ export async function getAdminPurchaseOrderById(poId, options = {}) {
 }
 
 export async function createAdminPurchaseOrder(villageId, payload = {}, options = {}) {
-  const isDemo = options.isDemo ?? (isDemoMode() || !supabase);
-  const { effectiveSuperAdmin, resolvedUserId } = resolveCategoryActor({
+  const isDemo = resolveOptionsDemo(options);
+  const { effectiveSuperAdmin, resolvedUserId } = await resolveCategoryActor({
     actorUserId: options.actorUserId,
     isSuperAdmin: Boolean(options.isSuperAdmin),
+    useDemo: isDemo,
   });
 
   if (effectiveSuperAdmin) {
@@ -5000,6 +4794,7 @@ export async function createAdminPurchaseOrder(villageId, payload = {}, options 
   }
 
   if (isDemo) {
+    const { createDemoPurchaseOrder } = await loadDemoData();
     const created = createDemoPurchaseOrder(villageId, payload, {
       isSuperAdmin: effectiveSuperAdmin,
       actorUserId: resolvedUserId || options.actorUserId || null,
@@ -5087,10 +4882,11 @@ export async function createAdminPurchaseOrder(villageId, payload = {}, options 
 }
 
 export async function updateAdminPurchaseOrder(poId, payload = {}, options = {}) {
-  const isDemo = options.isDemo ?? (isDemoMode() || !supabase);
-  const { effectiveSuperAdmin } = resolveCategoryActor({
+  const isDemo = resolveOptionsDemo(options);
+  const { effectiveSuperAdmin } = await resolveCategoryActor({
     actorUserId: options.actorUserId,
     isSuperAdmin: Boolean(options.isSuperAdmin),
+    useDemo: isDemo,
   });
 
   if (effectiveSuperAdmin) {
@@ -5101,6 +4897,7 @@ export async function updateAdminPurchaseOrder(poId, payload = {}, options = {})
   }
 
   if (isDemo) {
+    const { updateDemoPurchaseOrder } = await loadDemoData();
     const updated = updateDemoPurchaseOrder(poId, payload, {
       isSuperAdmin: effectiveSuperAdmin,
       villageId: options.villageId || null,
@@ -5173,10 +4970,11 @@ export async function updateAdminPurchaseOrder(poId, payload = {}, options = {})
 }
 
 export async function cancelAdminPurchaseOrder(poId, options = {}) {
-  const isDemo = options.isDemo ?? (isDemoMode() || !supabase);
-  const { effectiveSuperAdmin } = resolveCategoryActor({
+  const isDemo = resolveOptionsDemo(options);
+  const { effectiveSuperAdmin } = await resolveCategoryActor({
     actorUserId: options.actorUserId,
     isSuperAdmin: Boolean(options.isSuperAdmin),
+    useDemo: isDemo,
   });
 
   if (effectiveSuperAdmin) {
@@ -5187,6 +4985,7 @@ export async function cancelAdminPurchaseOrder(poId, options = {}) {
   }
 
   if (isDemo) {
+    const { cancelDemoPurchaseOrder } = await loadDemoData();
     const cancelled = cancelDemoPurchaseOrder(poId, {
       isSuperAdmin: effectiveSuperAdmin,
       villageId: options.villageId || null,
@@ -5199,10 +4998,11 @@ export async function cancelAdminPurchaseOrder(poId, options = {}) {
 }
 
 export async function deleteAdminPurchaseOrder(poId, options = {}) {
-  const isDemo = options.isDemo ?? (isDemoMode() || !supabase);
-  const { effectiveSuperAdmin } = resolveCategoryActor({
+  const isDemo = resolveOptionsDemo(options);
+  const { effectiveSuperAdmin } = await resolveCategoryActor({
     actorUserId: options.actorUserId,
     isSuperAdmin: Boolean(options.isSuperAdmin),
+    useDemo: isDemo,
   });
 
   if (effectiveSuperAdmin) {
@@ -5213,6 +5013,7 @@ export async function deleteAdminPurchaseOrder(poId, options = {}) {
   }
 
   if (isDemo) {
+    const { deleteDemoPurchaseOrder } = await loadDemoData();
     const res = deleteDemoPurchaseOrder(poId, {
       isSuperAdmin: effectiveSuperAdmin,
       villageId: options.villageId || null,
@@ -5240,10 +5041,11 @@ export async function receivePurchaseOrder(
   { purchaseDate = null, note = null } = {},
   options = {}
 ) {
-  const isDemo = options.isDemo ?? (isDemoMode() || !supabase);
-  const { effectiveSuperAdmin, resolvedUserId } = resolveCategoryActor({
+  const isDemo = resolveOptionsDemo(options);
+  const { effectiveSuperAdmin, resolvedUserId } = await resolveCategoryActor({
     actorUserId: options.actorUserId,
     isSuperAdmin: Boolean(options.isSuperAdmin),
+    useDemo: isDemo,
   });
 
   if (effectiveSuperAdmin) {
@@ -5254,6 +5056,7 @@ export async function receivePurchaseOrder(
   }
 
   if (isDemo) {
+    const { receiveDemoPurchaseOrder } = await loadDemoData();
     const received = receiveDemoPurchaseOrder(poId, items, {
       purchaseDate,
       note,
@@ -5298,10 +5101,11 @@ export async function createDirectPurchase(
   { supplierId = null, purchaseDate = null, items = [], note = null } = {},
   options = {}
 ) {
-  const isDemo = options.isDemo ?? (isDemoMode() || !supabase);
-  const { effectiveSuperAdmin, resolvedUserId } = resolveCategoryActor({
+  const isDemo = resolveOptionsDemo(options);
+  const { effectiveSuperAdmin, resolvedUserId } = await resolveCategoryActor({
     actorUserId: options.actorUserId,
     isSuperAdmin: Boolean(options.isSuperAdmin),
+    useDemo: isDemo,
   });
 
   if (effectiveSuperAdmin) {
@@ -5312,6 +5116,7 @@ export async function createDirectPurchase(
   }
 
   if (isDemo) {
+    const { createDemoDirectPurchase } = await loadDemoData();
     const created = createDemoDirectPurchase(
       villageId,
       { supplierId, purchaseDate, items, note },
@@ -5349,10 +5154,11 @@ export async function createDirectPurchase(
 }
 
 export async function returnPurchaseOrderItems(poId, items = [], reason = '', options = {}) {
-  const isDemo = options.isDemo ?? (isDemoMode() || !supabase);
-  const { effectiveSuperAdmin, resolvedUserId } = resolveCategoryActor({
+  const isDemo = resolveOptionsDemo(options);
+  const { effectiveSuperAdmin, resolvedUserId } = await resolveCategoryActor({
     actorUserId: options.actorUserId,
     isSuperAdmin: Boolean(options.isSuperAdmin),
+    useDemo: isDemo,
   });
 
   if (effectiveSuperAdmin) {
@@ -5363,6 +5169,7 @@ export async function returnPurchaseOrderItems(poId, items = [], reason = '', op
   }
 
   if (isDemo) {
+    const { returnDemoPurchaseOrderItems } = await loadDemoData();
     const updated = returnDemoPurchaseOrderItems(poId, items, reason, {
       isSuperAdmin: effectiveSuperAdmin,
       villageId: options.villageId || null,
@@ -5397,10 +5204,11 @@ export async function returnPurchaseOrderItems(poId, items = [], reason = '', op
 }
 
 export async function recordPoPayment(poId, amount, note = '', options = {}) {
-  const isDemo = options.isDemo ?? (isDemoMode() || !supabase);
-  const { effectiveSuperAdmin } = resolveCategoryActor({
+  const isDemo = resolveOptionsDemo(options);
+  const { effectiveSuperAdmin } = await resolveCategoryActor({
     actorUserId: options.actorUserId,
     isSuperAdmin: Boolean(options.isSuperAdmin),
+    useDemo: isDemo,
   });
 
   if (effectiveSuperAdmin) {
@@ -5411,6 +5219,7 @@ export async function recordPoPayment(poId, amount, note = '', options = {}) {
   }
 
   if (isDemo) {
+    const { recordDemoPoPayment } = await loadDemoData();
     const updated = recordDemoPoPayment(poId, amount, note, {
       isSuperAdmin: effectiveSuperAdmin,
       villageId: options.villageId || null,
@@ -5559,15 +5368,17 @@ export async function getAdminStockOpnames(
   } = {},
   options = {}
 ) {
-  const isDemo = options.isDemo ?? (isDemoMode() || !supabase);
+  const isDemo = resolveOptionsDemo(options);
   const safePage = Math.max(1, Number(page) || 1);
   const safePageSize = Math.max(1, Math.min(100, Number(pageSize) || 20));
-  const { effectiveSuperAdmin } = resolveCategoryActor({
+  const { effectiveSuperAdmin } = await resolveCategoryActor({
     actorUserId: options.actorUserId,
     isSuperAdmin: Boolean(isSuperAdmin),
+    useDemo: isDemo,
   });
 
   if (isDemo) {
+    const { listDemoStockOpnames } = await loadDemoData();
     const all = listDemoStockOpnames({
       villageId,
       isSuperAdmin: effectiveSuperAdmin,
@@ -5628,15 +5439,17 @@ export async function getAdminStockOpnames(
 }
 
 export async function getAdminStockOpnameById(opnameId, options = {}) {
-  const isDemo = options.isDemo ?? (isDemoMode() || !supabase);
-  const { effectiveSuperAdmin } = resolveCategoryActor({
+  const isDemo = resolveOptionsDemo(options);
+  const { effectiveSuperAdmin } = await resolveCategoryActor({
     actorUserId: options.actorUserId,
     isSuperAdmin: Boolean(options.isSuperAdmin),
+    useDemo: isDemo,
   });
 
   if (!opnameId) return null;
 
   if (isDemo) {
+    const { getDemoStockOpnameById } = await loadDemoData();
     const found = getDemoStockOpnameById(opnameId, {
       isSuperAdmin: effectiveSuperAdmin,
       villageId: options.villageId || null,
@@ -5665,10 +5478,11 @@ export async function createStockOpnameSession(
   { scopeType = 'all', categoryId = null, productIds = null, note = null } = {},
   options = {}
 ) {
-  const isDemo = options.isDemo ?? (isDemoMode() || !supabase);
-  const { effectiveSuperAdmin, resolvedUserId } = resolveCategoryActor({
+  const isDemo = resolveOptionsDemo(options);
+  const { effectiveSuperAdmin, resolvedUserId } = await resolveCategoryActor({
     actorUserId: options.actorUserId,
     isSuperAdmin: Boolean(options.isSuperAdmin),
+    useDemo: isDemo,
   });
 
   if (effectiveSuperAdmin) {
@@ -5681,8 +5495,9 @@ export async function createStockOpnameSession(
   if (isDemo) {
     const actor = resolvedUserId || options.actorUserId;
     if (actor) {
-      assertDemoVillageAccess(villageId, actor);
+      await assertDemoVillageAccess(villageId, actor);
     }
+    const { createDemoStockOpnameSession } = await loadDemoData();
     const created = createDemoStockOpnameSession(
       { villageId, scopeType, categoryId, productIds, note },
       {
@@ -5716,10 +5531,11 @@ export async function createStockOpnameSession(
 }
 
 export async function saveOpnameCounts(opnameId, items = [], options = {}) {
-  const isDemo = options.isDemo ?? (isDemoMode() || !supabase);
-  const { effectiveSuperAdmin } = resolveCategoryActor({
+  const isDemo = resolveOptionsDemo(options);
+  const { effectiveSuperAdmin } = await resolveCategoryActor({
     actorUserId: options.actorUserId,
     isSuperAdmin: Boolean(options.isSuperAdmin),
+    useDemo: isDemo,
   });
 
   if (effectiveSuperAdmin) {
@@ -5745,6 +5561,7 @@ export async function saveOpnameCounts(opnameId, items = [], options = {}) {
   });
 
   if (isDemo) {
+    const { saveDemoOpnameCounts } = await loadDemoData();
     const updated = saveDemoOpnameCounts(opnameId, cleanItems, {
       isSuperAdmin: effectiveSuperAdmin,
       villageId: options.villageId || null,
@@ -5767,10 +5584,11 @@ export async function saveOpnameCounts(opnameId, items = [], options = {}) {
 }
 
 export async function finalizeStockOpname(opnameId, options = {}) {
-  const isDemo = options.isDemo ?? (isDemoMode() || !supabase);
-  const { effectiveSuperAdmin, resolvedUserId } = resolveCategoryActor({
+  const isDemo = resolveOptionsDemo(options);
+  const { effectiveSuperAdmin, resolvedUserId } = await resolveCategoryActor({
     actorUserId: options.actorUserId,
     isSuperAdmin: Boolean(options.isSuperAdmin),
+    useDemo: isDemo,
   });
 
   if (effectiveSuperAdmin) {
@@ -5781,6 +5599,7 @@ export async function finalizeStockOpname(opnameId, options = {}) {
   }
 
   if (isDemo) {
+    const { finalizeDemoStockOpname } = await loadDemoData();
     const finalized = finalizeDemoStockOpname(opnameId, {
       isSuperAdmin: effectiveSuperAdmin,
       villageId: options.villageId || null,
@@ -5805,10 +5624,11 @@ export async function finalizeStockOpname(opnameId, options = {}) {
 }
 
 export async function cancelStockOpnameSession(opnameId, options = {}) {
-  const isDemo = options.isDemo ?? (isDemoMode() || !supabase);
-  const { effectiveSuperAdmin } = resolveCategoryActor({
+  const isDemo = resolveOptionsDemo(options);
+  const { effectiveSuperAdmin } = await resolveCategoryActor({
     actorUserId: options.actorUserId,
     isSuperAdmin: Boolean(options.isSuperAdmin),
+    useDemo: isDemo,
   });
 
   if (effectiveSuperAdmin) {
@@ -5819,6 +5639,7 @@ export async function cancelStockOpnameSession(opnameId, options = {}) {
   }
 
   if (isDemo) {
+    const { cancelDemoStockOpnameSession } = await loadDemoData();
     const cancelled = cancelDemoStockOpnameSession(opnameId, {
       isSuperAdmin: effectiveSuperAdmin,
       villageId: options.villageId || null,
@@ -5845,10 +5666,11 @@ export async function cancelStockOpnameSession(opnameId, options = {}) {
 }
 
 export async function deleteStockOpnameSession(opnameId, options = {}) {
-  const isDemo = options.isDemo ?? (isDemoMode() || !supabase);
-  const { effectiveSuperAdmin } = resolveCategoryActor({
+  const isDemo = resolveOptionsDemo(options);
+  const { effectiveSuperAdmin } = await resolveCategoryActor({
     actorUserId: options.actorUserId,
     isSuperAdmin: Boolean(options.isSuperAdmin),
+    useDemo: isDemo,
   });
 
   if (effectiveSuperAdmin) {
@@ -5859,6 +5681,7 @@ export async function deleteStockOpnameSession(opnameId, options = {}) {
   }
 
   if (isDemo) {
+    const { deleteDemoStockOpnameSession } = await loadDemoData();
     const res = deleteDemoStockOpnameSession(opnameId, {
       isSuperAdmin: effectiveSuperAdmin,
       villageId: options.villageId || null,
@@ -5922,7 +5745,7 @@ export async function getOperationalReport(
   } = {},
   options = {}
 ) {
-  const isDemo = options.isDemo ?? (isDemoMode() || !supabase);
+  const isDemo = resolveOptionsDemo(options);
   const rawVillage = villageId ? String(villageId).trim() : '';
   const targetVillage = rawVillage && rawVillage !== 'all' ? rawVillage : null;
 
@@ -5942,18 +5765,20 @@ export async function getOperationalReport(
     throw new Error('Tanggal awal tidak boleh melebihi tanggal akhir.');
   }
 
-  const { effectiveSuperAdmin } = resolveCategoryActor({
+  const { effectiveSuperAdmin } = await resolveCategoryActor({
     actorUserId: options.actorUserId,
     isSuperAdmin: Boolean(isSuperAdmin || options.isSuperAdmin),
+    useDemo: isDemo,
   });
 
   if (isDemo) {
     if (targetVillage) {
-      assertDemoVillageAccess(targetVillage, options.actorUserId);
+      await assertDemoVillageAccess(targetVillage, options.actorUserId);
     } else if (!effectiveSuperAdmin) {
       throw createRlsError('Akses ditolak. Rekap seluruh koperasi hanya untuk super admin.');
     }
 
+    const { getDemoOperationalReport } = await loadDemoData();
     return getDemoOperationalReport({
       villageId: targetVillage,
       from: resolvedFrom,
@@ -5980,13 +5805,15 @@ export async function getOperationalReport(
 
 export {
   invalidateCache,
-  getDemoStorageObject,
-  listDemoStorageObjects,
-  resetDemoAdminData,
-  resetDemoOrders,
-  resetDemoCashShifts,
-  resetDemoSuppliersAndPOs,
-  resetDemoStockOpnames,
+  isDemoActive,
+  getSubdistricts,
+  getVillageDirectory,
+  getVillageCatalog,
+  recordOrderLog,
+  createOrder,
+  invalidateVillageCatalogCache,
+  invalidateSubdistrictCache,
+  invalidatePublicCache,
   ORDER_STATUSES,
 };
 

@@ -4,10 +4,12 @@ import { buildOrderMessage, buildWaUrl } from '../../lib/whatsapp';
 import {
   getAdminOrders,
   getVillageStats,
+} from '../../lib/api';
+import {
   recordOrderLog,
   createOrder,
-  resetDemoAdminData,
-} from '../../lib/api';
+} from '../../lib/publicApi';
+import { resetDemoAdminData } from '../../lib/demoData';
 import {
   BUYER_STORAGE_KEY,
   readBuyerFromStorage,

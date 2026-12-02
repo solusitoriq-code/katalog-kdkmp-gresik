@@ -15,7 +15,7 @@ Aturan eksekusi di setiap sesi baru:
 | Sesi | Fokus | Status | Prasyarat | Output Utama |
 |---|---|---|---|---|
 | `OPT-01` | Fix bug `DELETE` cascade DB (`0019`) + Cache Auth/Profile & payload Opname | `DONE` | — | Migrasi `0019`, update `api.js` & `AuthContext.jsx` |
-| `OPT-02` | Dynamic import `demoData.js` (`229,5 KB`) & pisah API Publik vs Admin | `TODO` | `OPT-01` selesai | `src/lib/publicApi.js`, chunk publik jauh lebih kecil |
+| `OPT-02` | Dynamic import `demoData.js` (`229,5 KB`) & pisah API Publik vs Admin | `DONE` | `OPT-01` selesai | `src/lib/publicApi.js`, chunk publik jauh lebih kecil |
 | `OPT-03` | Optimasi chunk katalog, cache header `public/_headers`, & `sitemap.xml` | `TODO` | `OPT-02` selesai | `public/_headers`, lazy `CheckoutSheet`, `dist/sitemap.xml` |
 
 ---
@@ -52,12 +52,12 @@ Aturan eksekusi di setiap sesi baru:
 
 ### Sesi `OPT-02` — Dynamic Import `demoData.js` & Pemisahan API Publik vs Admin
 **Scope file:** `src/lib/publicApi.js`, `src/lib/demoConstants.js` (jika perlu konstanta ringan tanpa data), `src/lib/api.js`, `src/pages/HomePage.jsx`, `src/pages/SubdistrictPage.jsx`, `src/pages/VillageCatalogPage.jsx`, `src/features/checkout/CheckoutSheet.jsx`, `src/features/checkout/checkoutSubmit.js`, test terkait.
-- [ ] Pastikan `isDemoActive()` / `isDemoMode()` di jalur publik & admin memuat `demoData.js` via `await import('./demoData')` secara dinamis, bukan static `import { ... } from './demoData'` di top-level.
-- [ ] Pisahkan konstanta ringan (`SUPER_ADMIN_USER_ID`, `ORDER_STATUSES`) bila masih dibutuhkan secara sinkron tanpa menarik 229,5 KB fixture simulasi.
-- [ ] Buat `src/lib/publicApi.js` berisi `getSubdistricts`, `getVillageDirectory`, `getVillageCatalog`, `recordOrderLog`, `createOrder` (+ invalidasi cache terkait) yang bebas dari kode admin (POS, PO, Stock Opname, Reports, Master Products, `image.js`).
-- [ ] Arahkan `HomePage.jsx`, `SubdistrictPage.jsx`, `VillageCatalogPage.jsx`, dan komponen checkout publik untuk meng-import dari `src/lib/publicApi.js`; pertahankan re-export di `src/lib/api.js` agar impor admin & test eksisting tidak pecah.
-- [ ] Verifikasi hasil `npm run build`: cek ukuran chunk publik di `dist/assets/` dan pastikan string fixture demo (`KDKMP Desa Golokan`) **tidak** masuk ke chunk utama publik maupun `AdminApp`.
-- [ ] Jalankan `npm run lint`, `npm test`, `npm run build`, dan audit R4.
+- [x] Pastikan `isDemoActive()` / `isDemoMode()` di jalur publik & admin memuat `demoData.js` via `await import('./demoData')` secara dinamis, bukan static `import { ... } from './demoData'` di top-level.
+- [x] Pisahkan konstanta ringan (`SUPER_ADMIN_USER_ID`, `ORDER_STATUSES`) bila masih dibutuhkan secara sinkron tanpa menarik 229,5 KB fixture simulasi.
+- [x] Buat `src/lib/publicApi.js` berisi `getSubdistricts`, `getVillageDirectory`, `getVillageCatalog`, `recordOrderLog`, `createOrder` (+ invalidasi cache terkait) yang bebas dari kode admin (POS, PO, Stock Opname, Reports, Master Products, `image.js`).
+- [x] Arahkan `HomePage.jsx`, `SubdistrictPage.jsx`, `VillageCatalogPage.jsx`, dan komponen checkout publik untuk meng-import dari `src/lib/publicApi.js`; pertahankan re-export di `src/lib/api.js` agar impor admin & test eksisting tidak pecah.
+- [x] Verifikasi hasil `npm run build`: cek ukuran chunk publik di `dist/assets/` dan pastikan string fixture demo (`KDKMP Desa Golokan`) **tidak** masuk ke chunk utama publik maupun `AdminApp`.
+- [x] Jalankan `npm run lint`, `npm test`, `npm run build`, dan audit R4.
 
 ---
 
@@ -91,3 +91,9 @@ Copy-paste salah satu prompt singkat berikut di chat baru secara berurutan:
   - `src/lib/api.js`: `deleteStockOpnameSession` memanggil RPC `delete_stock_opname_session` (fallback aman hanya jika `PGRST202`/`42883`, demo tetap utuh); `getAdminProfile` memakai cache TTL (`DEFAULT_TTL_MS`) + *in-flight deduplication* + `invalidateAdminProfileCache` di auth/profil/wilayah; `getAdminStockOpnames` pakai `OPNAME_LIST_LIVE_SELECT` tanpa join `stock_opname_items`; `onAdminAuthStateChange` meneruskan `(session, event)`.
   - `src/admin/AuthContext.jsx`: tambah `createAuthProfileCoordinator` & `subscribeAuthSession` untuk mencegah `getAdminProfile` ganda pada mount (`getAdminSession` + `INITIAL_SESSION`) dan `TOKEN_REFRESHED` saat `user.id` sama.
   - Verifikasi: `npm run lint` (0 error), `npm test` (`17` file / `203` test), `npm run build` (`index-IOeoaiKJ.js` `89,83 kB` gzip, `storeHours-BsNBuxJ9.js` `111,44 kB` gzip, `AdminApp-Di5eZml_.js` `97,16 kB` gzip), audit R4 (0 temuan produksi). Catatan: migrasi `0019` belum dijalankan ke Supabase live; siap lanjut `OPT-02`.
+- **Selesai `OPT-02` · 2026-12-02:**
+  - `src/lib/demoConstants.js` & `src/lib/demoData.js`: pisahkan konstanta ringan (`SUPER_ADMIN_USER_ID`, `ORDER_STATUSES`, `DEMO_SESSION_KEY`, `readDemoSession`) tanpa menarik data simulasi.
+  - `src/lib/publicApi.js` & halaman/checkout publik (`HomePage.jsx`, `SubdistrictPage.jsx`, `VillageCatalogPage.jsx`, `checkoutSubmit.js`): pisahkan `getSubdistricts`, `getVillageDirectory`, `getVillageCatalog`, `recordOrderLog`, `createOrder` (+ `invalidateVillageCatalogCache`/`invalidateSubdistrictCache`/`invalidatePublicCache`) bebas kode admin/`image.js`; muat `demoData.js` via `await import('./demoData')` saat `isDemoActive()` `true`.
+  - `src/lib/api.js` & test (`dataLayer.test.js`, `checkout.test.jsx`, `admin.test.jsx`): hapus static import/export `demoData.js` (dynamic `loadDemoData()` hanya di branch demo/DEV fallback), pertahankan re-export fungsi publik + konstanta di `api.js`, arahkan helper test `resetDemo*`/`getDemoStorageObject` langsung ke `demoData.js`, dan tambah test `OPT-02`.
+  - Perbandingan chunk gzip (sebelum vs sesudah): `storeHours-*.js` turun `111,44 kB` → `61,95 kB` (`-49,49 kB` / `-44,4%`), `index-*.js` `89,84 kB` → `89,88 kB`, `VillageCatalogPage-*.js` `10,02 kB` → `10,02 kB`, `AdminApp-*.js` `97,16 kB` → `116,06 kB` (`api.js` pindah dari shared chunk ke admin), dan `demoData-BuvQFCCp.js` terpisah menjadi chunk lazy `28,87 kB` gzip (`0` fixture `demoData` di chunk publik maupun `AdminApp`, hanya placeholder input form di admin).
+  - Verifikasi: `npm run lint` (0 error), `npm test` (`17` file / `205` test), `npm run build` (`374` HTML prerender), audit R4 (`0` temuan produksi). Siap lanjut `OPT-03`.

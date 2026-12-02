@@ -100,8 +100,6 @@ import {
   slugify,
   getVillageCatalog,
   getVillageDirectory,
-  getDemoStorageObject,
-  resetDemoAdminData,
   PRODUCT_UNITS,
   SUPER_ADMIN_USER_ID,
   getAdminProductUnits,
@@ -125,8 +123,6 @@ import {
   updateAdminOrder,
   deleteAdminOrder,
   ORDER_STATUSES,
-  resetDemoOrders,
-  resetDemoCashShifts,
   getAdminSuppliers,
   createAdminSupplier,
   updateAdminSupplier,
@@ -141,7 +137,6 @@ import {
   createDirectPurchase,
   returnPurchaseOrderItems,
   recordPoPayment,
-  resetDemoSuppliersAndPOs,
   getAdminStockOpnames,
   getAdminStockOpnameById,
   createStockOpnameSession,
@@ -149,13 +144,18 @@ import {
   finalizeStockOpname,
   cancelStockOpnameSession,
   deleteStockOpnameSession,
-  resetDemoStockOpnames,
   getOperationalReport,
 } from '../lib/api';
 import {
   DEMO_VILLAGE_DIRECTORY,
   getAllDemoCategories,
   getDemoAdminProductsByVillageId,
+  getDemoStorageObject,
+  resetDemoAdminData,
+  resetDemoOrders,
+  resetDemoCashShifts,
+  resetDemoSuppliersAndPOs,
+  resetDemoStockOpnames,
 } from '../lib/demoData';
 import { formatDigitsInput, parseFormattedInt } from '../lib/format';
 import {

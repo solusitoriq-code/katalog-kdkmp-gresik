@@ -8,7 +8,7 @@ import {
   VillageGridSkeleton,
   DirectorySearchInput,
 } from '../features/directory';
-import { getSubdistricts, getVillageDirectory } from '../lib/api';
+import { getSubdistricts, getVillageDirectory } from '../lib/publicApi';
 import { useQuery } from '../lib/hooks/useQuery';
 import { useDebouncedValue } from '../lib/hooks/useDebouncedValue';
 import { matchesTextFields } from '../lib/search';

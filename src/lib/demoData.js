@@ -1,5 +1,6 @@
 import { isReservedSlug } from '../config/reservedSlugs';
 import { isValidPhone, normalizePhone } from './whatsapp';
+import { SUPER_ADMIN_USER_ID, ORDER_STATUSES } from './demoConstants';
 import {
   computeMovingAverageCost,
   computePoDueDate,
@@ -8,6 +9,8 @@ import {
   isLowStock,
   shiftIsoDate,
 } from './inventory';
+
+export { SUPER_ADMIN_USER_ID, ORDER_STATUSES };
 
 // Struktur data demo sama persis dengan output view v_village_directory dan RPC get_village_catalog di 0003_api.sql
 
@@ -34,8 +37,6 @@ export const INITIAL_SUBDISTRICTS = [
 
 export const SIDAYU_SUBDISTRICT = INITIAL_SUBDISTRICTS[8];
 export const BUNGAH_SUBDISTRICT = INITIAL_SUBDISTRICTS[11];
-
-export const SUPER_ADMIN_USER_ID = '00000000-0000-4000-9000-000000000001';
 
 export const INITIAL_DEMO_PRODUCT_UNITS = [
   { id: 'unit-1', name: 'kg', sort_order: 1, created_at: '2026-11-09T00:00:00Z' },
@@ -2779,7 +2780,6 @@ export function getDemoVillageStats(
 // -------------------------------------------------------------
 
 export const DEMO_ORDERS_KEY = 'kdkmp:demo_orders';
-export const ORDER_STATUSES = ['pending', 'processing', 'completed', 'cancelled'];
 
 export function generateInitialDemoOrders(baseDate = new Date()) {
   const nowMs = baseDate.getTime();

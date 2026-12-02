@@ -174,6 +174,11 @@ Status: `TODO` · `WIP` · `DONE` · `BLOCKED` · `SKIP`
 - `src/lib/api.js` & `src/admin/AuthContext.jsx`: `deleteStockOpnameSession` memakai RPC `delete_stock_opname_session`; `getAdminProfile` memakai cache TTL + *in-flight deduplication* (invalidasi pada auth/profil/wilayah); `getAdminStockOpnames` menghapus join bersarang `stock_opname_items`; `AuthContext` menduplikasi-nol panggilan `getAdminProfile` saat mount (`INITIAL_SESSION`) dan `TOKEN_REFRESHED`.
 - `src/lib/dataLayer.test.js` & `src/admin/admin.test.jsx`: tambah unit test cache/dedup `getAdminProfile`, query ringan `getAdminStockOpnames`, RPC `delete_stock_opname_session`, & `AuthContext`; `npm run lint`, `npm test` (17 file / 203 test), `npm run build`, dan audit R4 lulus (`0019` belum dieksekusi di Supabase live).
 
+### Optimasi Free Tier Sesi OPT-02 · 2026-12-02
+- `src/lib/demoConstants.js`, `src/lib/publicApi.js`, `src/lib/api.js`, & `src/lib/demoData.js`: pisahkan konstanta ringan (`SUPER_ADMIN_USER_ID`, `ORDER_STATUSES`, `DEMO_SESSION_KEY`, `readDemoSession`), buat `publicApi.js` bebas kode admin/`image.js` dengan re-export kompatibel di `api.js`, dan ubah seluruh pemuatan `demoData.js` menjadi dynamic import (`await import('./demoData')`) saat `isDemoActive()` `true`.
+- `src/pages/HomePage.jsx`, `src/pages/SubdistrictPage.jsx`, `src/pages/VillageCatalogPage.jsx`, `src/features/checkout/checkoutSubmit.js`, & test (`dataLayer.test.js`, `checkout.test.jsx`, `admin.test.jsx`): arahkan impor publik ke `publicApi.js`, pindahkan helper test `resetDemo*`/`getDemoStorageObject` ke `demoData.js`, dan tambah test `OPT-02`.
+- Bundle & verifikasi: chunk bersama `storeHours-*.js` turun `111,44 kB` → `61,95 kB` gzip (`-49,49 kB` / `-44,4%`), `index-*.js` `89,84` → `89,88 kB` gzip, `AdminApp-*.js` `97,16` → `116,06 kB` gzip, `demoData-*.js` terpisah ke lazy chunk `28,87 kB` gzip (`0` fixture demoData di chunk publik/`AdminApp`); `npm run lint`, `npm test` (`17` file / `205` test), `npm run build`, dan audit R4 lulus.
+
 ---
 
 ## Log Bug Fase 2

@@ -11,6 +11,19 @@ import {
   getSubdistricts,
   getVillageDirectory,
   getVillageCatalog,
+  recordOrderLog,
+  createOrder,
+  isDemoActive,
+  invalidateVillageCatalogCache,
+  invalidateSubdistrictCache,
+  invalidatePublicCache,
+} from './publicApi';
+import {
+  getSubdistricts as apiGetSubdistricts,
+  getVillageDirectory as apiGetVillageDirectory,
+  getVillageCatalog as apiGetVillageCatalog,
+  recordOrderLog as apiRecordOrderLog,
+  createOrder as apiCreateOrder,
   getAdminCategories,
   getAdminProducts,
   updateAdminProduct,
@@ -25,9 +38,18 @@ import {
   getProductStockMovements,
   validateAndSanitizeVillageSettings,
   updateAdminVillageSettings,
-  getDemoStorageObject,
+  SUPER_ADMIN_USER_ID as API_SUPER_ADMIN_USER_ID,
+  ORDER_STATUSES as API_ORDER_STATUSES,
 } from './api';
-import { resetDemoAdminData, SUPER_ADMIN_USER_ID } from './demoData';
+import {
+  SUPER_ADMIN_USER_ID as CONST_SUPER_ADMIN_USER_ID,
+  ORDER_STATUSES as CONST_ORDER_STATUSES,
+} from './demoConstants';
+import {
+  getDemoStorageObject,
+  resetDemoAdminData,
+  SUPER_ADMIN_USER_ID,
+} from './demoData';
 
 const GOLOKAN_VILLAGE_ID = '00000000-0000-4000-8000-352509200800';
 const SUKOREJO_VILLAGE_ID = '00000000-0000-4000-8000-352509200100';
@@ -1332,6 +1354,179 @@ describe('OPT-01 getAdminProfile cache/deduplication, light stock opname list, &
       });
       expect(fallbackRes).toEqual({ success: true });
     } finally {
+      vi.doUnmock('./supabase');
+      vi.resetModules();
+    }
+  });
+});
+
+describe('OPT-02 publicApi separation, light constants, & dynamic demoData import', () => {
+  beforeEach(() => {
+    clearCache();
+    resetDemoAdminData();
+  });
+
+  it('keeps backward-compatible re-exports between publicApi, demoConstants, and api.js', () => {
+    expect(apiGetSubdistricts).toBe(getSubdistricts);
+    expect(apiGetVillageDirectory).toBe(getVillageDirectory);
+    expect(apiGetVillageCatalog).toBe(getVillageCatalog);
+    expect(apiRecordOrderLog).toBe(recordOrderLog);
+    expect(apiCreateOrder).toBe(createOrder);
+    expect(API_SUPER_ADMIN_USER_ID).toBe(CONST_SUPER_ADMIN_USER_ID);
+    expect(API_ORDER_STATUSES).toEqual(CONST_ORDER_STATUSES);
+    expect(typeof isDemoActive).toBe('function');
+    expect(typeof invalidateVillageCatalogCache).toBe('function');
+    expect(typeof invalidateSubdistrictCache).toBe('function');
+    expect(typeof invalidatePublicCache).toBe('function');
+  });
+
+  it('does not load demoData.js in live mode for publicApi or api.js', async () => {
+    vi.resetModules();
+    let demoDataImported = false;
+
+    vi.doMock('./demoData', () => {
+      demoDataImported = true;
+      throw new Error('demoData.js tidak boleh dimuat di mode live');
+    });
+
+    vi.doMock('./supabase', () => ({
+      isSupabaseConfigured: () => true,
+      isDemoMode: () => false,
+      supabase: {
+        from: vi.fn((table) => {
+          if (table === 'subdistricts') {
+            const chain = {
+              select: () => chain,
+              eq: () => chain,
+              order: () => chain,
+              then: (res) =>
+                Promise.resolve({
+                  data: [
+                    {
+                      id: 'sub-live-1',
+                      code: '35.25.09',
+                      name: 'Sidayu',
+                      slug: 'sidayu',
+                      is_active: true,
+                      sort_order: 9,
+                      created_at: '2026-11-09T00:00:00Z',
+                    },
+                  ],
+                  error: null,
+                }).then(res),
+            };
+            return chain;
+          }
+          if (table === 'v_village_directory') {
+            const chain = {
+              select: () => chain,
+              order: () => chain,
+              eq: () => chain,
+              then: (res) =>
+                Promise.resolve({
+                  data: [
+                    {
+                      id: GOLOKAN_VILLAGE_ID,
+                      subdistrict_slug: 'sidayu',
+                      subdistrict_name: 'Sidayu',
+                      name: 'Golokan',
+                      slug: 'golokan',
+                      type: 'desa',
+                      business_name: 'KDKMP Live',
+                      is_active: true,
+                    },
+                  ],
+                  error: null,
+                }).then(res),
+            };
+            return chain;
+          }
+          if (table === 'order_logs' || table === 'orders') {
+            return {
+              insert: (payload) => ({
+                select: () => ({
+                  single: async () => ({ data: { id: 'live-1', ...payload }, error: null }),
+                }),
+              }),
+            };
+          }
+          if (table === 'categories') {
+            const chain = {
+              select: () => chain,
+              order: () => chain,
+              then: (res) => Promise.resolve({ data: [], error: null }).then(res),
+            };
+            return chain;
+          }
+          if (table === 'product_units') {
+            const chain = {
+              select: () => chain,
+              order: () => chain,
+              then: (res) => Promise.resolve({ data: [{ id: 'u-1', name: 'pcs', sort_order: 1 }], error: null }).then(res),
+            };
+            return chain;
+          }
+          return {
+            select: () => ({
+              eq: () => ({
+                order: () => ({
+                  order: async () => ({ data: [], error: null }),
+                }),
+              }),
+            }),
+          };
+        }),
+        rpc: vi.fn(async (fnName) => {
+          if (fnName === 'get_village_catalog') {
+            return {
+              data: {
+                subdistrict: { id: 'sub-live-1', slug: 'sidayu', name: 'Sidayu' },
+                village: { id: GOLOKAN_VILLAGE_ID, slug: 'golokan', business_name: 'KDKMP Live', is_active: true },
+                categories: [],
+                products: [],
+              },
+              error: null,
+            };
+          }
+          return { data: { section: 'sales' }, error: null };
+        }),
+      },
+    }));
+
+    try {
+      const freshPublicApi = await import('./publicApi');
+      const freshApi = await import('./api');
+
+      const subs = await freshPublicApi.getSubdistricts({ force: true });
+      const dir = await freshPublicApi.getVillageDirectory({ kecamatan: 'sidayu', force: true });
+      const cat = await freshPublicApi.getVillageCatalog('sidayu', 'golokan', { force: true });
+      const log = await freshPublicApi.recordOrderLog({
+        villageId: GOLOKAN_VILLAGE_ID,
+        items: [{ product_id: 'p1', qty: 1, price: 10000 }],
+        itemsCount: 1,
+        total: 10000,
+      });
+      const ord = await freshPublicApi.createOrder({
+        villageId: GOLOKAN_VILLAGE_ID,
+        customerName: 'Pembeli Live',
+        items: [{ product_id: 'p1', name: 'Beras', qty: 1, price: 10000, unit: 'kg' }],
+      });
+
+      const adminCats = await freshApi.getAdminCategories(GOLOKAN_VILLAGE_ID);
+      const adminUnits = await freshApi.getAdminProductUnits();
+      const report = await freshApi.getOperationalReport({ villageId: GOLOKAN_VILLAGE_ID, section: 'sales' });
+
+      expect(subs).toHaveLength(1);
+      expect(dir).toHaveLength(1);
+      expect(cat.village.business_name).toBe('KDKMP Live');
+      expect(log.id).toBe('live-1');
+      expect(ord.id).toBe('live-1');
+      expect(adminCats).toEqual([]);
+      expect(adminUnits).toHaveLength(1);
+      expect(report.section).toBe('sales');
+      expect(demoDataImported).toBe(false);
+    } finally {
+      vi.doUnmock('./demoData');
       vi.doUnmock('./supabase');
       vi.resetModules();
     }
