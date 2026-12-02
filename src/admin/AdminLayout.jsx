@@ -14,6 +14,7 @@ import {
   Truck,
   ClipboardCheck,
   BarChart3,
+  ImagePlus,
 } from 'lucide-react';
 import { Badge, Button, Sheet } from '../components/ui';
 import { useAuth } from './AuthContext';
@@ -26,6 +27,7 @@ const PRODUCTS_ITEM = { to: '/admin/produk', label: 'Produk', mobileLabel: 'Prod
 const PURCHASES_ITEM = { to: '/admin/pembelian', label: 'Pembelian (PO)', icon: Truck, end: false };
 const OPNAME_ITEM = { to: '/admin/stock-opname', label: 'Stock Opname', icon: ClipboardCheck, end: false };
 const REPORTS_ITEM = { to: '/admin/laporan', label: 'Laporan', icon: BarChart3, end: false };
+const PROMO_ITEM = { to: '/admin/promosi', label: 'Poster Promo', icon: ImagePlus, end: false };
 const CATEGORIES_ITEM = { to: '/admin/kategori', label: 'Kategori', icon: Tags, end: false };
 const SETTINGS_ITEM = { to: '/admin/pengaturan', label: 'Pengaturan', icon: Settings, end: false };
 
@@ -65,6 +67,7 @@ export function AdminLayout({ children, initialPasswordModalOpen = false }) {
           PURCHASES_ITEM,
           OPNAME_ITEM,
           REPORTS_ITEM,
+          PROMO_ITEM,
           CATEGORIES_ITEM,
           SATUAN_NAV_ITEM,
           WILAYAH_NAV_ITEM,
@@ -75,7 +78,7 @@ export function AdminLayout({ children, initialPasswordModalOpen = false }) {
           PRODUCTS_ITEM,
           CATEGORIES_ITEM,
         ],
-        mobileMoreItems: [PURCHASES_ITEM, OPNAME_ITEM, REPORTS_ITEM, SATUAN_NAV_ITEM, WILAYAH_NAV_ITEM],
+        mobileMoreItems: [PURCHASES_ITEM, OPNAME_ITEM, REPORTS_ITEM, PROMO_ITEM, SATUAN_NAV_ITEM, WILAYAH_NAV_ITEM],
       };
     }
     return {
@@ -87,6 +90,7 @@ export function AdminLayout({ children, initialPasswordModalOpen = false }) {
         PURCHASES_ITEM,
         OPNAME_ITEM,
         REPORTS_ITEM,
+        PROMO_ITEM,
         CATEGORIES_ITEM,
         SETTINGS_ITEM,
       ],
@@ -100,6 +104,7 @@ export function AdminLayout({ children, initialPasswordModalOpen = false }) {
         PURCHASES_ITEM,
         OPNAME_ITEM,
         REPORTS_ITEM,
+        PROMO_ITEM,
         CATEGORIES_ITEM,
         SETTINGS_ITEM,
       ],

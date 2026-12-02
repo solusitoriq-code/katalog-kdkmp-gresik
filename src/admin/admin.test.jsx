@@ -7103,4 +7103,163 @@ describe('Master Produk Pusat & Adopsi KDKMP UI', () => {
   });
 });
 
+describe('AdminPromoPage & Poster Promo IG/WA', () => {
+  const promoProducts = [
+    {
+      id: 'promo-p1',
+      village_id: GOLOKAN.id,
+      name: 'Beras Pandan Wangi 5kg',
+      price: 72000,
+      original_price: 80000,
+      unit: 'sak',
+      category_name: 'Sembako',
+      stock_status: 'ready',
+      is_featured: true,
+    },
+    {
+      id: 'promo-p2',
+      village_id: GOLOKAN.id,
+      name: 'Minyak Goreng 2L',
+      price: 34000,
+      original_price: null,
+      unit: 'botol',
+      category_name: 'Sembako',
+      stock_status: 'ready',
+      is_featured: false,
+    },
+  ];
+
+  it('renders /admin/promosi for village_admin and super_admin with ?productId preselection and R1-R4 compliance', () => {
+    const managerHtml = renderToStaticMarkup(
+      <MemoryRouter initialEntries={['/admin/promosi?productId=promo-p2']}>
+        <Routes>
+          <Route
+            path="/admin/*"
+            element={
+              <AdminApp
+                initialAuthState={{
+                  isLoading: false,
+                  session: {
+                    is_demo: true,
+                    user: { id: ADMIN_GOLOKAN_ID, email: 'golokan@kdkmp-gresik.id' },
+                  },
+                  admin: {
+                    user_id: ADMIN_GOLOKAN_ID,
+                    role: 'village_admin',
+                    village_id: GOLOKAN.id,
+                  },
+                  villages: [GOLOKAN],
+                }}
+                initialProducts={promoProducts}
+                initialVillage={GOLOKAN}
+              />
+            }
+          />
+        </Routes>
+      </MemoryRouter>
+    );
+
+    expect(managerHtml).toContain('Poster Promo');
+    expect(managerHtml).toContain('Pratinjau Poster');
+    expect(managerHtml).toContain('aria-label="Pratinjau Poster Promo"');
+    expect(managerHtml).toContain('Unduh PNG');
+    expect(managerHtml).toContain('Unduh JPG');
+    expect(managerHtml).toContain('Salin Caption');
+    expect(managerHtml).toContain('Feed IG 4:5');
+    expect(managerHtml).toContain('Persegi 1:1');
+    expect(managerHtml).toContain('Story / WA 9:16');
+    expect(managerHtml).toContain('Sorotan Merah');
+    expect(managerHtml).toContain('Katalog Bersih');
+    expect(managerHtml).toContain('Kupon Hemat');
+    expect(managerHtml).toContain('QR Katalog');
+    expect(managerHtml).toContain('Nomor WhatsApp');
+    // ?productId=promo-p2 preselects Minyak Goreng 2L (1/4)
+    expect(managerHtml).toContain('Minyak Goreng 2L');
+    expect(managerHtml).toContain('Rp 34.000');
+    expect(managerHtml).toContain('tabular-nums');
+    expect(managerHtml).toContain('min-h-11');
+    expect(managerHtml).not.toMatch(/gradient|bg-linear|bg-radial|bg-conic/i);
+    expect(managerHtml).not.toMatch(/\b(Toko|BUMDes)\b/);
+
+    // Bottom nav mobile tetap tepat 5 item (4 utama + Lainnya)
+    const bottomNavMatch = managerHtml.match(/<nav aria-label="Navigasi Bawah Admin"[\s\S]*?<\/nav>/);
+    expect(bottomNavMatch).toBeTruthy();
+    const bottomNavHtml = bottomNavMatch[0];
+    const bottomCount =
+      (bottomNavHtml.match(/<a /g) || []).length +
+      (bottomNavHtml.match(/<button /g) || []).length;
+    expect(bottomCount).toBe(5);
+
+    // Super Admin can also access /admin/promosi with KDKMP selector
+    const superHtml = renderToStaticMarkup(
+      <MemoryRouter initialEntries={['/admin/promosi']}>
+        <Routes>
+          <Route
+            path="/admin/*"
+            element={
+              <AdminApp
+                initialAuthState={{
+                  isLoading: false,
+                  session: {
+                    is_demo: true,
+                    user: { id: SUPER_ADMIN_USER_ID, email: 'superadmin@kdkmp-gresik.id' },
+                  },
+                  admin: {
+                    user_id: SUPER_ADMIN_USER_ID,
+                    role: 'super_admin',
+                    village_id: null,
+                  },
+                  villages: [GOLOKAN],
+                }}
+                initialProducts={promoProducts}
+                initialVillage={GOLOKAN}
+              />
+            }
+          />
+        </Routes>
+      </MemoryRouter>
+    );
+
+    expect(superHtml).toContain('aria-label="Pilih KDKMP"');
+    expect(superHtml).toContain('Beras Pandan Wangi 5kg');
+    expect(superHtml).toContain('Rp 72.000');
+  });
+
+  it('shows Poster Promo shortcuts in AdminProductsPage header and product items', () => {
+    const productsHtml = renderToStaticMarkup(
+      <MemoryRouter initialEntries={['/admin/produk']}>
+        <Routes>
+          <Route
+            path="/admin/*"
+            element={
+              <AdminApp
+                initialAuthState={{
+                  isLoading: false,
+                  session: {
+                    is_demo: true,
+                    user: { id: ADMIN_GOLOKAN_ID, email: 'golokan@kdkmp-gresik.id' },
+                  },
+                  admin: {
+                    user_id: ADMIN_GOLOKAN_ID,
+                    role: 'village_admin',
+                    village_id: GOLOKAN.id,
+                  },
+                  villages: [GOLOKAN],
+                }}
+                initialProducts={promoProducts}
+                initialCategories={[]}
+              />
+            }
+          />
+        </Routes>
+      </MemoryRouter>
+    );
+
+    expect(productsHtml).toContain('href="/admin/promosi"');
+    expect(productsHtml).toContain('href="/admin/promosi?productId=promo-p1"');
+    expect(productsHtml).toContain('Buat poster Beras Pandan Wangi 5kg');
+  });
+});
+
+
 

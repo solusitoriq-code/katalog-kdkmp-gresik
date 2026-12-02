@@ -1,5 +1,4 @@
 import { useState, useEffect, useMemo, useCallback, useId } from 'react';
-import QRCode from 'qrcode';
 import {
   Copy,
   Check,
@@ -20,6 +19,10 @@ import {
   updateAdminVillageSettings,
 } from '../lib/api';
 import {
+  buildVillageCatalogUrl,
+  generateCatalogQrDataUrl,
+} from '../lib/catalogShare';
+import {
   buildCooperativeLogoFilename,
   formatCooperativeLogoLabel,
   generateCooperativeLogoPngDataUrl,
@@ -28,26 +31,7 @@ import { formatDigitsInput, parseFormattedInt } from '../lib/format';
 import { useAuth } from './AuthContext';
 
 // eslint-disable-next-line react-refresh/only-export-components
-export function buildVillageCatalogUrl(village, customOrigin) {
-  if (!village?.subdistrict_slug || !village?.slug) return '';
-  const base =
-    customOrigin ||
-    (typeof window !== 'undefined' && window.location?.origin
-      ? window.location.origin
-      : 'https://katalog-kdkmp-gresik.pages.dev');
-  return `${base.replace(/\/+$/, '')}/${village.subdistrict_slug}/${village.slug}`;
-}
-
-// eslint-disable-next-line react-refresh/only-export-components
-export async function generateCatalogQrDataUrl(url) {
-  const cleanUrl = String(url ?? '').trim();
-  if (!cleanUrl) return '';
-  return QRCode.toDataURL(cleanUrl, {
-    width: 512,
-    margin: 2,
-    errorCorrectionLevel: 'M',
-  });
-}
+export { buildVillageCatalogUrl, generateCatalogQrDataUrl };
 
 function extractLocalPhone(rawPhone) {
   if (!rawPhone) return '';

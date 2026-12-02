@@ -18,6 +18,7 @@ import { PurchaseOrderFormPage } from './PurchaseOrderFormPage';
 import { AdminStockOpnamePage } from './AdminStockOpnamePage';
 import { StockOpnameWorkPage } from './StockOpnameWorkPage';
 import { AdminReportsPage } from './AdminReportsPage';
+import { AdminPromoPage } from './AdminPromoPage';
 
 export default function AdminApp({
   initialAuthState = null,
@@ -186,6 +187,15 @@ export default function AdminApp({
               <AdminReportsPage
                 initialReport={initialReport}
                 initialSection={initialReportSection}
+              />
+            }
+          />
+          <Route
+            path="promosi"
+            element={
+              <AdminPromoPage
+                initialProducts={initialProducts}
+                initialVillage={initialVillage}
               />
             }
           />

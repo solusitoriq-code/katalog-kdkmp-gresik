@@ -11,6 +11,7 @@ import {
   Truck,
   ClipboardCheck,
   Layers,
+  ImagePlus,
 } from 'lucide-react';
 import {
   Button,
@@ -777,6 +778,20 @@ function AdminProductsBody({
             ) : (
               <>
                 <a
+                  href="/admin/promosi"
+                  onClick={(e) => {
+                    if (navigate) {
+                      e.preventDefault();
+                      navigate('/admin/promosi');
+                    }
+                  }}
+                >
+                  <Button type="button" variant="secondary">
+                    <ImagePlus className="h-4 w-4" aria-hidden="true" />
+                    Poster Promo
+                  </Button>
+                </a>
+                <a
                   href="/admin/stock-opname"
                   onClick={(e) => {
                     if (navigate) {
@@ -1542,7 +1557,7 @@ function AdminProductsBody({
                               </button>
                             </div>
 
-                            <div className="flex items-center gap-1.5">
+                            <div className="flex flex-wrap items-center gap-1.5">
                               {!product.track_stock && (
                                 <Button
                                   type="button"
@@ -1559,6 +1574,31 @@ function AdminProductsBody({
                                   Kartu Stok
                                 </Button>
                               )}
+                              <a
+                                href={`/admin/promosi?productId=${encodeURIComponent(product.id)}`}
+                                onClick={(e) => {
+                                  if (navigate) {
+                                    e.preventDefault();
+                                    navigate(
+                                      `/admin/promosi?productId=${encodeURIComponent(product.id)}`
+                                    );
+                                  }
+                                }}
+                                aria-label={`Buat poster ${product.name}`}
+                                title="Buat Poster Promo"
+                              >
+                                <Button
+                                  type="button"
+                                  variant="ghost"
+                                  size="sm"
+                                  className="min-h-11"
+                                >
+                                  <ImagePlus
+                                    className="h-4 w-4 text-text-2"
+                                    aria-hidden="true"
+                                  />
+                                </Button>
+                              </a>
                               <Button
                                 type="button"
                                 variant="secondary"
@@ -1783,6 +1823,30 @@ function AdminProductsBody({
                                 </div>
                               ) : (
                                 <div className="inline-flex items-center justify-end gap-1.5">
+                                  <a
+                                    href={`/admin/promosi?productId=${encodeURIComponent(product.id)}`}
+                                    onClick={(e) => {
+                                      if (navigate) {
+                                        e.preventDefault();
+                                        navigate(
+                                          `/admin/promosi?productId=${encodeURIComponent(product.id)}`
+                                        );
+                                      }
+                                    }}
+                                    aria-label={`Buat poster ${product.name}`}
+                                    title="Buat Poster Promo"
+                                  >
+                                    <Button
+                                      type="button"
+                                      variant="ghost"
+                                      size="sm"
+                                    >
+                                      <ImagePlus
+                                        className="h-4 w-4 text-text-2"
+                                        aria-hidden="true"
+                                      />
+                                    </Button>
+                                  </a>
                                   <Button
                                     type="button"
                                     variant="secondary"
