@@ -196,6 +196,9 @@ Status: `TODO` · `WIP` · `DONE` · `BLOCKED` · `SKIP`
 - `src/admin/AdminPromoPage.jsx`, `src/admin/AdminApp.jsx`, `src/admin/AdminLayout.jsx`, & `src/admin/AdminProductsPage.jsx`: tambah rute `/admin/promosi` (Manager & Super Admin dengan pemilih KDKMP), menu `Poster Promo` di sidebar + drawer `Lainnya` (bottom nav mobile tetap 5 item), serta pintasan `Poster Promo` & tombol cepat per produk (`?productId=...`) di halaman Produk.
 - `src/admin/admin.test.jsx`: tambah test SSR/integrasi `/admin/promosi` dan pintasan halaman Produk; `npm run lint` (0 error/warning), `npm run test` (18 file / 218 test lulus), `npm run build` (`index-BaHZn5b5.js` `81,00 kB` gzip, `index-DfTd7QhN.css` `10,17 kB` gzip, `AdminApp-1tPiacD5.js` `119,64 kB` gzip), serta audit statis R1–R4 lulus (`gradient`=0, hex di luar `src/index.css`=0, `"BUMDes"`/`"Toko"`=0). Keterbatasan CLI: rendering visual PNG/JPG pada browser live belum diinspeksi langsung.
 
+### Perbaikan Auth Manager Baru (`assign_village_admin`) · 2026-12-02
+- `supabase/migrations/0020_fix_assign_village_admin_auth.sql` & `supabase/README.md`: backfill 8 kolom token teks yang `NULL` menjadi `''` di `auth.users` (`confirmation_token`, `recovery_token`, `email_change`, `email_change_token_new`, `email_change_token_current`, `phone_change`, `phone_change_token`, `reauthentication_token`), backfill baris `auth.identities` (`provider = 'email'`) yang belum ada, serta memperbarui RPC `assign_village_admin` agar pembuatan akun otomatis mengisi token `''` dan menyisipkan baris `auth.identities`. Catatan: file migrasi diverifikasi statis (perlu dijalankan di Supabase SQL Editor pada database live).
+
 ---
 
 ## Log Bug Fase 2
@@ -208,3 +211,4 @@ Status: `TODO` · `WIP` · `DONE` · `BLOCKED` · `SKIP`
 | 2026-11-15 | Checkout WA publik | 1 checkout publik menulis 2 entri `order_logs` | `CheckoutSheet.jsx` dan `createOrder` di `api.js` sama-sama memanggil `recordOrderLog` | DONE (`F2-01`) |
 | 2026-11-15 | `/admin/transaksi/*` & DB `orders` | Nilai `'Ambil Sendiri'` vs `'Ambil di Koperasi'`, `itemsCount` = baris bukan qty, RLS `orders` mengizinkan mutasi `super_admin` & status terminal | `AdminOrderFormPage.jsx` & `0010_orders_crud.sql` belum selaras dengan aturan UI | DONE (`F2-01`) |
 | 2026-11-15 | `/admin/pembelian` | Temuan di luar scope `F2-06`: paginasi daftar PO belum menandai halaman aktif dengan benar | `AdminPurchaseOrdersPage.jsx` mengirim prop `page` padahal `Pagination.jsx` memakai `currentPage` | DONE (`F2-07`) |
+| 2026-12-02 | `/admin/login` (manager baru dari `/admin/wilayah?tab=admin`) | Login gagal HTTP 500 `{"code":"unexpected_failure","message":"Database error querying schema"}` | `assign_village_admin` di `0007` menyisipkan user langsung ke `auth.users` dengan kolom token bernilai `NULL` dan tanpa baris `auth.identities` | DONE (`0020`, menunggu eksekusi SQL live) |

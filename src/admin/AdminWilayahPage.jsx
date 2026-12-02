@@ -62,15 +62,13 @@ function ToggleSwitch({
       aria-label={ariaLabel}
       disabled={disabled}
       onClick={() => onChange(!checked)}
-      className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none focus:ring-2 focus:ring-primary-700 focus:ring-offset-2 ${
-        checked ? 'bg-primary-700' : 'bg-surface-3 border-border'
-      } ${disabled ? 'cursor-not-allowed opacity-50' : ''}`}
+      className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none focus:ring-2 focus:ring-primary-700 focus:ring-offset-2 ${checked ? 'bg-primary-700' : 'bg-surface-3 border-border'
+        } ${disabled ? 'cursor-not-allowed opacity-50' : ''}`}
     >
       <span
         aria-hidden="true"
-        className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-surface shadow ring-0 transition duration-200 ease-in-out ${
-          checked ? 'translate-x-5' : 'translate-x-0'
-        }`}
+        className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-surface shadow ring-0 transition duration-200 ease-in-out ${checked ? 'translate-x-5' : 'translate-x-0'
+          }`}
       />
     </button>
   );
@@ -81,10 +79,10 @@ function buildCredentialsWhatsAppUrl(phone, { email, password, villageName, type
   const targetPhone = normPhone.startsWith('0')
     ? `62${normPhone.slice(1)}`
     : normPhone.startsWith('62')
-    ? normPhone
-    : normPhone
-    ? `62${normPhone}`
-    : '';
+      ? normPhone
+      : normPhone
+        ? `62${normPhone}`
+        : '';
 
   const origin =
     typeof window !== 'undefined' && window.location?.origin
@@ -727,11 +725,10 @@ export function AdminWilayahPage({
           role="tab"
           aria-selected={currentTab === 'kecamatan'}
           onClick={() => setTab('kecamatan')}
-          className={`flex min-h-[44px] items-center gap-2 border-b-2 px-4 py-2.5 text-sm font-semibold transition-colors ${
-            currentTab === 'kecamatan'
+          className={`flex min-h-[44px] items-center gap-2 border-b-2 px-4 py-2.5 text-sm font-semibold transition-colors ${currentTab === 'kecamatan'
               ? 'border-primary-700 text-primary-700'
               : 'border-transparent text-text-3 hover:text-text'
-          }`}
+            }`}
         >
           <MapPin className="h-4 w-4" />
           <span>Kecamatan</span>
@@ -745,11 +742,10 @@ export function AdminWilayahPage({
           role="tab"
           aria-selected={currentTab === 'koperasi'}
           onClick={() => setTab('koperasi')}
-          className={`flex min-h-[44px] items-center gap-2 border-b-2 px-4 py-2.5 text-sm font-semibold transition-colors ${
-            currentTab === 'koperasi'
+          className={`flex min-h-[44px] items-center gap-2 border-b-2 px-4 py-2.5 text-sm font-semibold transition-colors ${currentTab === 'koperasi'
               ? 'border-primary-700 text-primary-700'
               : 'border-transparent text-text-3 hover:text-text'
-          }`}
+            }`}
         >
           <Building2 className="h-4 w-4" />
           <span>Koperasi</span>
@@ -763,11 +759,10 @@ export function AdminWilayahPage({
           role="tab"
           aria-selected={currentTab === 'admin'}
           onClick={() => setTab('admin')}
-          className={`flex min-h-[44px] items-center gap-2 border-b-2 px-4 py-2.5 text-sm font-semibold transition-colors ${
-            currentTab === 'admin'
+          className={`flex min-h-[44px] items-center gap-2 border-b-2 px-4 py-2.5 text-sm font-semibold transition-colors ${currentTab === 'admin'
               ? 'border-primary-700 text-primary-700'
               : 'border-transparent text-text-3 hover:text-text'
-          }`}
+            }`}
         >
           <Users className="h-4 w-4" />
           <span>Admin Koperasi</span>
@@ -1170,7 +1165,7 @@ export function AdminWilayahPage({
                     htmlFor="assign-email-input"
                     className="mb-1 block text-xs font-semibold text-text-2"
                   >
-                    Email Pengguna (Auth Supabase)
+                    Email Pengguna
                   </label>
                   <Input
                     id="assign-email-input"
