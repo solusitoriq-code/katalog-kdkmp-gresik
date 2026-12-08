@@ -12,11 +12,8 @@ import { AdminWilayahPage } from './AdminWilayahPage';
 import { AdminUnitsPage } from './AdminUnitsPage';
 import { AdminOrdersPage } from './AdminOrdersPage';
 import { AdminOrderFormPage } from './AdminOrderFormPage';
-import { AdminPosPage } from './AdminPosPage';
 import { AdminPurchaseOrdersPage } from './AdminPurchaseOrdersPage';
 import { PurchaseOrderFormPage } from './PurchaseOrderFormPage';
-import { AdminStockOpnamePage } from './AdminStockOpnamePage';
-import { StockOpnameWorkPage } from './StockOpnameWorkPage';
 import { AdminReportsPage } from './AdminReportsPage';
 import { AdminPromoPage } from './AdminPromoPage';
 
@@ -33,12 +30,9 @@ export default function AdminApp({
   initialOrderStatus = 'all',
   initialOrderSearch = '',
   initialSelectedOrder = null,
-  initialPosShift = undefined,
   initialPurchaseOrders = null,
   initialSuppliers = null,
   initialPurchaseOrder = null,
-  initialStockOpnames = null,
-  initialStockOpname = null,
   initialProducts = null,
   initialMasterProducts = null,
   initialProductTab = 'kdkmp',
@@ -83,18 +77,6 @@ export default function AdminApp({
                 initialSalesReport={initialSalesReport}
                 initialInventoryReport={initialInventoryReport}
               />
-            }
-          />
-          <Route
-            path="pos"
-            element={
-              <VillageAdminGuard>
-                <AdminPosPage
-                  initialProducts={initialProducts}
-                  initialVillage={initialVillage}
-                  initialShift={initialPosShift}
-                />
-              </VillageAdminGuard>
             }
           />
           <Route
@@ -167,19 +149,6 @@ export default function AdminApp({
                 initialSuppliers={initialSuppliers}
               />
             }
-          />
-          <Route
-            path="stock-opname"
-            element={
-              <AdminStockOpnamePage
-                initialStockOpnames={initialStockOpnames}
-                initialProducts={initialProducts}
-              />
-            }
-          />
-          <Route
-            path="stock-opname/:opnameId"
-            element={<StockOpnameWorkPage initialOpname={initialStockOpname} />}
           />
           <Route
             path="laporan"

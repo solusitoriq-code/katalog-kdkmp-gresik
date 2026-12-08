@@ -356,7 +356,7 @@ describe('Catalog components (S05)', () => {
     expect(detailHtml).toContain('3 pouch');
     expect(detailHtml).toContain('Rp 34.000');
 
-    // 6. PublicLayout non-sticky header on /:kecamatan/:desa mobile vs sticky on /
+    // 6. PublicLayout non-sticky header on /:kecamatan/:desa mobile vs sticky on / + login button
     const homeLayoutHtml = renderToStaticMarkup(
       <MemoryRouter initialEntries={['/']}>
         <Routes>
@@ -367,6 +367,9 @@ describe('Catalog components (S05)', () => {
       </MemoryRouter>
     );
     expect(homeLayoutHtml).toContain('sticky top-0 z-40');
+    expect(homeLayoutHtml).toContain('href="/admin/login"');
+    expect(homeLayoutHtml).toContain('Masuk');
+    expect(homeLayoutHtml).toContain('min-h-11');
 
     const catalogLayoutHtml = renderToStaticMarkup(
       <MemoryRouter initialEntries={['/sidayu/golokan']}>
@@ -379,6 +382,8 @@ describe('Catalog components (S05)', () => {
     );
     expect(catalogLayoutHtml).toContain('md:sticky md:top-0 md:z-40');
     expect(catalogLayoutHtml).not.toContain('class="border-b border-border bg-surface sticky top-0');
+    expect(catalogLayoutHtml).toContain('href="/admin/login"');
+    expect(catalogLayoutHtml).toContain('Masuk');
   });
 });
 

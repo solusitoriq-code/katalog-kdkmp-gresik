@@ -2,6 +2,13 @@ export const DEFAULT_COOPERATIVE_LOGO_SRC = '/logo-kdkmp.jpg';
 export const COOPERATIVE_LOGO_WIDTH = 800;
 export const COOPERATIVE_LOGO_HEIGHT = 607;
 
+export const COOPERATIVE_LOGO_ARTWORK_CROP = {
+  x: 100 / COOPERATIVE_LOGO_WIDTH,
+  y: 54 / COOPERATIVE_LOGO_HEIGHT,
+  w: 610 / COOPERATIVE_LOGO_WIDTH,
+  h: 446 / COOPERATIVE_LOGO_HEIGHT,
+};
+
 const TEXT_CENTER_X = 428;
 const TEXT_CENTER_Y = 544;
 const TEXT_MAX_WIDTH = 420;
@@ -102,8 +109,8 @@ function loadLogoImage(src) {
   });
 }
 
-function fitFontSize(ctx, lines, { startSize, minSize, maxWidth }) {
-  for (let size = startSize; size >= minSize; size -= 2) {
+function fitFontSize(ctx, lines, { startSize, minSize, maxWidth, step = 2 }) {
+  for (let size = startSize; size >= minSize; size -= step) {
     ctx.font = `800 ${size}px "Plus Jakarta Sans", ui-sans-serif, system-ui, sans-serif`;
     const widest = Math.max(...lines.map((line) => ctx.measureText(line).width));
     if (widest <= maxWidth) {
@@ -111,6 +118,105 @@ function fitFontSize(ctx, lines, { startSize, minSize, maxWidth }) {
     }
   }
   return minSize;
+}
+
+/**
+ * Draws a compact, poster-ready KDKMP emblem (trimming excess whitespace around
+ * /logo-kdkmp.jpg) with a scaled, legible village/kelurahan label underneath.
+ */
+export function drawCompactCooperativeLogoToCanvas(
+  ctx,
+  rect,
+  image,
+  village,
+  {
+    textColor = resolveLogoColors().textColor,
+    singleLineMaxChars = 16,
+    maxLines = 2,
+  } = {}
+) {
+  if (!ctx || !rect) return;
+  const { x, y, w, h } = rect;
+  if (!(w > 0 && h > 0)) return;
+
+  const padX = Math.max(6, Math.round(w * 0.045));
+  const padTop = Math.max(4, Math.round(h * 0.035));
+  const padBottom = Math.max(6, Math.round(h * 0.055));
+  const textMaxW = Math.max(20, w - padX * 2);
+
+  const label = formatCooperativeLogoLabel(village);
+  const lines = splitCooperativeLogoLines(label, singleLineMaxChars).slice(
+    0,
+    maxLines
+  );
+
+  let textBlockH = 0;
+  let fontSize = 0;
+  let lineGap = 0;
+  const labelGap = lines.length > 0 ? Math.max(4, Math.round(h * 0.025)) : 0;
+
+  if (lines.length === 1) {
+    fontSize = fitFontSize(ctx, lines, {
+      startSize: Math.max(14, Math.round(h * 0.145)),
+      minSize: 11,
+      maxWidth: textMaxW,
+      step: 1,
+    });
+    textBlockH = fontSize + labelGap;
+  } else if (lines.length >= 2) {
+    fontSize = fitFontSize(ctx, lines, {
+      startSize: Math.max(12, Math.round(h * 0.115)),
+      minSize: 10,
+      maxWidth: textMaxW,
+      step: 1,
+    });
+    lineGap = Math.round(fontSize * 1.15);
+    textBlockH = fontSize + lineGap + labelGap;
+  }
+
+  const emblemAreaX = x + padX;
+  const emblemAreaY = y + padTop;
+  const emblemAreaW = textMaxW;
+  const emblemAreaH = Math.max(24, h - padTop - padBottom - textBlockH);
+
+  if (image) {
+    const imgW = Number(image.naturalWidth || image.width || 0);
+    const imgH = Number(image.naturalHeight || image.height || 0);
+    if (imgW > 0 && imgH > 0) {
+      const sx = Math.round(imgW * COOPERATIVE_LOGO_ARTWORK_CROP.x);
+      const sy = Math.round(imgH * COOPERATIVE_LOGO_ARTWORK_CROP.y);
+      const sw = Math.max(1, Math.round(imgW * COOPERATIVE_LOGO_ARTWORK_CROP.w));
+      const sh = Math.max(1, Math.round(imgH * COOPERATIVE_LOGO_ARTWORK_CROP.h));
+      const scale = Math.min(emblemAreaW / sw, emblemAreaH / sh);
+      const drawW = sw * scale;
+      const drawH = sh * scale;
+      const drawX = emblemAreaX + (emblemAreaW - drawW) / 2;
+      const drawY = emblemAreaY + (emblemAreaH - drawH) / 2;
+      ctx.drawImage(image, sx, sy, sw, sh, drawX, drawY, drawW, drawH);
+    } else {
+      ctx.drawImage(image, emblemAreaX, emblemAreaY, emblemAreaW, emblemAreaH);
+    }
+  }
+
+  if (lines.length === 0) return;
+
+  ctx.save();
+  ctx.fillStyle = textColor;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.font = `800 ${fontSize}px "Plus Jakarta Sans", ui-sans-serif, system-ui, sans-serif`;
+  const centerX = x + w / 2;
+
+  if (lines.length === 1) {
+    const textCenterY = y + h - padBottom - fontSize / 2;
+    ctx.fillText(lines[0], centerX, textCenterY, textMaxW);
+  } else {
+    const line2CenterY = y + h - padBottom - fontSize / 2;
+    const line1CenterY = line2CenterY - lineGap;
+    ctx.fillText(lines[0], centerX, line1CenterY, textMaxW);
+    ctx.fillText(lines[1], centerX, line2CenterY, textMaxW);
+  }
+  ctx.restore();
 }
 
 /**

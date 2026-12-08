@@ -176,14 +176,14 @@ export function AdminLoginPage({ initialMode = 'login' }) {
               {isSubmitting ? 'Memproses...' : 'Masuk'}
             </Button>
 
-            <button
+            {/* <button
               type="button"
               onClick={handleForgotClick}
               disabled={isSubmitting}
               className="inline-flex min-h-11 w-full items-center justify-center rounded-lg text-xs font-medium text-primary-700 hover:underline outline-none focus-visible:ring-2 focus-visible:ring-primary-600 cursor-pointer"
             >
               Lupa kata sandi
-            </button>
+            </button> */}
           </form>
         ) : (
           <form onSubmit={handleForgotSubmit} noValidate className="space-y-4">

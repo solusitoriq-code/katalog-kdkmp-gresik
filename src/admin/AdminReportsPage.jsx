@@ -20,18 +20,12 @@ import {
 import { getOperationalReport } from '../lib/api';
 import { useQuery } from '../lib/hooks/useQuery';
 import { getJakartaTodayDateString, shiftIsoDate } from '../lib/inventory';
-import {
-  downloadOperationalReportCsv,
-  getOpnameReasonLabel,
-} from '../lib/reportCsv';
+import { downloadOperationalReportCsv } from '../lib/reportCsv';
 import { useAuth } from './AuthContext';
 
 const REPORT_TABS = [
   { id: 'sales', label: 'Penjualan' },
-  { id: 'profit', label: 'Laba Kotor' },
   { id: 'inventory', label: 'Persediaan' },
-  { id: 'purchasing', label: 'Pembelian' },
-  { id: 'opname_and_shifts', label: 'Opname & Kasir' },
 ];
 
 const VALID_TABS = new Set(REPORT_TABS.map((t) => t.id));
@@ -43,13 +37,6 @@ const DATE_PRESETS = [
   { id: 'month', label: 'Bulan ini' },
   { id: 'custom', label: 'Kustom' },
 ];
-
-const SCOPE_LABELS = {
-  all: 'Semua Produk',
-  category: 'Per Kategori',
-  low_stock: 'Stok Menipis',
-  selected: 'Pilih Manual',
-};
 
 function computePresetRange(presetId, todayStr) {
   if (presetId === 'today') return { from: todayStr, to: todayStr };
@@ -114,7 +101,7 @@ function MiniCsvButton({ label = 'CSV', onClick }) {
       type="button"
       variant="secondary"
       size="sm"
-      className="no-print"
+      className="no-print min-h-11"
       onClick={onClick}
     >
       <Download className="h-3.5 w-3.5" aria-hidden="true" />
@@ -186,7 +173,12 @@ function DailySalesChart({ daily = [] }) {
   );
 }
 
-function SuperAdminAreaSection({ section, byVillage = [], bySubdistrict = [], onDownloadVillageCsv }) {
+function SuperAdminAreaSection({
+  section,
+  byVillage = [],
+  bySubdistrict = [],
+  onDownloadVillageCsv,
+}) {
   const villagesList = Array.isArray(byVillage) ? byVillage : [];
   const subList = Array.isArray(bySubdistrict) ? bySubdistrict : [];
 
@@ -209,39 +201,16 @@ function SuperAdminAreaSection({ section, byVillage = [], bySubdistrict = [], on
                 <tr className="border-b border-border text-text-3">
                   <th className="py-2 pr-3 font-medium">KDKMP</th>
                   <th className="py-2 pr-3 font-medium">Kec.</th>
-                  {section === 'sales' && (
+                  {section === 'sales' ? (
                     <>
                       <th className="py-2 pr-3 text-right font-medium">Nota</th>
                       <th className="py-2 text-right font-medium">Omzet Bersih</th>
                     </>
-                  )}
-                  {section === 'profit' && (
-                    <>
-                      <th className="py-2 pr-3 text-right font-medium">Omzet Produk</th>
-                      <th className="py-2 pr-3 text-right font-medium">Laba Kotor</th>
-                      <th className="py-2 text-right font-medium">Margin</th>
-                    </>
-                  )}
-                  {section === 'inventory' && (
+                  ) : (
                     <>
                       <th className="py-2 pr-3 text-right font-medium">SKU</th>
-                      <th className="py-2 pr-3 text-right font-medium">Menipis</th>
-                      <th className="py-2 text-right font-medium">Valuasi</th>
-                    </>
-                  )}
-                  {section === 'purchasing' && (
-                    <>
-                      <th className="py-2 pr-3 text-right font-medium">PO</th>
-                      <th className="py-2 pr-3 text-right font-medium">Belanja</th>
-                      <th className="py-2 text-right font-medium">Hutang</th>
-                    </>
-                  )}
-                  {section === 'opname_and_shifts' && (
-                    <>
-                      <th className="py-2 pr-3 text-right font-medium">Opname</th>
-                      <th className="py-2 pr-3 text-right font-medium">Selisih Opname</th>
-                      <th className="py-2 pr-3 text-right font-medium">Shift</th>
-                      <th className="py-2 text-right font-medium">Selisih Kas</th>
+                      <th className="py-2 pr-3 text-right font-medium">Total Unit</th>
+                      <th className="py-2 text-right font-medium">Menipis</th>
                     </>
                   )}
                 </tr>
@@ -251,68 +220,25 @@ function SuperAdminAreaSection({ section, byVillage = [], bySubdistrict = [], on
                   <tr key={row.village_id}>
                     <td className="py-2.5 pr-3 font-medium text-text">{row.village_name}</td>
                     <td className="py-2.5 pr-3 text-text-2">{row.subdistrict_name}</td>
-                    {section === 'sales' && (
+                    {section === 'sales' ? (
                       <>
-                        <td className="py-2.5 pr-3 text-right">
+                        <td className="py-2.5 pr-3 text-right tabular-nums">
                           <Num value={row.order_count} />
                         </td>
-                        <td className="py-2.5 text-right font-semibold text-text">
+                        <td className="py-2.5 text-right font-semibold text-text tabular-nums">
                           <Money value={row.net_sales} />
                         </td>
                       </>
-                    )}
-                    {section === 'profit' && (
+                    ) : (
                       <>
-                        <td className="py-2.5 pr-3 text-right">
-                          <Money value={row.product_revenue} />
-                        </td>
-                        <td className="py-2.5 pr-3 text-right font-semibold text-ok-700">
-                          <Money value={row.gross_profit} />
-                        </td>
-                        <td className="py-2.5 text-right">
-                          <Num value={row.margin_percent} suffix="%" />
-                        </td>
-                      </>
-                    )}
-                    {section === 'inventory' && (
-                      <>
-                        <td className="py-2.5 pr-3 text-right">
+                        <td className="py-2.5 pr-3 text-right tabular-nums">
                           <Num value={row.total_sku} />
                         </td>
-                        <td className="py-2.5 pr-3 text-right">
+                        <td className="py-2.5 pr-3 text-right tabular-nums">
+                          <Num value={row.total_units} />
+                        </td>
+                        <td className="py-2.5 text-right font-semibold text-text tabular-nums">
                           <Num value={row.low_stock_count} />
-                        </td>
-                        <td className="py-2.5 text-right font-semibold text-text">
-                          <Money value={row.inventory_valuation} />
-                        </td>
-                      </>
-                    )}
-                    {section === 'purchasing' && (
-                      <>
-                        <td className="py-2.5 pr-3 text-right">
-                          <Num value={row.po_count} />
-                        </td>
-                        <td className="py-2.5 pr-3 text-right">
-                          <Money value={row.total_spend} />
-                        </td>
-                        <td className="py-2.5 text-right font-semibold text-primary-700">
-                          <Money value={row.outstanding_debt} />
-                        </td>
-                      </>
-                    )}
-                    {section === 'opname_and_shifts' && (
-                      <>
-                        <td className="py-2.5 pr-3 text-right">
-                          <Num value={row.opname_count} />
-                        </td>
-                        <td className="py-2.5 pr-3 text-right">
-                          <Money value={row.net_diff_value} />
-                        </td>
-                        <td className="py-2.5 pr-3 text-right">
-                          <Num value={row.closed_shift_count} />
-                        </td>
-                        <td className="py-2.5 text-right">
-                          <Money value={row.total_diff_cash} />
                         </td>
                       </>
                     )}
@@ -331,39 +257,16 @@ function SuperAdminAreaSection({ section, byVillage = [], bySubdistrict = [], on
               <thead>
                 <tr className="border-b border-border text-text-3">
                   <th className="py-2 pr-3 font-medium">Kecamatan</th>
-                  {section === 'sales' && (
+                  {section === 'sales' ? (
                     <>
                       <th className="py-2 pr-3 text-right font-medium">Nota</th>
                       <th className="py-2 text-right font-medium">Omzet Bersih</th>
                     </>
-                  )}
-                  {section === 'profit' && (
-                    <>
-                      <th className="py-2 pr-3 text-right font-medium">Omzet Produk</th>
-                      <th className="py-2 pr-3 text-right font-medium">Laba Kotor</th>
-                      <th className="py-2 text-right font-medium">Margin</th>
-                    </>
-                  )}
-                  {section === 'inventory' && (
+                  ) : (
                     <>
                       <th className="py-2 pr-3 text-right font-medium">SKU</th>
-                      <th className="py-2 pr-3 text-right font-medium">Menipis</th>
-                      <th className="py-2 text-right font-medium">Valuasi</th>
-                    </>
-                  )}
-                  {section === 'purchasing' && (
-                    <>
-                      <th className="py-2 pr-3 text-right font-medium">PO</th>
-                      <th className="py-2 pr-3 text-right font-medium">Belanja</th>
-                      <th className="py-2 text-right font-medium">Hutang</th>
-                    </>
-                  )}
-                  {section === 'opname_and_shifts' && (
-                    <>
-                      <th className="py-2 pr-3 text-right font-medium">Opname</th>
-                      <th className="py-2 pr-3 text-right font-medium">Selisih Opname</th>
-                      <th className="py-2 pr-3 text-right font-medium">Shift</th>
-                      <th className="py-2 text-right font-medium">Selisih Kas</th>
+                      <th className="py-2 pr-3 text-right font-medium">Total Unit</th>
+                      <th className="py-2 text-right font-medium">Menipis</th>
                     </>
                   )}
                 </tr>
@@ -374,68 +277,25 @@ function SuperAdminAreaSection({ section, byVillage = [], bySubdistrict = [], on
                     <td className="py-2.5 pr-3 font-medium text-text">
                       Kec. {row.subdistrict_name}
                     </td>
-                    {section === 'sales' && (
+                    {section === 'sales' ? (
                       <>
-                        <td className="py-2.5 pr-3 text-right">
+                        <td className="py-2.5 pr-3 text-right tabular-nums">
                           <Num value={row.order_count} />
                         </td>
-                        <td className="py-2.5 text-right font-semibold text-text">
+                        <td className="py-2.5 text-right font-semibold text-text tabular-nums">
                           <Money value={row.net_sales} />
                         </td>
                       </>
-                    )}
-                    {section === 'profit' && (
+                    ) : (
                       <>
-                        <td className="py-2.5 pr-3 text-right">
-                          <Money value={row.product_revenue} />
-                        </td>
-                        <td className="py-2.5 pr-3 text-right font-semibold text-ok-700">
-                          <Money value={row.gross_profit} />
-                        </td>
-                        <td className="py-2.5 text-right">
-                          <Num value={row.margin_percent} suffix="%" />
-                        </td>
-                      </>
-                    )}
-                    {section === 'inventory' && (
-                      <>
-                        <td className="py-2.5 pr-3 text-right">
+                        <td className="py-2.5 pr-3 text-right tabular-nums">
                           <Num value={row.total_sku} />
                         </td>
-                        <td className="py-2.5 pr-3 text-right">
+                        <td className="py-2.5 pr-3 text-right tabular-nums">
+                          <Num value={row.total_units} />
+                        </td>
+                        <td className="py-2.5 text-right font-semibold text-text tabular-nums">
                           <Num value={row.low_stock_count} />
-                        </td>
-                        <td className="py-2.5 text-right font-semibold text-text">
-                          <Money value={row.inventory_valuation} />
-                        </td>
-                      </>
-                    )}
-                    {section === 'purchasing' && (
-                      <>
-                        <td className="py-2.5 pr-3 text-right">
-                          <Num value={row.po_count} />
-                        </td>
-                        <td className="py-2.5 pr-3 text-right">
-                          <Money value={row.total_spend} />
-                        </td>
-                        <td className="py-2.5 text-right font-semibold text-primary-700">
-                          <Money value={row.outstanding_debt} />
-                        </td>
-                      </>
-                    )}
-                    {section === 'opname_and_shifts' && (
-                      <>
-                        <td className="py-2.5 pr-3 text-right">
-                          <Num value={row.opname_count} />
-                        </td>
-                        <td className="py-2.5 pr-3 text-right">
-                          <Money value={row.net_diff_value} />
-                        </td>
-                        <td className="py-2.5 pr-3 text-right">
-                          <Num value={row.closed_shift_count} />
-                        </td>
-                        <td className="py-2.5 text-right">
-                          <Money value={row.total_diff_cash} />
                         </td>
                       </>
                     )}
@@ -452,7 +312,6 @@ function SuperAdminAreaSection({ section, byVillage = [], bySubdistrict = [], on
 
 function SalesReportView({ report }) {
   const s = report?.summary || {};
-  const byChannel = report?.by_channel || [];
   const byPayment = report?.by_payment_method || [];
   const byDelivery = report?.by_delivery_method || [];
   const daily = report?.daily || [];
@@ -488,26 +347,7 @@ function SalesReportView({ report }) {
         </MetricCard>
       </div>
 
-      <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
-        <SectionCard title="Perbandingan Channel">
-          <div className="space-y-2.5">
-            {byChannel.map((ch) => (
-              <div
-                key={ch.channel}
-                className="flex items-center justify-between gap-2 rounded-lg border border-border px-3 py-2.5"
-              >
-                <div>
-                  <div className="text-xs font-semibold text-text">{ch.label}</div>
-                  <div className="text-xs text-text-3">
-                    <Num value={ch.order_count} /> nota
-                  </div>
-                </div>
-                <Money value={ch.net_sales} className="text-sm font-bold text-text" />
-              </div>
-            ))}
-          </div>
-        </SectionCard>
-
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
         <SectionCard title="Metode Pembayaran">
           {byPayment.length === 0 ? (
             <p className="text-xs text-text-3">Belum ada transaksi selesai.</p>
@@ -519,7 +359,7 @@ function SalesReportView({ report }) {
                   className="flex items-center justify-between gap-2 border-b border-border/70 py-1.5 text-xs last:border-b-0"
                 >
                   <span className="font-medium text-text">{pm.payment_method}</span>
-                  <div className="text-right">
+                  <div className="text-right tabular-nums">
                     <div className="font-semibold text-text">
                       <Money value={pm.net_sales} />
                     </div>
@@ -544,7 +384,7 @@ function SalesReportView({ report }) {
                   className="flex items-center justify-between gap-2 border-b border-border/70 py-1.5 text-xs last:border-b-0"
                 >
                   <span className="font-medium text-text">{dm.delivery_method}</span>
-                  <div className="text-right">
+                  <div className="text-right tabular-nums">
                     <div className="font-semibold text-text">
                       <Money value={dm.net_sales} />
                     </div>
@@ -571,28 +411,20 @@ function SalesReportView({ report }) {
                 <tr className="border-b border-border text-text-3">
                   <th className="py-2 pr-3 font-medium">Tanggal</th>
                   <th className="py-2 pr-3 text-right font-medium">Nota</th>
-                  <th className="py-2 pr-3 text-right font-medium">Kasir (POS)</th>
-                  <th className="py-2 pr-3 text-right font-medium">Katalog WA</th>
                   <th className="py-2 text-right font-medium">Omzet Bersih</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-border/70">
-                {daily.map((row) => (
-                  <tr key={row.date}>
-                    <td className="py-2 pr-3 font-medium text-text">
-                      <DateText value={row.date} />
+                {daily.map((day) => (
+                  <tr key={day.date}>
+                    <td className="py-2 pr-3 font-medium text-text tabular-nums">
+                      <DateText value={day.date} />
                     </td>
-                    <td className="py-2 pr-3 text-right">
-                      <Num value={row.order_count} />
+                    <td className="py-2 pr-3 text-right tabular-nums">
+                      <Num value={day.order_count} />
                     </td>
-                    <td className="py-2 pr-3 text-right">
-                      <Money value={row.pos_sales} />
-                    </td>
-                    <td className="py-2 pr-3 text-right">
-                      <Money value={row.catalog_wa_sales} />
-                    </td>
-                    <td className="py-2 text-right font-semibold text-text">
-                      <Money value={row.net_sales} />
+                    <td className="py-2 text-right font-semibold text-text tabular-nums">
+                      <Money value={day.net_sales} />
                     </td>
                   </tr>
                 ))}
@@ -605,186 +437,16 @@ function SalesReportView({ report }) {
   );
 }
 
-function ProfitReportView({ report, onDownloadSlowMovingCsv }) {
-  const s = report?.summary || {};
-  const topProducts = report?.top_products || [];
-  const slowMoving = report?.slow_moving_products || [];
-  const showVillageCol = !report?.village_id;
-
-  return (
-    <div className="space-y-4">
-      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-        <MetricCard label="Omzet Produk">
-          <Money value={s.product_revenue} />
-        </MetricCard>
-        <MetricCard label="Total HPP">
-          <Money value={s.cost_total} />
-        </MetricCard>
-        <MetricCard
-          label="Laba Kotor"
-          toneClass={Number(s.gross_profit || 0) >= 0 ? 'text-ok-700' : 'text-primary-700'}
-        >
-          <Money value={s.gross_profit} />
-        </MetricCard>
-        <MetricCard
-          label="Margin Laba"
-          footer={
-            <span>
-              <Num value={s.order_count} /> nota selesai
-            </span>
-          }
-        >
-          <Num value={s.margin_percent} suffix="%" />
-        </MetricCard>
-      </div>
-
-      <SectionCard title="Top 10 Produk Terlaris">
-        {topProducts.length === 0 ? (
-          <p className="text-xs text-text-3">Belum ada produk terjual pada periode ini.</p>
-        ) : (
-          <>
-            <div className="space-y-2.5 md:hidden">
-              {topProducts.map((item, idx) => (
-                <div
-                  key={item.product_id || `${item.name}-${idx}`}
-                  className="rounded-lg border border-border p-3 space-y-1.5"
-                >
-                  <div className="flex items-start justify-between gap-2">
-                    <div>
-                      <div className="text-xs font-semibold text-text">{item.name}</div>
-                      {showVillageCol && (
-                        <div className="text-[11px] text-text-3">{item.kdkmp_name}</div>
-                      )}
-                    </div>
-                    <Badge variant="ok">
-                      <Num value={item.margin_percent} suffix="%" />
-                    </Badge>
-                  </div>
-                  <div className="flex flex-wrap justify-between gap-2 text-xs text-text-2">
-                    <span>
-                      Terjual: <Num value={item.qty_sold} /> {item.unit}
-                    </span>
-                    <span className="font-semibold text-ok-700">
-                      Laba: <Money value={item.gross_profit} />
-                    </span>
-                  </div>
-                </div>
-              ))}
-            </div>
-
-            <div className="hidden overflow-x-auto md:block">
-              <table className="w-full text-left text-xs">
-                <thead>
-                  <tr className="border-b border-border text-text-3">
-                    <th className="py-2 pr-3 font-medium">Produk</th>
-                    {showVillageCol && <th className="py-2 pr-3 font-medium">KDKMP</th>}
-                    <th className="py-2 pr-3 text-right font-medium">Qty</th>
-                    <th className="py-2 pr-3 text-right font-medium">Omzet</th>
-                    <th className="py-2 pr-3 text-right font-medium">HPP</th>
-                    <th className="py-2 pr-3 text-right font-medium">Laba Kotor</th>
-                    <th className="py-2 text-right font-medium">Margin</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-border/70">
-                  {topProducts.map((item, idx) => (
-                    <tr key={item.product_id || `${item.name}-${idx}`}>
-                      <td className="py-2.5 pr-3 font-medium text-text">
-                        {item.name} <span className="text-text-3">({item.unit})</span>
-                      </td>
-                      {showVillageCol && (
-                        <td className="py-2.5 pr-3 text-text-2">{item.kdkmp_name}</td>
-                      )}
-                      <td className="py-2.5 pr-3 text-right">
-                        <Num value={item.qty_sold} />
-                      </td>
-                      <td className="py-2.5 pr-3 text-right">
-                        <Money value={item.revenue} />
-                      </td>
-                      <td className="py-2.5 pr-3 text-right">
-                        <Money value={item.cost_total} />
-                      </td>
-                      <td className="py-2.5 pr-3 text-right font-semibold text-ok-700">
-                        <Money value={item.gross_profit} />
-                      </td>
-                      <td className="py-2.5 text-right">
-                        <Num value={item.margin_percent} suffix="%" />
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          </>
-        )}
-      </SectionCard>
-
-      <SectionCard
-        title="Produk Slow-Moving (0 Penjualan)"
-        action={
-          <div className="flex items-center gap-2">
-            <Badge variant="warn">
-              <Num value={s.slow_moving_count ?? slowMoving.length} /> SKU
-            </Badge>
-            {slowMoving.length > 0 && (
-              <MiniCsvButton label="CSV Slow-Moving" onClick={onDownloadSlowMovingCsv} />
-            )}
-          </div>
-        }
-      >
-        {slowMoving.length === 0 ? (
-          <p className="text-xs text-text-3">Semua produk memiliki penjualan pada periode ini.</p>
-        ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-xs">
-              <thead>
-                <tr className="border-b border-border text-text-3">
-                  <th className="py-2 pr-3 font-medium">Produk</th>
-                  {showVillageCol && <th className="py-2 pr-3 font-medium">KDKMP</th>}
-                  <th className="py-2 pr-3 font-medium">Kategori</th>
-                  <th className="py-2 pr-3 text-right font-medium">Stok</th>
-                  <th className="py-2 pr-3 text-right font-medium">Harga Beli</th>
-                  <th className="py-2 text-right font-medium">Nilai Stok</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-border/70">
-                {slowMoving.map((item) => (
-                  <tr key={item.product_id}>
-                    <td className="py-2 pr-3 font-medium text-text">
-                      {item.name} <span className="text-text-3">({item.unit})</span>
-                    </td>
-                    {showVillageCol && (
-                      <td className="py-2 pr-3 text-text-2">{item.kdkmp_name}</td>
-                    )}
-                    <td className="py-2 pr-3 text-text-2">{item.category_name || '-'}</td>
-                    <td className="py-2 pr-3 text-right">
-                      <Num value={item.stock_qty} />
-                    </td>
-                    <td className="py-2 pr-3 text-right">
-                      <Money value={item.cost_price} />
-                    </td>
-                    <td className="py-2 text-right font-semibold text-text">
-                      <Money value={item.stock_value} />
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </SectionCard>
-    </div>
-  );
-}
-
-function InventoryReportView({ report, onDownloadMovementsCsv }) {
+function InventoryReportView({ report, onDownloadMovementsCsv, onDownloadManualCsv }) {
   const s = report?.summary || {};
   const lowStock = report?.low_stock_products || [];
   const movements = report?.movements_summary || [];
+  const manualAdjustments = report?.manual_adjustments || [];
   const showVillageCol = !report?.village_id;
 
   return (
     <div className="space-y-4">
-      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
         <MetricCard
           label="Total SKU"
           footer={
@@ -797,9 +459,6 @@ function InventoryReportView({ report, onDownloadMovementsCsv }) {
         </MetricCard>
         <MetricCard label="Total Unit Fisik">
           <Num value={s.total_units} />
-        </MetricCard>
-        <MetricCard label="Valuasi Persediaan" toneClass="text-primary-700">
-          <Money value={s.inventory_valuation} />
         </MetricCard>
         <MetricCard
           label="Stok Menipis"
@@ -838,8 +497,7 @@ function InventoryReportView({ report, onDownloadMovementsCsv }) {
                   {showVillageCol && <th className="py-2 pr-3 font-medium">KDKMP</th>}
                   <th className="py-2 pr-3 text-right font-medium">Stok</th>
                   <th className="py-2 pr-3 text-right font-medium">Min</th>
-                  <th className="py-2 pr-3 text-right font-medium">Harga Beli</th>
-                  <th className="py-2 text-right font-medium">Valuasi</th>
+                  <th className="py-2 text-right font-medium">Harga Jual</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-border/70">
@@ -851,17 +509,14 @@ function InventoryReportView({ report, onDownloadMovementsCsv }) {
                     {showVillageCol && (
                       <td className="py-2.5 pr-3 text-text-2">{item.kdkmp_name}</td>
                     )}
-                    <td className="py-2.5 pr-3 text-right font-semibold text-primary-700">
+                    <td className="py-2.5 pr-3 text-right font-semibold text-primary-700 tabular-nums">
                       <Num value={item.stock_qty} />
                     </td>
-                    <td className="py-2.5 pr-3 text-right text-text-2">
+                    <td className="py-2.5 pr-3 text-right text-text-2 tabular-nums">
                       <Num value={item.min_stock} />
                     </td>
-                    <td className="py-2.5 pr-3 text-right">
-                      <Money value={item.cost_price} />
-                    </td>
-                    <td className="py-2.5 text-right font-semibold text-text">
-                      <Money value={item.valuation} />
+                    <td className="py-2.5 text-right font-semibold text-text tabular-nums">
+                      <Money value={item.price} />
                     </td>
                   </tr>
                 ))}
@@ -883,28 +538,24 @@ function InventoryReportView({ report, onDownloadMovementsCsv }) {
                 <th className="py-2 pr-3 text-right font-medium">Frekuensi</th>
                 <th className="py-2 pr-3 text-right font-medium">Masuk</th>
                 <th className="py-2 pr-3 text-right font-medium">Keluar</th>
-                <th className="py-2 pr-3 text-right font-medium">Selisih Unit</th>
-                <th className="py-2 text-right font-medium">Nilai Estimasi</th>
+                <th className="py-2 text-right font-medium">Selisih Unit</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-border/70">
               {movements.map((mv) => (
                 <tr key={mv.movement_type}>
                   <td className="py-2 pr-3 font-medium text-text">{mv.label}</td>
-                  <td className="py-2 pr-3 text-right">
+                  <td className="py-2 pr-3 text-right tabular-nums">
                     <Num value={mv.movement_count} />
                   </td>
-                  <td className="py-2 pr-3 text-right text-ok-700">
+                  <td className="py-2 pr-3 text-right text-ok-700 tabular-nums">
                     <Num value={mv.total_in} prefix={mv.total_in > 0 ? '+' : ''} />
                   </td>
-                  <td className="py-2 pr-3 text-right text-primary-700">
+                  <td className="py-2 pr-3 text-right text-primary-700 tabular-nums">
                     <Num value={mv.total_out} prefix={mv.total_out > 0 ? '-' : ''} />
                   </td>
-                  <td className="py-2 pr-3 text-right font-semibold text-text">
+                  <td className="py-2 text-right font-semibold text-text tabular-nums">
                     <Num value={mv.net_qty} prefix={mv.net_qty > 0 ? '+' : ''} />
-                  </td>
-                  <td className="py-2 text-right">
-                    <Money value={mv.total_value} />
                   </td>
                 </tr>
               ))}
@@ -912,351 +563,65 @@ function InventoryReportView({ report, onDownloadMovementsCsv }) {
           </table>
         </div>
       </SectionCard>
-    </div>
-  );
-}
-
-function PurchasingReportView({ report, onDownloadSuppliersCsv }) {
-  const s = report?.summary || {};
-  const bySupplier = report?.by_supplier || [];
-  const unpaidPos = report?.unpaid_pos || [];
-  const showVillageCol = !report?.village_id;
-
-  return (
-    <div className="space-y-4">
-      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-        <MetricCard
-          label="Total Belanja PO"
-          footer={
-            <span>
-              <Num value={s.po_count} /> PO diterima
-            </span>
-          }
-        >
-          <Money value={s.total_spend} />
-        </MetricCard>
-        <MetricCard label="Sudah Dibayar" toneClass="text-ok-700">
-          <Money value={s.paid_in_period} />
-        </MetricCard>
-        <MetricCard
-          label="Total Hutang PO"
-          toneClass={Number(s.total_outstanding_debt || 0) > 0 ? 'text-primary-700' : 'text-text'}
-          footer={
-            <span>
-              <Num value={s.unpaid_po_count} /> PO aktif
-            </span>
-          }
-        >
-          <Money value={s.total_outstanding_debt} />
-        </MetricCard>
-        <MetricCard
-          label="Hutang Jatuh Tempo"
-          toneClass={Number(s.overdue_debt || 0) > 0 ? 'text-primary-700' : 'text-text'}
-          footer={
-            <span>
-              <Num value={s.overdue_count} /> PO lewat tempo
-            </span>
-          }
-        >
-          <Money value={s.overdue_debt} />
-        </MetricCard>
-      </div>
 
       <SectionCard
-        title="Rekap per Supplier"
+        title="Catatan Edit Stok Manual (POS Asli / Koreksi)"
         action={
-          bySupplier.length > 0 ? (
-            <MiniCsvButton label="CSV Supplier" onClick={onDownloadSuppliersCsv} />
+          manualAdjustments.length > 0 ? (
+            <MiniCsvButton label="CSV Edit Manual" onClick={onDownloadManualCsv} />
           ) : null
         }
       >
-        {bySupplier.length === 0 ? (
-          <p className="text-xs text-text-3">Belum ada PO diterima pada periode ini.</p>
+        {manualAdjustments.length === 0 ? (
+          <p className="text-xs text-text-3">
+            Belum ada catatan edit stok manual pada periode ini.
+          </p>
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full text-left text-xs">
               <thead>
                 <tr className="border-b border-border text-text-3">
-                  <th className="py-2 pr-3 font-medium">Supplier</th>
-                  <th className="py-2 pr-3 text-right font-medium">PO</th>
-                  <th className="py-2 pr-3 text-right font-medium">Belanja</th>
-                  <th className="py-2 pr-3 text-right font-medium">Dibayar</th>
-                  <th className="py-2 text-right font-medium">Sisa Hutang</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-border/70">
-                {bySupplier.map((sup, idx) => (
-                  <tr key={sup.supplier_id || `sup-${idx}`}>
-                    <td className="py-2.5 pr-3 font-medium text-text">
-                      <div className="flex items-center gap-1.5">
-                        <span>{sup.supplier_name}</span>
-                        {sup.is_po_agrinas && <Badge variant="warn">Agrinas</Badge>}
-                      </div>
-                    </td>
-                    <td className="py-2.5 pr-3 text-right">
-                      <Num value={sup.po_count} />
-                    </td>
-                    <td className="py-2.5 pr-3 text-right font-semibold text-text">
-                      <Money value={sup.total_spend} />
-                    </td>
-                    <td className="py-2.5 pr-3 text-right text-ok-700">
-                      <Money value={sup.paid_amount} />
-                    </td>
-                    <td className="py-2.5 text-right text-primary-700">
-                      <Money value={sup.remaining_debt} />
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </SectionCard>
-
-      <SectionCard title="Daftar Hutang PO Belum Lunas & Jatuh Tempo">
-        {unpaidPos.length === 0 ? (
-          <p className="text-xs text-text-3">Tidak ada tagihan PO yang belum lunas.</p>
-        ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-xs">
-              <thead>
-                <tr className="border-b border-border text-text-3">
-                  <th className="py-2 pr-3 font-medium">Nomor PO</th>
+                  <th className="py-2 pr-3 font-medium">Waktu</th>
                   {showVillageCol && <th className="py-2 pr-3 font-medium">KDKMP</th>}
-                  <th className="py-2 pr-3 font-medium">Supplier</th>
-                  <th className="py-2 pr-3 font-medium">Jatuh Tempo</th>
-                  <th className="py-2 pr-3 text-right font-medium">Total</th>
-                  <th className="py-2 text-right font-medium">Sisa Hutang</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-border/70">
-                {unpaidPos.map((po) => (
-                  <tr key={po.po_id}>
-                    <td className="py-2.5 pr-3 font-medium text-text">
-                      <div>{po.po_number}</div>
-                      <div className="text-[11px] text-text-3">
-                        <DateText value={po.purchase_date} />
-                      </div>
-                    </td>
-                    {showVillageCol && (
-                      <td className="py-2.5 pr-3 text-text-2">{po.kdkmp_name}</td>
-                    )}
-                    <td className="py-2.5 pr-3 text-text-2">{po.supplier_name}</td>
-                    <td className="py-2.5 pr-3">
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        {po.due_date ? <DateText value={po.due_date} /> : <span>-</span>}
-                        {po.days_overdue > 0 && (
-                          <Badge variant="primary">
-                            +<Num value={po.days_overdue} /> hr
-                          </Badge>
-                        )}
-                      </div>
-                    </td>
-                    <td className="py-2.5 pr-3 text-right">
-                      <Money value={po.total_amount} />
-                    </td>
-                    <td className="py-2.5 text-right font-semibold text-primary-700">
-                      <Money value={po.remaining_debt} />
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </SectionCard>
-    </div>
-  );
-}
-
-function OpnameAndShiftsReportView({ report, onDownloadShiftsCsv }) {
-  const os = report?.opname_summary || {};
-  const byReason = report?.opname_by_reason || [];
-  const sessions = report?.opname_sessions || [];
-  const ss = report?.shift_summary || {};
-  const shifts = report?.shifts || [];
-  const showVillageCol = !report?.village_id;
-
-  return (
-    <div className="space-y-4">
-      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-        <MetricCard
-          label="Sesi Opname Selesai"
-          footer={
-            <span>
-              Diperiksa: <Num value={os.total_items_checked} /> SKU
-            </span>
-          }
-        >
-          <Num value={os.session_count} />
-        </MetricCard>
-        <MetricCard
-          label="Selisih Nilai Opname"
-          toneClass={Number(os.net_diff_value || 0) < 0 ? 'text-primary-700' : 'text-ok-700'}
-          footer={
-            <span>
-              Susut <Money value={os.shrinkage_value} /> · Surplus <Money value={os.surplus_value} />
-            </span>
-          }
-        >
-          <Money value={os.net_diff_value} />
-        </MetricCard>
-        <MetricCard
-          label="Shift Kasir Ditutup"
-          footer={
-            <span>
-              Sesuai: <Num value={ss.matched_shift_count} /> · Selisih:{' '}
-              <Num value={(ss.shortage_shift_count || 0) + (ss.surplus_shift_count || 0)} />
-            </span>
-          }
-        >
-          <Num value={ss.closed_shift_count} />
-        </MetricCard>
-        <MetricCard
-          label="Total Selisih Kas"
-          toneClass={Number(ss.total_diff_cash || 0) < 0 ? 'text-primary-700' : 'text-text'}
-          footer={
-            <span>
-              Aktual <Money value={ss.total_actual_cash} />
-            </span>
-          }
-        >
-          <Money value={ss.total_diff_cash} />
-        </MetricCard>
-      </div>
-
-      {byReason.length > 0 && (
-        <SectionCard title="Alasan Selisih Stock Opname">
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-xs">
-              <thead>
-                <tr className="border-b border-border text-text-3">
-                  <th className="py-2 pr-3 font-medium">Alasan</th>
-                  <th className="py-2 pr-3 text-right font-medium">SKU</th>
-                  <th className="py-2 pr-3 text-right font-medium">Selisih Qty</th>
-                  <th className="py-2 text-right font-medium">Selisih Nilai</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-border/70">
-                {byReason.map((r) => (
-                  <tr key={r.reason}>
-                    <td className="py-2 pr-3 font-medium text-text">
-                      {getOpnameReasonLabel(r.reason)}
-                    </td>
-                    <td className="py-2 pr-3 text-right">
-                      <Num value={r.item_count} />
-                    </td>
-                    <td className="py-2 pr-3 text-right">
-                      <Num value={r.net_diff_qty} prefix={r.net_diff_qty > 0 ? '+' : ''} />
-                    </td>
-                    <td className="py-2 text-right font-semibold text-text">
-                      <Money value={r.net_diff_value} />
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </SectionCard>
-      )}
-
-      <SectionCard title="Sesi Stock Opname Selesai">
-        {sessions.length === 0 ? (
-          <p className="text-xs text-text-3">Belum ada sesi stock opname final pada periode ini.</p>
-        ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-xs">
-              <thead>
-                <tr className="border-b border-border text-text-3">
-                  <th className="py-2 pr-3 font-medium">Nomor Opname</th>
-                  {showVillageCol && <th className="py-2 pr-3 font-medium">KDKMP</th>}
-                  <th className="py-2 pr-3 font-medium">Cakupan</th>
-                  <th className="py-2 pr-3 text-right font-medium">SKU</th>
-                  <th className="py-2 pr-3 text-right font-medium">Selisih Qty</th>
-                  <th className="py-2 pr-3 text-right font-medium">Selisih Nilai</th>
-                  <th className="py-2 font-medium">Finalisasi</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-border/70">
-                {sessions.map((so) => (
-                  <tr key={so.id}>
-                    <td className="py-2.5 pr-3 font-medium text-text">{so.opname_number}</td>
-                    {showVillageCol && (
-                      <td className="py-2.5 pr-3 text-text-2">{so.kdkmp_name}</td>
-                    )}
-                    <td className="py-2.5 pr-3 text-text-2">
-                      {SCOPE_LABELS[so.scope_type] || so.scope_type}
-                    </td>
-                    <td className="py-2.5 pr-3 text-right">
-                      <Num value={so.total_items} />
-                    </td>
-                    <td className="py-2.5 pr-3 text-right">
-                      <Num value={so.total_diff_qty} prefix={so.total_diff_qty > 0 ? '+' : ''} />
-                    </td>
-                    <td className="py-2.5 pr-3 text-right font-semibold text-text">
-                      <Money value={so.total_diff_value} />
-                    </td>
-                    <td className="py-2.5 text-text-2">
-                      <DateText value={so.finalized_at} mode="datetime" />
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </SectionCard>
-
-      <SectionCard
-        title="Riwayat Tutup Shift Kasir"
-        action={
-          shifts.length > 0 ? (
-            <MiniCsvButton label="CSV Shift Kasir" onClick={onDownloadShiftsCsv} />
-          ) : null
-        }
-      >
-        {shifts.length === 0 ? (
-          <p className="text-xs text-text-3">Belum ada shift kasir yang ditutup pada periode ini.</p>
-        ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-xs">
-              <thead>
-                <tr className="border-b border-border text-text-3">
-                  {showVillageCol && <th className="py-2 pr-3 font-medium">KDKMP</th>}
-                  <th className="py-2 pr-3 font-medium">Tutup Shift</th>
-                  <th className="py-2 pr-3 text-right font-medium">Modal</th>
-                  <th className="py-2 pr-3 text-right font-medium">Seharusnya</th>
-                  <th className="py-2 pr-3 text-right font-medium">Aktual</th>
+                  <th className="py-2 pr-3 font-medium">Produk</th>
+                  <th className="py-2 pr-3 font-medium">Catatan</th>
+                  <th className="py-2 pr-3 text-right font-medium">Awal &rarr; Akhir</th>
                   <th className="py-2 text-right font-medium">Selisih</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-border/70">
-                {shifts.map((sh) => (
-                  <tr key={sh.id}>
-                    {showVillageCol && (
-                      <td className="py-2.5 pr-3 font-medium text-text">{sh.kdkmp_name}</td>
-                    )}
-                    <td className="py-2.5 pr-3 text-text-2">
-                      <DateText value={sh.closed_at} mode="datetime" />
-                    </td>
-                    <td className="py-2.5 pr-3 text-right">
-                      <Money value={sh.opening_cash} />
-                    </td>
-                    <td className="py-2.5 pr-3 text-right">
-                      <Money value={sh.expected_cash} />
-                    </td>
-                    <td className="py-2.5 pr-3 text-right">
-                      <Money value={sh.actual_cash} />
-                    </td>
-                    <td
-                      className={`py-2.5 text-right font-semibold ${
-                        Number(sh.diff_cash || 0) < 0 ? 'text-primary-700' : 'text-ok-700'
-                      }`}
-                    >
-                      <Money value={sh.diff_cash} />
-                    </td>
-                  </tr>
-                ))}
+                {manualAdjustments.map((adj) => {
+                  const delta = Number(adj.qty_delta || 0);
+                  return (
+                    <tr key={adj.id}>
+                      <td className="py-2.5 pr-3 text-text-2 whitespace-nowrap tabular-nums">
+                        <DateText value={adj.created_at} mode="datetime" />
+                      </td>
+                      {showVillageCol && (
+                        <td className="py-2.5 pr-3 text-text-2">{adj.kdkmp_name}</td>
+                      )}
+                      <td className="py-2.5 pr-3 font-medium text-text">
+                        {adj.product_name}{' '}
+                        <span className="text-text-3">({adj.unit})</span>
+                      </td>
+                      <td className="py-2.5 pr-3 text-text-2">{adj.note || '-'}</td>
+                      <td className="py-2.5 pr-3 text-right text-text-2 tabular-nums">
+                        <Num value={adj.qty_before} /> &rarr; <Num value={adj.qty_after} />
+                      </td>
+                      <td
+                        className={`py-2.5 text-right font-semibold tabular-nums ${
+                          delta > 0
+                            ? 'text-ok-700'
+                            : delta < 0
+                              ? 'text-primary-700'
+                              : 'text-text-2'
+                        }`}
+                      >
+                        <Num value={delta} prefix={delta > 0 ? '+' : ''} />
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>
@@ -1445,7 +810,7 @@ export function AdminReportsPage({
               role="tab"
               aria-selected={isActive}
               onClick={() => setTabState({ search: routerSearch, tabId: tab.id })}
-              className={`min-h-11 shrink-0 rounded-lg px-3.5 text-xs font-semibold transition-colors ${
+              className={`min-h-11 shrink-0 rounded-lg px-3.5 text-xs font-semibold transition-colors cursor-pointer ${
                 isActive
                   ? 'bg-primary-700 text-white'
                   : 'border border-border bg-surface text-text-2 hover:bg-surface-3'
@@ -1474,7 +839,7 @@ export function AdminReportsPage({
                   role="radio"
                   aria-checked={isActive}
                   onClick={() => handleSelectPreset(opt.id)}
-                  className={`min-h-11 rounded-lg px-3 text-xs font-semibold transition-colors ${
+                  className={`min-h-11 rounded-lg px-3 text-xs font-semibold transition-colors cursor-pointer ${
                     isActive
                       ? 'bg-primary-700 text-white'
                       : 'border border-border bg-surface text-text-2 hover:bg-surface-3'
@@ -1558,28 +923,11 @@ export function AdminReportsPage({
           ) : report ? (
             <>
               {activeTab === 'sales' && <SalesReportView report={report} />}
-              {activeTab === 'profit' && (
-                <ProfitReportView
-                  report={report}
-                  onDownloadSlowMovingCsv={() => handleDownloadCsv('slow_moving')}
-                />
-              )}
               {activeTab === 'inventory' && (
                 <InventoryReportView
                   report={report}
                   onDownloadMovementsCsv={() => handleDownloadCsv('movements')}
-                />
-              )}
-              {activeTab === 'purchasing' && (
-                <PurchasingReportView
-                  report={report}
-                  onDownloadSuppliersCsv={() => handleDownloadCsv('suppliers')}
-                />
-              )}
-              {activeTab === 'opname_and_shifts' && (
-                <OpnameAndShiftsReportView
-                  report={report}
-                  onDownloadShiftsCsv={() => handleDownloadCsv('shifts')}
+                  onDownloadManualCsv={() => handleDownloadCsv('manual_adjustments')}
                 />
               )}
 

@@ -4,10 +4,8 @@ import {
   generateCatalogQrDataUrl,
 } from './catalogShare';
 import {
-  COOPERATIVE_LOGO_HEIGHT,
-  COOPERATIVE_LOGO_WIDTH,
   DEFAULT_COOPERATIVE_LOGO_SRC,
-  drawCooperativeLogoToCanvas,
+  drawCompactCooperativeLogoToCanvas,
   formatCooperativeLogoLabel,
 } from './cooperativeLogo';
 import { calcDiscountPercent, formatRupiah } from './format';
@@ -309,20 +307,6 @@ export async function loadCanvasProductImage(rawUrl, localOverrideUrl = '') {
   }
 
   return { image: null, objectUrl: '', corsError: true };
-}
-
-function buildLogoOffscreenCanvas(logoImage, village, palette) {
-  if (typeof document === 'undefined') return null;
-  const offscreen = document.createElement('canvas');
-  try {
-    drawCooperativeLogoToCanvas(offscreen, logoImage, village, {
-      bgColor: palette.surface,
-      textColor: palette.text,
-    });
-    return offscreen;
-  } catch {
-    return null;
-  }
 }
 
 function roundedRectPath(ctx, x, y, w, h, radius) {
@@ -1043,7 +1027,7 @@ function drawFooterBar(
   footerRect,
   {
     village,
-    logoCanvas,
+    logoImage,
     qrImage,
     showQr,
     showWhatsapp,
@@ -1063,21 +1047,28 @@ function drawFooterBar(
   const qrX = x + w - padX - qrBoxW;
   const qrY = y + (h - qrBoxH) / 2;
 
-  const logoH = Math.min(110, h - 36);
-  const logoW = Math.round((logoH * COOPERATIVE_LOGO_WIDTH) / COOPERATIVE_LOGO_HEIGHT);
+  const hasLogo = Boolean(logoImage);
+  const logoH = hasLogo ? Math.min(176, h - 16) : 0;
+  const logoW = hasLogo ? Math.round(logoH * 1.22) : 0;
   const logoX = x + padX;
   const logoY = y + (h - logoH) / 2;
 
-  if (logoCanvas) {
-    fillRoundedRect(ctx, logoX - 6, logoY - 6, logoW + 12, logoH + 12, 16, {
+  if (hasLogo) {
+    fillRoundedRect(ctx, logoX, logoY, logoW, logoH, 16, {
       fill: palette.surface,
       stroke: darkMode ? null : palette.border,
       lineWidth: 2,
     });
-    ctx.drawImage(logoCanvas, logoX, logoY, logoW, logoH);
+    drawCompactCooperativeLogoToCanvas(
+      ctx,
+      { x: logoX, y: logoY, w: logoW, h: logoH },
+      logoImage,
+      village,
+      { textColor: palette.text }
+    );
   }
 
-  const infoX = logoCanvas ? logoX + logoW + 24 : x + padX;
+  const infoX = hasLogo ? logoX + logoW + 24 : x + padX;
   const infoRight = hasQr ? qrX - 24 : x + w - padX;
   const infoW = Math.max(120, infoRight - infoX);
 
@@ -1111,7 +1102,7 @@ function drawFooterBar(
 
   const titleSize = fitTextSize(ctx, coopName, {
     weight: 800,
-    startSize: 30,
+    startSize: h >= 190 ? 34 : 30,
     minSize: 20,
     maxWidth: infoW,
   });
@@ -1203,7 +1194,6 @@ export function drawPromoPosterToCanvas(
   const cleanSubtitle = String(subtitle ?? '').trim();
   const resolvedCatalogUrl =
     String(catalogUrl ?? '').trim() || buildVillageCatalogUrl(village);
-  const logoCanvas = buildLogoOffscreenCanvas(logoImage, village, palette);
 
   const headerH = isStory ? 228 : format.id === 'square' ? 164 : 186;
   const footerH = isStory ? 216 : format.id === 'square' ? 176 : 196;
@@ -1303,7 +1293,7 @@ export function drawPromoPosterToCanvas(
       { x: marginX, y: footerTop, w: innerW, h: footerH },
       {
         village,
-        logoCanvas,
+        logoImage,
         qrImage,
         showQr,
         showWhatsapp,
@@ -1342,27 +1332,42 @@ export function drawPromoPosterToCanvas(
     });
 
     const headlineText = cleanSubtitle || labelText;
+    const headerRightReserve = logoImage ? 186 : 0;
     const subSize = fitTextSize(ctx, headlineText, {
       weight: 800,
       startSize: 42,
       minSize: 24,
-      maxWidth: innerW - 180,
+      maxWidth: innerW - headerRightReserve,
     });
     ctx.save();
     ctx.fillStyle = palette.text;
     ctx.textAlign = 'left';
     ctx.textBaseline = 'top';
     ctx.font = `800 ${subSize}px ${FONT_STACK}`;
-    ctx.fillText(headlineText, marginX, headerTop + 72, innerW - 180);
+    ctx.fillText(headlineText, marginX, headerTop + 72, innerW - headerRightReserve);
     ctx.restore();
 
-    if (logoCanvas) {
-      const miniH = 96;
-      const miniW = Math.round((miniH * COOPERATIVE_LOGO_WIDTH) / COOPERATIVE_LOGO_HEIGHT);
-      ctx.drawImage(logoCanvas, W - marginX - miniW, headerTop + 6, miniW, miniH);
+    const dividerY = topSafe + headerH - 12;
+    if (logoImage) {
+      const miniH = Math.min(126, dividerY - headerTop - 8);
+      const miniW = Math.round(miniH * 1.22);
+      const miniX = W - marginX - miniW;
+      const miniY =
+        headerTop + Math.max(0, (dividerY - headerTop - miniH) / 2 - 4);
+      fillRoundedRect(ctx, miniX, miniY, miniW, miniH, 14, {
+        fill: palette.surface,
+        stroke: palette.border,
+        lineWidth: 1.5,
+      });
+      drawCompactCooperativeLogoToCanvas(
+        ctx,
+        { x: miniX, y: miniY, w: miniW, h: miniH },
+        logoImage,
+        village,
+        { textColor: palette.text }
+      );
     }
 
-    const dividerY = topSafe + headerH - 12;
     ctx.fillStyle = palette.border;
     ctx.fillRect(marginX, dividerY, innerW, 2);
 
@@ -1415,7 +1420,7 @@ export function drawPromoPosterToCanvas(
       { x: marginX - 16, y: footerTop, w: innerW + 32, h: footerH },
       {
         village,
-        logoCanvas,
+        logoImage,
         qrImage,
         showQr,
         showWhatsapp,
@@ -1551,7 +1556,7 @@ export function drawPromoPosterToCanvas(
     { x: contentX - 10, y: stubTop + 6, w: contentW + 20, h: stubH - 6 },
     {
       village,
-      logoCanvas,
+      logoImage,
       qrImage,
       showQr,
       showWhatsapp,

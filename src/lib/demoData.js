@@ -2,11 +2,7 @@ import { isReservedSlug } from '../config/reservedSlugs';
 import { isValidPhone, normalizePhone } from './whatsapp';
 import { SUPER_ADMIN_USER_ID, ORDER_STATUSES } from './demoConstants';
 import {
-  computeMovingAverageCost,
-  computePoDueDate,
-  computePoPaymentStatus,
   getJakartaTodayDateString,
-  isLowStock,
   shiftIsoDate,
 } from './inventory';
 
@@ -1077,11 +1073,9 @@ export function resetDemoAdminData() {
   demoMasterProductSeq = 10;
   demoStorageObjects = new Map();
   resetDemoStockMovements();
-  resetDemoCashShifts();
   resetDemoOrderLogs();
   resetDemoOrders();
   resetDemoSuppliersAndPOs();
-  resetDemoStockOpnames();
 }
 
 export const DEMO_CATALOGS = {
@@ -2935,31 +2929,31 @@ export function generateInitialDemoOrders(baseDate = new Date()) {
     },
     {
       id: 'order-demo-9',
-      order_number: 'POS-20261111-009',
+      order_number: 'ORD-20261111-009',
       village_id: GOLOKAN_VILLAGE_ID,
-      channel: 'pos',
-      customer_name: 'Ibu Sulastri (Kasir)',
-      customer_phone: '',
-      customer_address: '',
+      channel: 'catalog_wa',
+      customer_name: 'Ibu Sulastri',
+      customer_phone: '081234500009',
+      customer_address: 'RT 02 RW 01 Desa Golokan',
       delivery_method: 'Ambil di Koperasi',
       payment_method: 'Tunai',
       items: [
         { product_id: pBerasPandan.id, name: pBerasPandan.name, qty: 1, price: pBerasPandan.price, unit: pBerasPandan.unit },
         { product_id: pGula1kg.id, name: pGula1kg.name, qty: 2, price: pGula1kg.price, unit: pGula1kg.unit },
       ],
-      note: 'Pembelian langsung di loket KDKMP',
+      note: 'Diambil di koperasi',
       status: 'completed',
       daysAgo: 0,
       hoursAgo: 2,
     },
     {
       id: 'order-demo-10',
-      order_number: 'POS-20261110-010',
+      order_number: 'ORD-20261110-010',
       village_id: SUKOREJO_VILLAGE_ID,
-      channel: 'pos',
-      customer_name: 'Pak Hendro (Kasir)',
-      customer_phone: '',
-      customer_address: '',
+      channel: 'catalog_wa',
+      customer_name: 'Pak Hendro',
+      customer_phone: '081234500010',
+      customer_address: 'RT 03 RW 02 Desa Sukorejo',
       delivery_method: 'Ambil di Koperasi',
       payment_method: 'Transfer-QRIS',
       items: [
@@ -3485,12 +3479,6 @@ export function resetDemoOrders() {
   return demoOrders;
 }
 
-export const DEMO_CASH_SHIFTS_KEY = 'kdkmp:demo_cash_shifts';
-export const DEMO_CASH_DRAWER_LOGS_KEY = 'kdkmp:demo_cash_drawer_logs';
-
-let demoCashShifts = null;
-let demoCashDrawerLogs = null;
-
 function readPersistedDemoList(storageKey) {
   try {
     if (typeof window !== 'undefined' && window.localStorage) {
@@ -3517,415 +3505,6 @@ function writePersistedDemoList(storageKey, list) {
   } catch {
     // ignore
   }
-}
-
-function ensureDemoCashShifts() {
-  if (!demoCashShifts) {
-    demoCashShifts = readPersistedDemoList(DEMO_CASH_SHIFTS_KEY) || [];
-  }
-  return demoCashShifts;
-}
-
-function ensureDemoCashDrawerLogs() {
-  if (!demoCashDrawerLogs) {
-    demoCashDrawerLogs = readPersistedDemoList(DEMO_CASH_DRAWER_LOGS_KEY) || [];
-  }
-  return demoCashDrawerLogs;
-}
-
-export function resetDemoCashShifts() {
-  demoCashShifts = [];
-  demoCashDrawerLogs = [];
-  writePersistedDemoList(DEMO_CASH_SHIFTS_KEY, null);
-  writePersistedDemoList(DEMO_CASH_DRAWER_LOGS_KEY, null);
-}
-
-export function getDemoActiveCashShift(villageId) {
-  if (!villageId) return null;
-  const shifts = ensureDemoCashShifts();
-  const found = shifts
-    .filter((s) => s.village_id === villageId && s.status === 'open')
-    .sort((a, b) => new Date(b.opened_at) - new Date(a.opened_at))[0];
-  return found ? { ...found } : null;
-}
-
-export function listDemoCashShifts({ villageId = null, isSuperAdmin = false, limit = 20 } = {}) {
-  let list = [...ensureDemoCashShifts()];
-  if (!isSuperAdmin) {
-    if (!villageId) return [];
-    list = list.filter((s) => s.village_id === villageId);
-  } else if (villageId) {
-    list = list.filter((s) => s.village_id === villageId);
-  }
-  const safeLimit = Math.min(Math.max(Number(limit) || 20, 1), 100);
-  return list
-    .sort((a, b) => new Date(b.opened_at) - new Date(a.opened_at))
-    .slice(0, safeLimit)
-    .map((s) => ({ ...s }));
-}
-
-export function openDemoCashShift({
-  villageId,
-  openingCash = 0,
-  note = '',
-  isSuperAdmin = false,
-  actorUserId = null,
-} = {}) {
-  if (isSuperAdmin) {
-    throw new Error('Akses ditolak.');
-  }
-  if (!villageId) {
-    throw new Error('ID KDKMP wajib diisi.');
-  }
-  const parsedOpening = Math.round(Number(openingCash ?? 0));
-  if (!Number.isFinite(parsedOpening) || parsedOpening < 0) {
-    throw new Error('Modal awal shift tidak boleh negatif.');
-  }
-  if (getDemoActiveCashShift(villageId)) {
-    throw new Error('Masih ada shift kasir yang sedang aktif di KDKMP ini.');
-  }
-
-  const nowIso = new Date().toISOString();
-  const shift = {
-    id: `shift-demo-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-    village_id: String(villageId).trim(),
-    opened_by: actorUserId ? String(actorUserId) : null,
-    opened_at: nowIso,
-    opening_cash: parsedOpening,
-    closed_by: null,
-    closed_at: null,
-    expected_cash: null,
-    actual_cash: null,
-    diff_cash: null,
-    status: 'open',
-    note: String(note || '').trim(),
-    created_at: nowIso,
-    updated_at: nowIso,
-  };
-
-  const next = [shift, ...ensureDemoCashShifts()];
-  demoCashShifts = next;
-  writePersistedDemoList(DEMO_CASH_SHIFTS_KEY, next);
-  return { ...shift };
-}
-
-export function getDemoCashDrawerLogs({ shiftId = null, villageId = null, isSuperAdmin = false } = {}) {
-  let list = [...ensureDemoCashDrawerLogs()];
-  if (!isSuperAdmin && !villageId) return [];
-  if (villageId) {
-    list = list.filter((l) => l.village_id === villageId);
-  }
-  if (shiftId) {
-    list = list.filter((l) => l.shift_id === shiftId);
-  }
-  return list
-    .sort((a, b) => new Date(b.created_at) - new Date(a.created_at))
-    .map((l) => ({ ...l }));
-}
-
-export function addDemoCashDrawerLog({
-  shiftId,
-  type,
-  amount,
-  category = 'lainnya',
-  note = '',
-  villageId = null,
-  isSuperAdmin = false,
-  actorUserId = null,
-} = {}) {
-  if (isSuperAdmin) {
-    throw new Error('Akses ditolak.');
-  }
-  const shift = ensureDemoCashShifts().find((s) => s.id === shiftId);
-  if (!shift) {
-    throw new Error('Shift kasir tidak ditemukan.');
-  }
-  if (villageId && shift.village_id !== villageId) {
-    throw new Error('Akses ditolak.');
-  }
-  if (shift.status !== 'open') {
-    throw new Error('Shift kasir sudah ditutup.');
-  }
-  const cleanType = String(type || '').trim().toLowerCase();
-  if (cleanType !== 'in' && cleanType !== 'out') {
-    throw new Error('Jenis mutasi kas harus in atau out.');
-  }
-  const parsedAmount = Math.round(Number(amount));
-  if (!Number.isFinite(parsedAmount) || parsedAmount <= 0) {
-    throw new Error('Nominal kas harus lebih besar dari nol.');
-  }
-
-  const log = {
-    id: `drawer-demo-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-    shift_id: shift.id,
-    village_id: shift.village_id,
-    type: cleanType,
-    amount: parsedAmount,
-    category: String(category || 'lainnya').trim() || 'lainnya',
-    note: String(note || '').trim(),
-    created_by: actorUserId ? String(actorUserId) : null,
-    created_at: new Date().toISOString(),
-  };
-
-  const next = [log, ...ensureDemoCashDrawerLogs()];
-  demoCashDrawerLogs = next;
-  writePersistedDemoList(DEMO_CASH_DRAWER_LOGS_KEY, next);
-  return { ...log };
-}
-
-export function closeDemoCashShift({
-  shiftId,
-  actualCash,
-  note = '',
-  villageId = null,
-  isSuperAdmin = false,
-  actorUserId = null,
-} = {}) {
-  if (isSuperAdmin) {
-    throw new Error('Akses ditolak.');
-  }
-  const list = ensureDemoCashShifts();
-  const idx = list.findIndex((s) => s.id === shiftId);
-  if (idx === -1) {
-    throw new Error('Shift kasir tidak ditemukan.');
-  }
-  const shift = list[idx];
-  if (villageId && shift.village_id !== villageId) {
-    throw new Error('Akses ditolak.');
-  }
-  if (shift.status !== 'open') {
-    throw new Error('Shift kasir sudah ditutup sebelumnya.');
-  }
-  const parsedActual = Math.round(Number(actualCash));
-  if (actualCash === null || actualCash === undefined || actualCash === '' || !Number.isFinite(parsedActual) || parsedActual < 0) {
-    throw new Error('Nominal kas fisik tidak boleh negatif.');
-  }
-
-  const orders = getDemoOrders({ isSuperAdmin: true }).filter(
-    (o) =>
-      o.shift_id === shift.id &&
-      o.status !== 'cancelled' &&
-      o.payment_status === 'paid' &&
-      String(o.payment_method || '').toLowerCase() === 'tunai'
-  );
-  const cashSales = orders.reduce((sum, o) => sum + Math.max(0, Math.round(Number(o.total || 0))), 0);
-
-  const logs = getDemoCashDrawerLogs({ shiftId: shift.id, isSuperAdmin: true });
-  const cashIn = logs.filter((l) => l.type === 'in').reduce((s, l) => s + l.amount, 0);
-  const cashOut = logs.filter((l) => l.type === 'out').reduce((s, l) => s + l.amount, 0);
-
-  const expectedCash = shift.opening_cash + cashSales + cashIn - cashOut;
-  const diffCash = parsedActual - expectedCash;
-  const nowIso = new Date().toISOString();
-
-  const updated = {
-    ...shift,
-    closed_by: actorUserId ? String(actorUserId) : null,
-    closed_at: nowIso,
-    expected_cash: expectedCash,
-    actual_cash: parsedActual,
-    diff_cash: diffCash,
-    status: 'closed',
-    note: String(note || '').trim() || shift.note || '',
-    updated_at: nowIso,
-  };
-
-  const next = [...list];
-  next[idx] = updated;
-  demoCashShifts = next;
-  writePersistedDemoList(DEMO_CASH_SHIFTS_KEY, next);
-  return { ...updated };
-}
-
-export function createDemoPosOrder({
-  villageId,
-  items = [],
-  discountAmount = 0,
-  deliveryFee = 0,
-  customer = {},
-  paymentMethod = 'Tunai',
-  cashTendered = null,
-  status = 'completed',
-  note = '',
-  isSuperAdmin = false,
-  actorUserId = null,
-} = {}) {
-  if (isSuperAdmin) {
-    throw new Error('Akses ditolak.');
-  }
-  if (!villageId) {
-    throw new Error('ID KDKMP wajib diisi.');
-  }
-  if (!Array.isArray(items) || items.length === 0) {
-    throw new Error('Keranjang POS tidak boleh kosong.');
-  }
-  const cleanDiscount = Math.round(Number(discountAmount ?? 0));
-  const cleanDelivery = Math.round(Number(deliveryFee ?? 0));
-  if (!Number.isFinite(cleanDiscount) || cleanDiscount < 0 || !Number.isFinite(cleanDelivery) || cleanDelivery < 0) {
-    throw new Error('Diskon dan ongkir tidak boleh negatif.');
-  }
-  const cleanStatus = String(status || 'completed').trim();
-  if (cleanStatus !== 'completed' && cleanStatus !== 'processing') {
-    throw new Error('Status awal transaksi POS harus completed atau processing.');
-  }
-  const cleanPayment = String(paymentMethod || 'Tunai').trim();
-  if (cleanPayment !== 'Tunai' && cleanPayment !== 'Transfer / QRIS') {
-    throw new Error('Metode pembayaran POS harus Tunai atau Transfer / QRIS.');
-  }
-
-  const villageProducts = demoProductsByVillage[villageId] || [];
-  const aggQty = new Map();
-  for (const raw of items) {
-    const pid = String(raw?.product_id ?? raw?.id ?? '').trim();
-    const qty = Math.round(Number(raw?.qty));
-    if (!pid || !Number.isFinite(qty) || qty <= 0) {
-      throw new Error('Item transaksi POS tidak valid.');
-    }
-    aggQty.set(pid, (aggQty.get(pid) || 0) + qty);
-  }
-
-  const lockedMap = new Map();
-  for (const [pid, reqQty] of Array.from(aggQty.entries()).sort((a, b) => a[0].localeCompare(b[0]))) {
-    const prod = villageProducts.find((p) => p.id === pid);
-    if (!prod) {
-      throw new Error('Produk pada keranjang tidak ditemukan di KDKMP ini.');
-    }
-    if (prod.stock_status === 'habis') {
-      throw new Error(`Stok "${prod.name}" habis.`);
-    }
-    if (prod.track_stock && prod.stock_status !== 'pre-order') {
-      const available = Math.max(0, Math.floor(Number(prod.stock_qty ?? 0) || 0));
-      if (available < reqQty) {
-        throw new Error(`Stok "${prod.name}" tidak mencukupi (tersedia ${available}, diminta ${reqQty}).`);
-      }
-    }
-    lockedMap.set(pid, prod);
-  }
-
-  let itemsCount = 0;
-  let subtotal = 0;
-  let itemsDiscount = 0;
-  let costTotal = 0;
-  const itemsOut = [];
-
-  for (const raw of items) {
-    const pid = String(raw?.product_id ?? raw?.id ?? '').trim();
-    const qty = Math.round(Number(raw?.qty));
-    const prod = lockedMap.get(pid);
-    const price = Math.max(0, Math.round(Number(prod.price ?? 0)));
-    const gross = price * qty;
-    const itemDisc = Math.max(0, Math.round(Number(raw?.discount_amount ?? 0)));
-    if (itemDisc > gross) {
-      throw new Error(`Diskon item "${prod.name}" melebihi subtotal item.`);
-    }
-    const lineNet = gross - itemDisc;
-    const unitCost = Math.max(0, Math.round(Number(prod.cost_price ?? 0)));
-    itemsCount += qty;
-    subtotal += gross;
-    itemsDiscount += itemDisc;
-    costTotal += unitCost * qty;
-    itemsOut.push({
-      product_id: prod.id,
-      name: prod.name,
-      price,
-      qty,
-      discount_amount: itemDisc,
-      line_total: lineNet,
-      unit: prod.unit || 'pcs',
-      cost_price: unitCost,
-    });
-  }
-
-  if (cleanDiscount > Math.max(0, subtotal - itemsDiscount)) {
-    throw new Error('Diskon nota melebihi total belanja.');
-  }
-
-  const totalDiscount = itemsDiscount + cleanDiscount;
-  const total = Math.max(0, subtotal - totalDiscount) + cleanDelivery;
-
-  let resolvedCashTendered = null;
-  let changeAmount = 0;
-  if (cleanPayment === 'Tunai') {
-    const parsedCash =
-      cashTendered === null || cashTendered === undefined || cashTendered === ''
-        ? NaN
-        : Math.round(Number(cashTendered));
-    if (!Number.isFinite(parsedCash) || parsedCash < total) {
-      throw new Error('Nominal tunai kurang dari total pembayaran.');
-    }
-    resolvedCashTendered = parsedCash;
-    changeAmount = parsedCash - total;
-  }
-
-  const activeShift = getDemoActiveCashShift(villageId);
-  const now = new Date();
-  const dateStr = now.toISOString().slice(0, 10).replace(/-/g, '');
-  const randCode = Math.random().toString(36).substring(2, 6).toUpperCase();
-  const orderNumber = `POS-${dateStr}-${randCode}`;
-
-  const orderId = `order-demo-${Date.now()}-${Math.floor(Math.random() * 1000)}`;
-  const newOrder = {
-    id: orderId,
-    order_number: orderNumber,
-    village_id: String(villageId).trim(),
-    channel: 'pos',
-    shift_id: activeShift ? activeShift.id : null,
-    customer_name: String(customer?.name || '').trim() || 'Pelanggan Umum',
-    customer_phone: String(customer?.phone || '').trim(),
-    customer_address: String(customer?.address || '').trim(),
-    delivery_method:
-      String(customer?.delivery_method || '').trim() ||
-      (cleanDelivery > 0 ? 'Diantar' : 'Ambil di Koperasi'),
-    payment_method: cleanPayment,
-    items: itemsOut,
-    items_count: itemsCount,
-    subtotal,
-    discount_amount: totalDiscount,
-    delivery_fee: cleanDelivery,
-    total,
-    cash_tendered: resolvedCashTendered,
-    change_amount: changeAmount,
-    payment_status: 'paid',
-    cost_total: costTotal,
-    stock_deducted: true,
-    note: String(note || '').trim(),
-    status: cleanStatus,
-    created_at: now.toISOString(),
-    updated_at: now.toISOString(),
-  };
-
-  const nextOrders = [newOrder, ...getDemoOrders({ isSuperAdmin: true })];
-  writePersistedDemoOrders(nextOrders);
-
-  for (const [pid, reqQty] of Array.from(aggQty.entries()).sort((a, b) => a[0].localeCompare(b[0]))) {
-    const prod = lockedMap.get(pid);
-    if (prod.track_stock && prod.stock_status !== 'pre-order') {
-      const qtyBefore = Math.max(0, Math.floor(Number(prod.stock_qty ?? 0) || 0));
-      const qtyAfter = qtyBefore - reqQty;
-      const updatedProd = syncDemoProductStockStatus({
-        ...prod,
-        stock_qty: qtyAfter,
-        updated_at: now.toISOString(),
-      });
-      demoProductsByVillage[villageId] = (demoProductsByVillage[villageId] || []).map((p) =>
-        p.id === prod.id ? updatedProd : p
-      );
-      appendDemoStockMovement({
-        villageId,
-        product: updatedProd,
-        movementType: 'sale_pos',
-        qtyBefore,
-        qtyDelta: -reqQty,
-        qtyAfter,
-        refTable: 'orders',
-        refId: newOrder.id,
-        note: `Penjualan POS #${newOrder.order_number}`,
-        actorUserId,
-      });
-    }
-  }
-
-  return { ...newOrder };
 }
 
 // -------------------------------------------------------------
@@ -3993,21 +3572,8 @@ function generateInitialDemoSuppliers() {
 
 function generateInitialDemoPurchaseOrders() {
   const today = getJakartaTodayDateString();
-  const overduePurchaseDate = computePoDueDate(today, 0)
-    ? (() => {
-        const d = new Date(`${today}T00:00:00Z`);
-        d.setUTCDate(d.getUTCDate() - 9);
-        return d.toISOString().slice(0, 10);
-      })()
-    : '2026-11-01';
-  const overdueDueDate = computePoDueDate(overduePurchaseDate, 7);
-
-  const recentDate = (() => {
-    const d = new Date(`${today}T00:00:00Z`);
-    d.setUTCDate(d.getUTCDate() - 1);
-    return d.toISOString().slice(0, 10);
-  })();
-  const upcomingDueDate = computePoDueDate(recentDate, 14);
+  const earlierDate = shiftIsoDate(today, -3) || '2026-11-10';
+  const recentDate = shiftIsoDate(today, -1) || '2026-11-14';
 
   const pBeras = GOLOKAN_PRODUCTS[0];
   const pTelur = GOLOKAN_PRODUCTS[2];
@@ -4019,18 +3585,18 @@ function generateInitialDemoPurchaseOrders() {
       po_number: 'PO-20261106-DEMO01',
       village_id: GOLOKAN_VILLAGE_ID,
       supplier_id: '00000000-0000-4000-8500-352509200801',
-      purchase_date: overduePurchaseDate,
+      purchase_date: earlierDate,
       status: 'received',
-      payment_status: 'unpaid',
-      due_date: overdueDueDate,
-      total_amount: 320000,
+      payment_status: 'paid',
+      due_date: earlierDate,
+      total_amount: 0,
       paid_amount: 0,
       note: 'Pengadaan stok beras bulanan',
       created_by: '00000000-0000-4000-9000-352509200800',
-      ordered_at: `${overduePurchaseDate}T02:00:00Z`,
-      received_at: `${overduePurchaseDate}T08:00:00Z`,
-      created_at: `${overduePurchaseDate}T02:00:00Z`,
-      updated_at: `${overduePurchaseDate}T08:00:00Z`,
+      ordered_at: `${earlierDate}T02:00:00Z`,
+      received_at: `${earlierDate}T08:00:00Z`,
+      created_at: `${earlierDate}T02:00:00Z`,
+      updated_at: `${earlierDate}T08:00:00Z`,
       items: [
         {
           id: '00000000-0000-4000-8610-352509200801',
@@ -4039,8 +3605,8 @@ function generateInitialDemoPurchaseOrders() {
           qty_ordered: 5,
           qty_received: 5,
           qty_returned: 0,
-          unit_cost: 64000,
-          subtotal: 320000,
+          unit_cost: 0,
+          subtotal: 0,
         },
       ],
     },
@@ -4050,14 +3616,14 @@ function generateInitialDemoPurchaseOrders() {
       village_id: GOLOKAN_VILLAGE_ID,
       supplier_id: '00000000-0000-4000-8500-352509200802',
       purchase_date: recentDate,
-      status: 'ordered',
+      status: 'draft',
       payment_status: 'unpaid',
-      due_date: upcomingDueDate,
-      total_amount: 245000,
+      due_date: recentDate,
+      total_amount: 0,
       paid_amount: 0,
-      note: 'Restok telur ayam mingguan',
+      note: 'Restok telur ayam mingguan (menunggu POS asli)',
       created_by: '00000000-0000-4000-9000-352509200800',
-      ordered_at: `${recentDate}T03:00:00Z`,
+      ordered_at: null,
       received_at: null,
       created_at: `${recentDate}T03:00:00Z`,
       updated_at: `${recentDate}T03:00:00Z`,
@@ -4069,8 +3635,8 @@ function generateInitialDemoPurchaseOrders() {
           qty_ordered: 10,
           qty_received: 0,
           qty_returned: 0,
-          unit_cost: 24500,
-          subtotal: 245000,
+          unit_cost: 0,
+          subtotal: 0,
         },
       ],
     },
@@ -4083,9 +3649,9 @@ function generateInitialDemoPurchaseOrders() {
       status: 'received',
       payment_status: 'paid',
       due_date: recentDate,
-      total_amount: 630000,
-      paid_amount: 630000,
-      note: 'Pembelian tunai langsung',
+      total_amount: 0,
+      paid_amount: 0,
+      note: 'Catatan PO beras Rojolele',
       created_by: '00000000-0000-4000-9000-352509200100',
       ordered_at: `${recentDate}T04:00:00Z`,
       received_at: `${recentDate}T04:00:00Z`,
@@ -4099,8 +3665,8 @@ function generateInitialDemoPurchaseOrders() {
           qty_ordered: 10,
           qty_received: 10,
           qty_returned: 0,
-          unit_cost: 63000,
-          subtotal: 630000,
+          unit_cost: 0,
+          subtotal: 0,
         },
       ],
     },
@@ -4339,8 +3905,12 @@ export function listDemoPurchaseOrders({
       if (isSuperAdmin && villageId && villageId !== 'all' && po.village_id !== villageId) {
         return false;
       }
-      if (status && status !== 'all' && po.status !== status) {
-        return false;
+      if (status && status !== 'all') {
+        if (status === 'pending_pos') {
+          if (!['draft', 'ordered', 'partial'].includes(po.status)) return false;
+        } else if (po.status !== status) {
+          return false;
+        }
       }
       if (supplierId && supplierId !== 'all') {
         if (supplierId === 'none') {
@@ -4397,9 +3967,9 @@ export function createDemoPurchaseOrder(
   const status = payload.status === 'ordered' ? 'ordered' : 'draft';
   const purchaseDate = String(payload.purchase_date || getJakartaTodayDateString()).trim();
   const supplierId = payload.supplier_id ? String(payload.supplier_id).trim() : null;
-  let supplierObj = null;
   if (supplierId) {
-    supplierObj = ensureDemoSuppliers().find((s) => s.id === supplierId && s.village_id === vid) || null;
+    const supplierObj =
+      ensureDemoSuppliers().find((s) => s.id === supplierId && s.village_id === vid) || null;
     if (!supplierObj) {
       throw new Error('Supplier tidak valid untuk KDKMP ini.');
     }
@@ -4451,9 +4021,7 @@ export function createDemoPurchaseOrder(
 
   demoPoSeq += 1;
   const poId = `00000000-0000-4000-8600-${String(demoPoSeq).padStart(12, '0')}`;
-  const dueDate =
-    payload.due_date ||
-    computePoDueDate(purchaseDate, supplierObj?.payment_term_days ?? 0);
+  const dueDate = payload.due_date || purchaseDate;
   const nowIso = new Date().toISOString();
 
   const created = {
@@ -4506,9 +4074,10 @@ export function updateDemoPurchaseOrder(
     : existing.status;
   const purchaseDate = payload.purchase_date || existing.purchase_date;
   const supplierId = payload.supplier_id !== undefined ? (payload.supplier_id || null) : existing.supplier_id;
-  let supplierObj = null;
   if (supplierId) {
-    supplierObj = ensureDemoSuppliers().find((s) => s.id === supplierId && s.village_id === existing.village_id) || null;
+    const supplierObj =
+      ensureDemoSuppliers().find((s) => s.id === supplierId && s.village_id === existing.village_id) ||
+      null;
     if (!supplierObj) {
       throw new Error('Supplier tidak valid untuk KDKMP ini.');
     }
@@ -4561,7 +4130,7 @@ export function updateDemoPurchaseOrder(
   const dueDate =
     payload.due_date !== undefined
       ? payload.due_date
-      : existing.due_date || computePoDueDate(purchaseDate, supplierObj?.payment_term_days ?? 0);
+      : existing.due_date || purchaseDate;
 
   const updated = {
     ...existing,
@@ -4612,172 +4181,9 @@ export function deleteDemoPurchaseOrder(
   return { success: true };
 }
 
-export function receiveDemoPurchaseOrder(
-  poId,
-  items = [],
-  { purchaseDate = null, note = null, isSuperAdmin = false, villageId = null, actorUserId = null } = {}
-) {
-  if (isSuperAdmin) {
-    throw new Error('Akses ditolak. Super Admin hanya memiliki akses baca.');
-  }
-  const all = ensureDemoPurchaseOrders();
-  const idx = all.findIndex((p) => p.id === poId);
-  if (idx === -1) {
-    throw new Error('PO tidak ditemukan.');
-  }
-  const existing = all[idx];
-  if (villageId && existing.village_id !== villageId) {
-    throw new Error('Akses ditolak.');
-  }
-  if (!['draft', 'ordered', 'partial'].includes(existing.status)) {
-    throw new Error(`PO berstatus ${existing.status} tidak dapat menerima barang lagi.`);
-  }
-  if (!Array.isArray(items) || items.length === 0) {
-    throw new Error('Daftar barang yang diterima tidak boleh kosong.');
-  }
-
-  const cleanNote = String(note || '').trim() || null;
-  const effectiveDate = String(purchaseDate || existing.purchase_date || getJakartaTodayDateString()).trim();
-  const nextPoItems = existing.items.map((it) => ({ ...it }));
-  let receivedAny = false;
-
-  for (const req of items) {
-    const qtyNow = Math.round(Number(req.qty_now ?? req.qty_received ?? req.qty ?? 0));
-    if (!Number.isFinite(qtyNow) || qtyNow <= 0) continue;
-
-    const itemIdx = nextPoItems.findIndex(
-      (it) => (req.item_id && it.id === req.item_id) || (req.product_id && it.product_id === req.product_id)
-    );
-    if (itemIdx === -1) {
-      throw new Error('Item PO tidak ditemukan.');
-    }
-
-    const poi = nextPoItems[itemIdx];
-    if (poi.qty_received + qtyNow > poi.qty_ordered) {
-      throw new Error(
-        `Jumlah diterima melebihi jumlah dipesan (maksimal ${poi.qty_ordered - poi.qty_received} sisa).`
-      );
-    }
-
-    const unitCost =
-      req.unit_cost !== undefined && req.unit_cost !== null && req.unit_cost !== ''
-        ? Math.round(Number(req.unit_cost))
-        : poi.unit_cost;
-    if (!Number.isFinite(unitCost) || unitCost < 0) {
-      throw new Error('Harga beli satuan tidak boleh negatif.');
-    }
-
-    const prod = findDemoProductRef(existing.village_id, poi.product_id);
-    if (!prod) {
-      throw new Error('Produk tidak ditemukan.');
-    }
-
-    const oldQty = Math.max(0, Math.floor(Number(prod.stock_qty ?? 0) || 0));
-    const oldCost = Math.max(0, Math.round(Number(prod.cost_price ?? 0) || 0));
-    const newQty = oldQty + qtyNow;
-    const newCost = computeMovingAverageCost({
-      currentStock: oldQty,
-      currentCost: oldCost,
-      incomingQty: qtyNow,
-      incomingCost: unitCost,
-    });
-
-    const nowIso = new Date().toISOString();
-    const updatedProd = syncDemoProductStockStatus({
-      ...prod,
-      stock_qty: newQty,
-      cost_price: newCost,
-      updated_at: nowIso,
-    });
-    demoProductsByVillage[existing.village_id] = (demoProductsByVillage[existing.village_id] || []).map((p) =>
-      p.id === updatedProd.id ? updatedProd : p
-    );
-
-    const prevReceived = poi.qty_received;
-    const newReceived = prevReceived + qtyNow;
-    const remaining = Math.max(0, poi.qty_ordered - newReceived);
-    let newSubtotal = Math.max(0, (poi.qty_ordered - poi.qty_returned) * poi.unit_cost);
-    let newItemUnitCost = poi.unit_cost;
-    if (unitCost !== poi.unit_cost) {
-      newSubtotal = Math.max(
-        0,
-        prevReceived * poi.unit_cost +
-          qtyNow * unitCost +
-          remaining * unitCost -
-          poi.qty_returned * unitCost
-      );
-      newItemUnitCost = Math.round(
-        (prevReceived * poi.unit_cost + (qtyNow + remaining) * unitCost) / poi.qty_ordered
-      );
-    }
-
-    nextPoItems[itemIdx] = {
-      ...poi,
-      qty_received: newReceived,
-      unit_cost: newItemUnitCost,
-      subtotal: newSubtotal,
-    };
-
-    appendDemoStockMovement({
-      villageId: existing.village_id,
-      product: updatedProd,
-      movementType: 'po_receive',
-      qtyBefore: oldQty,
-      qtyDelta: qtyNow,
-      qtyAfter: newQty,
-      unitCost,
-      refTable: 'purchase_orders',
-      refId: existing.id,
-      note: cleanNote || `Penerimaan ${existing.po_number} (${effectiveDate})`,
-      actorUserId,
-    });
-
-    receivedAny = true;
-  }
-
-  if (!receivedAny) {
-    throw new Error('Minimal satu produk harus memiliki jumlah terima lebih dari 0.');
-  }
-
-  const sup = existing.supplier_id
-    ? ensureDemoSuppliers().find((s) => s.id === existing.supplier_id) || null
-    : null;
-  const termDays = sup ? Number(sup.payment_term_days ?? 0) : 0;
-  let newDueDate = existing.due_date;
-  if (!newDueDate || (purchaseDate && existing.due_date === computePoDueDate(existing.purchase_date, termDays))) {
-    newDueDate = computePoDueDate(effectiveDate, termDays);
-  }
-
-  const newTotal = nextPoItems.reduce((sum, it) => sum + Number(it.subtotal || 0), 0);
-  const allReceived = nextPoItems.every((it) => it.qty_received >= it.qty_ordered);
-  const newPaid = Math.min(existing.paid_amount, newTotal);
-  const nextPayStatus = computePoPaymentStatus(newTotal, newPaid);
-  const nowIso = new Date().toISOString();
-
-  const updated = {
-    ...existing,
-    purchase_date: effectiveDate,
-    due_date: newDueDate,
-    status: allReceived ? 'received' : 'partial',
-    total_amount: newTotal,
-    paid_amount: newPaid,
-    payment_status: nextPayStatus,
-    ordered_at: existing.ordered_at || nowIso,
-    received_at: allReceived ? nowIso : existing.received_at,
-    note: cleanNote ? (existing.note ? `${existing.note}\n${cleanNote}` : cleanNote) : existing.note,
-    updated_at: nowIso,
-    items: nextPoItems,
-  };
-
-  const next = [...all];
-  next[idx] = updated;
-  writeDemoPurchaseOrders(next);
-  return enrichDemoPo(updated);
-}
-
-export function createDemoDirectPurchase(
+export function createDemoPoNote(
   villageId,
-  { supplierId = null, purchaseDate = null, items = [], note = null } = {},
+  { supplierId = null, purchaseDate = null, items = [], note = null, approve = false } = {},
   { isSuperAdmin = false, actorUserId = null } = {}
 ) {
   if (isSuperAdmin) {
@@ -4788,7 +4194,7 @@ export function createDemoDirectPurchase(
     throw new Error('KDKMP belum dipilih.');
   }
   if (!Array.isArray(items) || items.length === 0) {
-    throw new Error('Daftar barang pembelian langsung tidak boleh kosong.');
+    throw new Error('Daftar produk Catatan PO tidak boleh kosong.');
   }
 
   let sup = null;
@@ -4801,6 +4207,7 @@ export function createDemoDirectPurchase(
 
   const effectiveDate = String(purchaseDate || getJakartaTodayDateString()).trim();
   const cleanNote = String(note || '').trim() || null;
+  const shouldApprove = Boolean(approve);
   const nowIso = new Date().toISOString();
   demoPoSeq += 1;
   const poId = `00000000-0000-4000-8600-${String(demoPoSeq).padStart(12, '0')}`;
@@ -4808,14 +4215,15 @@ export function createDemoDirectPurchase(
 
   const seenProducts = new Set();
   const poItems = [];
-  let totalAmount = 0;
 
   for (const raw of items) {
     const pid = String(raw.product_id || '').trim();
-    const qty = Math.round(Number(raw.qty ?? raw.qty_ordered ?? raw.qty_received ?? 0));
-    const unitCost = Math.round(Number(raw.unit_cost ?? -1));
-    if (!pid || seenProducts.has(pid)) {
-      throw new Error('Item pembelian tidak valid atau duplikat produk.');
+    const qty = Math.round(Number(raw.qty ?? raw.qty_ordered ?? 0));
+    if (!pid) {
+      throw new Error('Produk wajib dipilih.');
+    }
+    if (seenProducts.has(pid)) {
+      throw new Error('Setiap produk hanya dapat muncul satu baris dalam Catatan PO.');
     }
     seenProducts.add(pid);
     const prod = findDemoProductRef(vid, pid);
@@ -4823,58 +4231,46 @@ export function createDemoDirectPurchase(
       throw new Error('Produk tidak ditemukan di KDKMP ini.');
     }
     if (!Number.isFinite(qty) || qty <= 0) {
-      throw new Error(`Jumlah beli ${prod.name} harus lebih dari 0.`);
-    }
-    if (!Number.isFinite(unitCost) || unitCost < 0) {
-      throw new Error(`Harga beli ${prod.name} tidak valid.`);
+      throw new Error(`Jumlah ${prod.name} harus lebih dari 0.`);
     }
 
-    const subtotal = qty * unitCost;
-    totalAmount += subtotal;
     poItems.push({
       id: `00000000-0000-4000-8610-${String(++demoPoSeq).padStart(12, '0')}`,
       po_id: poId,
       product_id: pid,
       qty_ordered: qty,
-      qty_received: qty,
+      qty_received: shouldApprove ? qty : 0,
       qty_returned: 0,
-      unit_cost: unitCost,
-      subtotal,
+      unit_cost: 0,
+      subtotal: 0,
     });
 
-    const oldQty = Math.max(0, Math.floor(Number(prod.stock_qty ?? 0) || 0));
-    const oldCost = Math.max(0, Math.round(Number(prod.cost_price ?? 0) || 0));
-    const newQty = oldQty + qty;
-    const newCost = computeMovingAverageCost({
-      currentStock: oldQty,
-      currentCost: oldCost,
-      incomingQty: qty,
-      incomingCost: unitCost,
-    });
+    if (shouldApprove) {
+      const oldQty = Math.max(0, Math.floor(Number(prod.stock_qty ?? 0) || 0));
+      const newQty = oldQty + qty;
+      const updatedProd = syncDemoProductStockStatus({
+        ...prod,
+        stock_qty: newQty,
+        updated_at: nowIso,
+      });
+      demoProductsByVillage[vid] = (demoProductsByVillage[vid] || []).map((p) =>
+        p.id === updatedProd.id ? updatedProd : p
+      );
 
-    const updatedProd = syncDemoProductStockStatus({
-      ...prod,
-      stock_qty: newQty,
-      cost_price: newCost,
-      updated_at: nowIso,
-    });
-    demoProductsByVillage[vid] = (demoProductsByVillage[vid] || []).map((p) =>
-      p.id === updatedProd.id ? updatedProd : p
-    );
-
-    appendDemoStockMovement({
-      villageId: vid,
-      product: updatedProd,
-      movementType: 'po_receive',
-      qtyBefore: oldQty,
-      qtyDelta: qty,
-      qtyAfter: newQty,
-      unitCost,
-      refTable: 'purchase_orders',
-      refId: poId,
-      note: cleanNote || `Pembelian langsung ${poNumber} (${effectiveDate})`,
-      actorUserId,
-    });
+      appendDemoStockMovement({
+        villageId: vid,
+        product: updatedProd,
+        movementType: 'po_receive',
+        qtyBefore: oldQty,
+        qtyDelta: qty,
+        qtyAfter: newQty,
+        unitCost: Number(prod.cost_price ?? 0),
+        refTable: 'purchase_orders',
+        refId: poId,
+        note: cleanNote || `Disetujui POS Asli · ${poNumber} (${effectiveDate})`,
+        actorUserId,
+      });
+    }
   }
 
   const created = {
@@ -4883,15 +4279,15 @@ export function createDemoDirectPurchase(
     village_id: vid,
     supplier_id: sup ? sup.id : null,
     purchase_date: effectiveDate,
-    status: 'received',
-    payment_status: 'paid',
+    status: shouldApprove ? 'received' : 'draft',
+    payment_status: shouldApprove ? 'paid' : 'unpaid',
     due_date: effectiveDate,
-    total_amount: totalAmount,
-    paid_amount: totalAmount,
+    total_amount: 0,
+    paid_amount: 0,
     note: cleanNote,
     created_by: actorUserId ? String(actorUserId) : null,
-    ordered_at: nowIso,
-    received_at: nowIso,
+    ordered_at: shouldApprove ? nowIso : null,
+    received_at: shouldApprove ? nowIso : null,
     created_at: nowIso,
     updated_at: nowIso,
     items: poItems,
@@ -4901,11 +4297,9 @@ export function createDemoDirectPurchase(
   return enrichDemoPo(created);
 }
 
-export function returnDemoPurchaseOrderItems(
+export function approveDemoPoNote(
   poId,
-  items = [],
-  reason = '',
-  { isSuperAdmin = false, villageId = null, actorUserId = null } = {}
+  { note = null, isSuperAdmin = false, villageId = null, actorUserId = null } = {}
 ) {
   if (isSuperAdmin) {
     throw new Error('Akses ditolak. Super Admin hanya memiliki akses baca.');
@@ -4913,106 +4307,67 @@ export function returnDemoPurchaseOrderItems(
   const all = ensureDemoPurchaseOrders();
   const idx = all.findIndex((p) => p.id === poId);
   if (idx === -1) {
-    throw new Error('PO tidak ditemukan.');
+    throw new Error('Catatan PO tidak ditemukan.');
   }
   const existing = all[idx];
   if (villageId && existing.village_id !== villageId) {
     throw new Error('Akses ditolak.');
   }
-  if (!['partial', 'received'].includes(existing.status)) {
-    throw new Error('Retur hanya dapat dilakukan pada PO yang sudah pernah menerima barang.');
-  }
-  if (!Array.isArray(items) || items.length === 0) {
-    throw new Error('Daftar barang retur tidak boleh kosong.');
+  if (!['draft', 'ordered', 'partial'].includes(existing.status)) {
+    throw new Error(`Catatan PO berstatus ${existing.status} tidak dapat disetujui lagi.`);
   }
 
-  const cleanReason = String(reason || '').trim() || null;
-  const nextPoItems = existing.items.map((it) => ({ ...it }));
-  let returnedAny = false;
+  const cleanNote = String(note || '').trim() || null;
   const nowIso = new Date().toISOString();
+  const nextPoItems = existing.items.map((it) => ({ ...it }));
 
-  for (const req of items) {
-    const qtyReturn = Math.round(Number(req.qty_return ?? req.qty_returned ?? req.qty ?? 0));
-    if (!Number.isFinite(qtyReturn) || qtyReturn <= 0) continue;
+  for (let i = 0; i < nextPoItems.length; i += 1) {
+    const poi = nextPoItems[i];
+    const remaining = Math.max(0, Number(poi.qty_ordered || 0) - Number(poi.qty_received || 0));
+    if (remaining > 0) {
+      const prod = findDemoProductRef(existing.village_id, poi.product_id);
+      if (!prod) {
+        throw new Error('Produk tidak ditemukan.');
+      }
+      const oldQty = Math.max(0, Math.floor(Number(prod.stock_qty ?? 0) || 0));
+      const newQty = oldQty + remaining;
 
-    const itemIdx = nextPoItems.findIndex(
-      (it) => (req.item_id && it.id === req.item_id) || (req.product_id && it.product_id === req.product_id)
-    );
-    if (itemIdx === -1) {
-      throw new Error('Item PO tidak ditemukan.');
-    }
-
-    const poi = nextPoItems[itemIdx];
-    const maxReturnable = poi.qty_received - poi.qty_returned;
-    if (qtyReturn > maxReturnable) {
-      throw new Error(`Jumlah retur melebihi barang diterima yang tersisa (${maxReturnable} unit).`);
-    }
-
-    const prod = findDemoProductRef(existing.village_id, poi.product_id);
-    if (!prod) {
-      throw new Error('Produk tidak ditemukan.');
-    }
-
-    const oldQty = Math.max(0, Math.floor(Number(prod.stock_qty ?? 0) || 0));
-    if (oldQty < qtyReturn) {
-      throw new Error(
-        `Stok produk ${prod.name} tersisa ${oldQty} unit, tidak cukup untuk retur ${qtyReturn} unit.`
+      const updatedProd = syncDemoProductStockStatus({
+        ...prod,
+        stock_qty: newQty,
+        updated_at: nowIso,
+      });
+      demoProductsByVillage[existing.village_id] = (demoProductsByVillage[existing.village_id] || []).map((p) =>
+        p.id === updatedProd.id ? updatedProd : p
       );
+
+      appendDemoStockMovement({
+        villageId: existing.village_id,
+        product: updatedProd,
+        movementType: 'po_receive',
+        qtyBefore: oldQty,
+        qtyDelta: remaining,
+        qtyAfter: newQty,
+        unitCost: Number(prod.cost_price ?? 0),
+        refTable: 'purchase_orders',
+        refId: existing.id,
+        note: cleanNote || `Disetujui POS Asli · ${existing.po_number} (${existing.purchase_date})`,
+        actorUserId,
+      });
     }
 
-    const newQty = oldQty - qtyReturn;
-    const updatedProd = syncDemoProductStockStatus({
-      ...prod,
-      stock_qty: newQty,
-      updated_at: nowIso,
-    });
-    demoProductsByVillage[existing.village_id] = (demoProductsByVillage[existing.village_id] || []).map((p) =>
-      p.id === updatedProd.id ? updatedProd : p
-    );
-
-    const newReturned = poi.qty_returned + qtyReturn;
-    const newSubtotal = Math.max(0, (poi.qty_ordered - newReturned) * poi.unit_cost);
-    nextPoItems[itemIdx] = {
+    nextPoItems[i] = {
       ...poi,
-      qty_returned: newReturned,
-      subtotal: newSubtotal,
+      qty_received: poi.qty_ordered,
     };
-
-    appendDemoStockMovement({
-      villageId: existing.village_id,
-      product: updatedProd,
-      movementType: 'po_return',
-      qtyBefore: oldQty,
-      qtyDelta: -qtyReturn,
-      qtyAfter: newQty,
-      unitCost: poi.unit_cost,
-      refTable: 'purchase_orders',
-      refId: existing.id,
-      note: cleanReason || `Retur ke supplier ${existing.po_number}`,
-      actorUserId,
-    });
-
-    returnedAny = true;
   }
-
-  if (!returnedAny) {
-    throw new Error('Minimal satu produk harus memiliki jumlah retur lebih dari 0.');
-  }
-
-  const newTotal = nextPoItems.reduce((sum, it) => sum + Number(it.subtotal || 0), 0);
-  const newPaid = Math.min(existing.paid_amount, newTotal);
-  const nextPayStatus = computePoPaymentStatus(newTotal, newPaid, { allowZeroPaid: true });
 
   const updated = {
     ...existing,
-    total_amount: newTotal,
-    paid_amount: newPaid,
-    payment_status: nextPayStatus,
-    note: cleanReason
-      ? existing.note
-        ? `${existing.note}\nRetur: ${cleanReason}`
-        : `Retur: ${cleanReason}`
-      : existing.note,
+    status: 'received',
+    ordered_at: existing.ordered_at || nowIso,
+    received_at: existing.received_at || nowIso,
+    note: cleanNote ? (existing.note ? `${existing.note}\n${cleanNote}` : cleanNote) : existing.note,
     updated_at: nowIso,
     items: nextPoItems,
   };
@@ -5023,666 +4378,11 @@ export function returnDemoPurchaseOrderItems(
   return enrichDemoPo(updated);
 }
 
-export function recordDemoPoPayment(
-  poId,
-  amount,
-  note = '',
-  { isSuperAdmin = false, villageId = null } = {}
-) {
-  if (isSuperAdmin) {
-    throw new Error('Akses ditolak. Super Admin hanya memiliki akses baca.');
-  }
-  const all = ensureDemoPurchaseOrders();
-  const idx = all.findIndex((p) => p.id === poId);
-  if (idx === -1) {
-    throw new Error('PO tidak ditemukan.');
-  }
-  const existing = all[idx];
-  if (villageId && existing.village_id !== villageId) {
-    throw new Error('Akses ditolak.');
-  }
-  if (['draft', 'cancelled'].includes(existing.status)) {
-    throw new Error(`Pembayaran tidak dapat dicatat pada PO berstatus ${existing.status}.`);
-  }
-
-  const parsedAmount = Math.round(Number(amount));
-  if (!Number.isFinite(parsedAmount) || parsedAmount <= 0) {
-    throw new Error('Nominal pembayaran harus lebih dari 0.');
-  }
-  if (existing.paid_amount + parsedAmount > existing.total_amount) {
-    const remaining = Math.max(0, existing.total_amount - existing.paid_amount);
-    throw new Error(`Nominal pembayaran melebihi sisa tagihan PO (sisa Rp ${remaining}).`);
-  }
-
-  const newPaid = existing.paid_amount + parsedAmount;
-  const nextPayStatus = computePoPaymentStatus(existing.total_amount, newPaid, {
-    allowZeroPaid: true,
-  });
-  const cleanNote = String(note || '').trim();
-
-  const updated = {
-    ...existing,
-    paid_amount: newPaid,
-    payment_status: nextPayStatus,
-    note: cleanNote
-      ? existing.note
-        ? `${existing.note}\nBayar: ${cleanNote}`
-        : `Bayar: ${cleanNote}`
-      : existing.note,
-    updated_at: new Date().toISOString(),
-  };
-
-  const next = [...all];
-  next[idx] = updated;
-  writeDemoPurchaseOrders(next);
-  return enrichDemoPo(updated);
-}
-
-// -------------------------------------------------------------
-// F2-06: STOCK OPNAME (DEMO DATA)
-// -------------------------------------------------------------
-
-export const DEMO_STOCK_OPNAMES_KEY = 'kdkmp:demo_stock_opnames';
-const VALID_OPNAME_SCOPES = ['all', 'category', 'low_stock', 'selected'];
-const VALID_OPNAME_REASONS = [
-  'none',
-  'rusak',
-  'kedaluwarsa',
-  'susut',
-  'hilang',
-  'salah_input',
-  'lainnya',
-];
-
-let demoStockOpnames = null;
-let demoOpnameSeq = 10;
-
-function generateInitialDemoStockOpnames() {
-  const today = getJakartaTodayDateString();
-  const prevDate = (() => {
-    const d = new Date(`${today}T00:00:00Z`);
-    d.setUTCDate(d.getUTCDate() - 3);
-    return d.toISOString().slice(0, 10);
-  })();
-
-  const pTelur = GOLOKAN_PRODUCTS[2]; // stock_qty=4, cost_price=24500
-  const pGula = GOLOKAN_PRODUCTS[4]; // stock_qty=18, cost_price=15000
-  const pKecap = GOLOKAN_PRODUCTS[6]; // stock_qty=10, cost_price=18500
-  const pRojolele = SUKOREJO_PRODUCTS[0]; // stock_qty=18, cost_price=63000
-
-  return [
-    {
-      id: '00000000-0000-4000-8700-352509200801',
-      opname_number: 'OPN-20261112-DEMO01',
-      village_id: GOLOKAN_VILLAGE_ID,
-      scope_type: 'selected',
-      category_id: null,
-      status: 'finalized',
-      total_items: 2,
-      total_diff_qty: -1,
-      total_diff_value: -15000,
-      note: 'Opname mingguan rak gula & kecap',
-      created_by: '00000000-0000-4000-9000-352509200800',
-      finalized_by: '00000000-0000-4000-9000-352509200800',
-      finalized_at: `${prevDate}T09:30:00Z`,
-      created_at: `${prevDate}T08:00:00Z`,
-      updated_at: `${prevDate}T09:30:00Z`,
-      items: [
-        {
-          id: '00000000-0000-4000-8710-352509200801',
-          opname_id: '00000000-0000-4000-8700-352509200801',
-          product_id: pGula.id,
-          system_qty: 19,
-          physical_qty: 18,
-          diff_qty: -1,
-          unit_cost: Number(pGula.cost_price ?? 15000),
-          diff_value: -1 * Number(pGula.cost_price ?? 15000),
-          reason: 'rusak',
-          note: '1 bungkus bocor',
-        },
-        {
-          id: '00000000-0000-4000-8710-352509200802',
-          opname_id: '00000000-0000-4000-8700-352509200801',
-          product_id: pKecap.id,
-          system_qty: Number(pKecap.stock_qty ?? 10),
-          physical_qty: Number(pKecap.stock_qty ?? 10),
-          diff_qty: 0,
-          unit_cost: Number(pKecap.cost_price ?? 18500),
-          diff_value: 0,
-          reason: 'none',
-          note: null,
-        },
-      ],
-    },
-    {
-      id: '00000000-0000-4000-8700-352509200802',
-      opname_number: 'OPN-20261115-DEMO02',
-      village_id: GOLOKAN_VILLAGE_ID,
-      scope_type: 'low_stock',
-      category_id: null,
-      status: 'draft',
-      total_items: 2,
-      total_diff_qty: 0,
-      total_diff_value: 0,
-      note: 'Cek rutin produk stok menipis',
-      created_by: '00000000-0000-4000-9000-352509200800',
-      finalized_by: null,
-      finalized_at: null,
-      created_at: `${today}T02:00:00Z`,
-      updated_at: `${today}T02:00:00Z`,
-      items: [
-        {
-          id: '00000000-0000-4000-8710-352509200803',
-          opname_id: '00000000-0000-4000-8700-352509200802',
-          product_id: pTelur.id,
-          system_qty: Number(pTelur.stock_qty ?? 4),
-          physical_qty: null,
-          diff_qty: 0,
-          unit_cost: Number(pTelur.cost_price ?? 24500),
-          diff_value: 0,
-          reason: 'none',
-          note: null,
-        },
-        {
-          id: '00000000-0000-4000-8710-352509200804',
-          opname_id: '00000000-0000-4000-8700-352509200802',
-          product_id: GOLOKAN_PRODUCTS[9].id,
-          system_qty: Number(GOLOKAN_PRODUCTS[9].stock_qty ?? 0),
-          physical_qty: null,
-          diff_qty: 0,
-          unit_cost: Number(GOLOKAN_PRODUCTS[9].cost_price ?? 12000),
-          diff_value: 0,
-          reason: 'none',
-          note: null,
-        },
-      ],
-    },
-    {
-      id: '00000000-0000-4000-8700-352509200101',
-      opname_number: 'OPN-20261113-DEMO03',
-      village_id: SUKOREJO_VILLAGE_ID,
-      scope_type: 'selected',
-      category_id: null,
-      status: 'finalized',
-      total_items: 1,
-      total_diff_qty: 0,
-      total_diff_value: 0,
-      note: 'Verifikasi stok beras',
-      created_by: '00000000-0000-4000-9000-352509200100',
-      finalized_by: '00000000-0000-4000-9000-352509200100',
-      finalized_at: `${prevDate}T10:00:00Z`,
-      created_at: `${prevDate}T09:00:00Z`,
-      updated_at: `${prevDate}T10:00:00Z`,
-      items: [
-        {
-          id: '00000000-0000-4000-8710-352509200101',
-          opname_id: '00000000-0000-4000-8700-352509200101',
-          product_id: pRojolele.id,
-          system_qty: Number(pRojolele.stock_qty ?? 18),
-          physical_qty: Number(pRojolele.stock_qty ?? 18),
-          diff_qty: 0,
-          unit_cost: Number(pRojolele.cost_price ?? 63000),
-          diff_value: 0,
-          reason: 'none',
-          note: null,
-        },
-      ],
-    },
-  ];
-}
-
-function ensureDemoStockOpnames() {
-  if (!demoStockOpnames) {
-    demoStockOpnames = readPersistedDemoList(DEMO_STOCK_OPNAMES_KEY) || generateInitialDemoStockOpnames();
-  }
-  return demoStockOpnames;
-}
-
-function writeDemoStockOpnames(nextList) {
-  demoStockOpnames = nextList;
-  writePersistedDemoList(DEMO_STOCK_OPNAMES_KEY, nextList);
-}
-
-export function resetDemoStockOpnames() {
-  writePersistedDemoList(DEMO_STOCK_OPNAMES_KEY, null);
-  demoStockOpnames = generateInitialDemoStockOpnames();
-  demoOpnameSeq = 10;
-}
-
-function nextDemoOpnameNumber() {
-  demoOpnameSeq += 1;
-  const cleanDate = getJakartaTodayDateString().replace(/-/g, '');
-  return `OPN-${cleanDate}-${String(demoOpnameSeq).padStart(6, '0')}`;
-}
-
-function enrichDemoStockOpname(opname) {
-  if (!opname) return null;
-  const villageObj = demoVillages.find((v) => v.id === opname.village_id) || null;
-  const catObj = opname.category_id ? findDemoCategoryById(opname.category_id) : null;
-  const items = (opname.items || [])
-    .map((it) => {
-      const prod = findDemoProductRef(opname.village_id, it.product_id);
-      return {
-        ...it,
-        product_name: prod?.name || it.product_name || 'Produk',
-        product_unit: prod?.unit || it.product_unit || 'pcs',
-        product_barcode: prod?.barcode ?? it.product_barcode ?? null,
-        category_id: prod?.category_id ?? it.category_id ?? null,
-        category_name: prod?.category_name ?? it.category_name ?? null,
-        track_stock: prod ? prod.track_stock !== false : it.track_stock !== false,
-      };
-    })
-    .sort((a, b) => (a.product_name || '').localeCompare(b.product_name || '', 'id'));
-
-  return {
-    ...opname,
-    kdkmp_name: villageObj?.business_name || villageObj?.name || 'KDKMP',
-    category_name: catObj?.name || opname.category_name || null,
-    items,
-  };
-}
-
-export function listDemoStockOpnames({
-  villageId = null,
-  isSuperAdmin = false,
-  status = 'all',
-  scopeType = 'all',
-  search = '',
-} = {}) {
-  const all = ensureDemoStockOpnames().map(enrichDemoStockOpname);
-  const q = String(search || '').trim().toLowerCase();
-
-  return all
-    .filter((so) => {
-      if (!isSuperAdmin && villageId && so.village_id !== villageId) return false;
-      if (isSuperAdmin && villageId && villageId !== 'all' && so.village_id !== villageId) return false;
-      if (status && status !== 'all' && so.status !== status) return false;
-      if (scopeType && scopeType !== 'all' && so.scope_type !== scopeType) return false;
-      if (q) {
-        const hay = `${so.opname_number || ''} ${so.note || ''} ${so.category_name || ''} ${so.kdkmp_name || ''}`.toLowerCase();
-        if (!hay.includes(q)) return false;
-      }
-      return true;
-    })
-    .sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime());
-}
-
-export function getDemoStockOpnameById(
-  opnameId,
-  { isSuperAdmin = false, villageId = null } = {}
-) {
-  const all = ensureDemoStockOpnames();
-  const found = all.find((so) => so.id === opnameId);
-  if (!found) return null;
-  if (!isSuperAdmin && villageId && found.village_id !== villageId) {
-    return null;
-  }
-  return enrichDemoStockOpname(found);
-}
-
-export function createDemoStockOpnameSession(
-  { villageId, scopeType, categoryId = null, productIds = null, note = null } = {},
-  { isSuperAdmin = false, actorUserId = null } = {}
-) {
-  if (isSuperAdmin) {
-    throw new Error('Akses ditolak. Super Admin hanya memiliki akses baca.');
-  }
-  const vid = String(villageId || '').trim();
-  if (!vid) {
-    throw new Error('KDKMP belum dipilih.');
-  }
-  const scope = String(scopeType || '').trim().toLowerCase();
-  if (!VALID_OPNAME_SCOPES.includes(scope)) {
-    throw new Error(`Cakupan stock opname tidak valid: ${scopeType}`);
-  }
-
-  let effectiveCategoryId = null;
-  if (scope === 'category') {
-    effectiveCategoryId = String(categoryId || '').trim() || null;
-    if (!effectiveCategoryId) {
-      throw new Error('Kategori wajib dipilih untuk cakupan Per Kategori.');
-    }
-    const cat = findDemoCategoryById(effectiveCategoryId);
-    if (!cat || (cat.village_id && cat.village_id !== vid)) {
-      throw new Error('Kategori tidak ditemukan untuk KDKMP ini.');
-    }
-  }
-
-  let selectedIds = null;
-  if (scope === 'selected') {
-    selectedIds = Array.isArray(productIds)
-      ? Array.from(new Set(productIds.map((id) => String(id || '').trim()).filter(Boolean)))
-      : [];
-    if (selectedIds.length === 0) {
-      throw new Error('Pilih minimal 1 produk untuk cakupan Pilih Manual.');
-    }
-  }
-
-  const villageProducts = demoProductsByVillage[vid] || [];
-  const matching = villageProducts.filter((p) => {
-    if (scope === 'all') return true;
-    if (scope === 'category') return p.category_id === effectiveCategoryId;
-    if (scope === 'low_stock') return isLowStock(p);
-    if (scope === 'selected') return selectedIds.includes(p.id);
-    return false;
-  });
-
-  if (matching.length === 0) {
-    throw new Error('Tidak ada produk yang sesuai dengan cakupan opname.');
-  }
-
-  demoOpnameSeq += 1;
-  const opnameId = `00000000-0000-4000-8700-${String(demoOpnameSeq).padStart(12, '0')}`;
-  const nowIso = new Date().toISOString();
-
-  const items = matching.map((p) => ({
-    id: `00000000-0000-4000-8710-${String(++demoOpnameSeq).padStart(12, '0')}`,
-    opname_id: opnameId,
-    product_id: p.id,
-    system_qty: Math.max(0, Math.floor(Number(p.stock_qty ?? 0) || 0)),
-    physical_qty: null,
-    diff_qty: 0,
-    unit_cost: Math.max(0, Math.round(Number(p.cost_price ?? 0) || 0)),
-    diff_value: 0,
-    reason: 'none',
-    note: null,
-  }));
-
-  const created = {
-    id: opnameId,
-    opname_number: nextDemoOpnameNumber(),
-    village_id: vid,
-    scope_type: scope,
-    category_id: effectiveCategoryId,
-    status: 'draft',
-    total_items: items.length,
-    total_diff_qty: 0,
-    total_diff_value: 0,
-    note: String(note || '').trim() || null,
-    created_by: actorUserId ? String(actorUserId) : null,
-    finalized_by: null,
-    finalized_at: null,
-    created_at: nowIso,
-    updated_at: nowIso,
-    items,
-  };
-
-  writeDemoStockOpnames([created, ...ensureDemoStockOpnames()]);
-  return enrichDemoStockOpname(created);
-}
-
-export function saveDemoOpnameCounts(
-  opnameId,
-  items = [],
-  { isSuperAdmin = false, villageId = null } = {}
-) {
-  if (isSuperAdmin) {
-    throw new Error('Akses ditolak. Super Admin hanya memiliki akses baca.');
-  }
-  const all = ensureDemoStockOpnames();
-  const idx = all.findIndex((so) => so.id === opnameId);
-  if (idx === -1) {
-    throw new Error('Sesi stock opname tidak ditemukan.');
-  }
-  const existing = all[idx];
-  if (villageId && existing.village_id !== villageId) {
-    throw new Error('Akses ditolak.');
-  }
-  if (existing.status !== 'draft') {
-    throw new Error(`Sesi stock opname berstatus ${existing.status} terkunci dan tidak dapat diubah.`);
-  }
-  if (!Array.isArray(items) || items.length === 0) {
-    throw new Error('Daftar item hitungan opname tidak boleh kosong.');
-  }
-
-  const nextItems = existing.items.map((it) => ({ ...it }));
-
-  for (const req of items) {
-    const itemIdx = nextItems.findIndex(
-      (it) =>
-        (req.item_id && it.id === req.item_id) ||
-        (req.id && it.id === req.id) ||
-        (req.product_id && it.product_id === req.product_id)
-    );
-    if (itemIdx === -1) {
-      throw new Error('Item stock opname tidak ditemukan pada sesi ini.');
-    }
-
-    const current = nextItems[itemIdx];
-    const hasPhysical =
-      req.physical_qty !== null &&
-      req.physical_qty !== undefined &&
-      req.physical_qty !== '';
-
-    let physicalQty = null;
-    let diffQty = 0;
-    let diffValue = 0;
-    let reason = 'none';
-
-    if (hasPhysical) {
-      const parsed = Number(req.physical_qty);
-      if (!Number.isFinite(parsed) || !Number.isInteger(parsed)) {
-        throw new Error('Jumlah fisik harus berupa bilangan bulat.');
-      }
-      if (parsed < 0) {
-        throw new Error('Jumlah fisik tidak boleh negatif.');
-      }
-      physicalQty = parsed;
-      diffQty = physicalQty - current.system_qty;
-      diffValue = diffQty * current.unit_cost;
-
-      if (diffQty === 0) {
-        reason = 'none';
-      } else {
-        const rawReason =
-          req.reason !== undefined && req.reason !== null && req.reason !== ''
-            ? String(req.reason).trim().toLowerCase()
-            : current.reason || 'none';
-        if (!VALID_OPNAME_REASONS.includes(rawReason)) {
-          throw new Error(`Alasan selisih tidak valid: ${rawReason}`);
-        }
-        reason = rawReason;
-      }
-    }
-
-    const nextNote =
-      req.note !== undefined ? String(req.note || '').trim() || null : current.note;
-
-    nextItems[itemIdx] = {
-      ...current,
-      physical_qty: physicalQty,
-      diff_qty: diffQty,
-      diff_value: diffValue,
-      reason,
-      note: nextNote,
-    };
-  }
-
-  const totalItems = nextItems.length;
-  const totalDiffQty = nextItems.reduce(
-    (sum, it) => sum + (it.physical_qty !== null ? it.diff_qty : 0),
-    0
-  );
-  const totalDiffValue = nextItems.reduce(
-    (sum, it) => sum + (it.physical_qty !== null ? it.diff_value : 0),
-    0
-  );
-
-  const updated = {
-    ...existing,
-    total_items: totalItems,
-    total_diff_qty: totalDiffQty,
-    total_diff_value: totalDiffValue,
-    updated_at: new Date().toISOString(),
-    items: nextItems,
-  };
-
-  const next = [...all];
-  next[idx] = updated;
-  writeDemoStockOpnames(next);
-  return enrichDemoStockOpname(updated);
-}
-
-export function finalizeDemoStockOpname(
-  opnameId,
-  { isSuperAdmin = false, villageId = null, actorUserId = null } = {}
-) {
-  if (isSuperAdmin) {
-    throw new Error('Akses ditolak. Super Admin hanya memiliki akses baca.');
-  }
-  const all = ensureDemoStockOpnames();
-  const idx = all.findIndex((so) => so.id === opnameId);
-  if (idx === -1) {
-    throw new Error('Sesi stock opname tidak ditemukan.');
-  }
-  const existing = all[idx];
-  if (villageId && existing.village_id !== villageId) {
-    throw new Error('Akses ditolak.');
-  }
-  if (existing.status !== 'draft') {
-    throw new Error(`Sesi stock opname berstatus ${existing.status} sudah terkunci.`);
-  }
-  if (!Array.isArray(existing.items) || existing.items.length === 0) {
-    throw new Error('Sesi stock opname tidak memiliki item produk.');
-  }
-
-  const uncounted = existing.items.filter((it) => it.physical_qty === null || it.physical_qty === undefined);
-  if (uncounted.length > 0) {
-    throw new Error(`Masih ada ${uncounted.length} produk yang belum diisi jumlah fisiknya.`);
-  }
-
-  const missingReasons = existing.items.filter(
-    (it) => Number(it.diff_qty || 0) !== 0 && (!it.reason || it.reason === 'none')
-  );
-  if (missingReasons.length > 0) {
-    throw new Error(`Alasan selisih wajib dipilih untuk ${missingReasons.length} produk yang memiliki selisih.`);
-  }
-
-  const nowIso = new Date().toISOString();
-
-  for (const item of existing.items) {
-    const prod = findDemoProductRef(existing.village_id, item.product_id);
-    if (!prod) continue;
-    const qtyBefore = Math.max(0, Math.floor(Number(prod.stock_qty ?? 0) || 0));
-    const qtyAfter = Math.max(0, Math.floor(Number(item.physical_qty ?? 0)));
-    const qtyDelta = qtyAfter - qtyBefore;
-
-    if (qtyDelta !== 0) {
-      const updatedProd = syncDemoProductStockStatus({
-        ...prod,
-        stock_qty: qtyAfter,
-        updated_at: nowIso,
-      });
-      demoProductsByVillage[existing.village_id] = (demoProductsByVillage[existing.village_id] || []).map(
-        (p) => (p.id === updatedProd.id ? updatedProd : p)
-      );
-
-      const moveNote = `Stock Opname ${existing.opname_number} (${item.reason})${
-        item.note ? `: ${item.note}` : ''
-      }`;
-      appendDemoStockMovement({
-        villageId: existing.village_id,
-        product: updatedProd,
-        movementType: 'opname',
-        qtyBefore,
-        qtyDelta,
-        qtyAfter,
-        unitCost: item.unit_cost,
-        refTable: 'stock_opnames',
-        refId: existing.id,
-        note: moveNote,
-        actorUserId,
-      });
-    }
-  }
-
-  const totalItems = existing.items.length;
-  const totalDiffQty = existing.items.reduce((sum, it) => sum + Number(it.diff_qty || 0), 0);
-  const totalDiffValue = existing.items.reduce((sum, it) => sum + Number(it.diff_value || 0), 0);
-
-  const finalized = {
-    ...existing,
-    status: 'finalized',
-    total_items: totalItems,
-    total_diff_qty: totalDiffQty,
-    total_diff_value: totalDiffValue,
-    finalized_by: actorUserId ? String(actorUserId) : null,
-    finalized_at: nowIso,
-    updated_at: nowIso,
-  };
-
-  const next = [...all];
-  next[idx] = finalized;
-  writeDemoStockOpnames(next);
-  return enrichDemoStockOpname(finalized);
-}
-
-export function cancelDemoStockOpnameSession(
-  opnameId,
-  { isSuperAdmin = false, villageId = null } = {}
-) {
-  if (isSuperAdmin) {
-    throw new Error('Akses ditolak. Super Admin hanya memiliki akses baca.');
-  }
-  const all = ensureDemoStockOpnames();
-  const idx = all.findIndex((so) => so.id === opnameId);
-  if (idx === -1) {
-    throw new Error('Sesi stock opname tidak ditemukan.');
-  }
-  const existing = all[idx];
-  if (villageId && existing.village_id !== villageId) {
-    throw new Error('Akses ditolak.');
-  }
-  if (existing.status !== 'draft') {
-    throw new Error(`Sesi stock opname berstatus ${existing.status} terkunci dan tidak dapat dibatalkan.`);
-  }
-
-  const updated = {
-    ...existing,
-    status: 'cancelled',
-    updated_at: new Date().toISOString(),
-  };
-
-  const next = [...all];
-  next[idx] = updated;
-  writeDemoStockOpnames(next);
-  return enrichDemoStockOpname(updated);
-}
-
-export function deleteDemoStockOpnameSession(
-  opnameId,
-  { isSuperAdmin = false, villageId = null } = {}
-) {
-  if (isSuperAdmin) {
-    throw new Error('Akses ditolak. Super Admin hanya memiliki akses baca.');
-  }
-  const all = ensureDemoStockOpnames();
-  const existing = all.find((so) => so.id === opnameId);
-  if (!existing) {
-    throw new Error('Sesi stock opname tidak ditemukan.');
-  }
-  if (villageId && existing.village_id !== villageId) {
-    throw new Error('Akses ditolak.');
-  }
-  if (existing.status !== 'draft') {
-    throw new Error('Hanya sesi stock opname berstatus draft yang dapat dihapus.');
-  }
-
-  writeDemoStockOpnames(all.filter((so) => so.id !== opnameId));
-  return { success: true };
-}
-
 // -------------------------------------------------------------
 // F2-07: LAPORAN OPERASIONAL TERPADU (DEMO DATA)
 // -------------------------------------------------------------
 
-const REPORT_SECTIONS = new Set([
-  'sales',
-  'profit',
-  'inventory',
-  'purchasing',
-  'opname_and_shifts',
-]);
+const REPORT_SECTIONS = new Set(['sales', 'inventory']);
 
 function formatDemoKdkmpName(v) {
   if (!v) return 'KDKMP';
@@ -5729,13 +4429,7 @@ function resolveReportDateRange({ from, to, now = new Date() }) {
     err.code = '22023';
     throw err;
   }
-  return { todayStr, fromDate: cleanFrom, toDate: cleanTo, diffDays };
-}
-
-function roundMarginPercent(revenue, cost) {
-  const rev = Number(revenue || 0);
-  if (rev <= 0) return 0;
-  return Math.round((((rev - Number(cost || 0)) / rev) * 100) * 10) / 10;
+  return { fromDate: cleanFrom, toDate: cleanTo, diffDays };
 }
 
 export function getDemoOperationalReport({
@@ -5760,7 +4454,7 @@ export function getDemoOperationalReport({
     throw err;
   }
 
-  const { todayStr, fromDate, toDate, diffDays } = resolveReportDateRange({ from, to, now });
+  const { fromDate, toDate, diffDays } = resolveReportDateRange({ from, to, now });
   const scopedVillages = getDemoVillageScopeList();
   const villageById = new Map(scopedVillages.map((v) => [v.id, v]));
 
@@ -5779,6 +4473,7 @@ export function getDemoOperationalReport({
       status: 'completed',
       isSuperAdmin,
     }).filter((o) => {
+      if (String(o.channel || '').trim() === 'pos') return false;
       const d = getJakartaDateParts(o.created_at).dateString;
       return d >= fromDate && d <= toDate;
     });
@@ -5794,169 +4489,144 @@ export function getDemoOperationalReport({
       average_order_value: 0,
     };
 
-    const channelAcc = {
-      pos: { channel: 'pos', label: 'Kasir (POS)', order_count: 0, net_sales: 0, product_sales: 0, discount_total: 0, delivery_fee_total: 0 },
-      catalog_wa: { channel: 'catalog_wa', label: 'Katalog WA', order_count: 0, net_sales: 0, product_sales: 0, discount_total: 0, delivery_fee_total: 0 },
-    };
-    const paymentAcc = new Map();
-    const deliveryAcc = new Map();
-    const dailyAcc = new Map();
-    const villageAcc = new Map();
-    const subdistrictAcc = new Map();
+    const pmMap = new Map();
+    const dmMap = new Map();
+    const dailyMap = new Map();
+    const villageSalesMap = new Map();
 
     for (const o of allCompleted) {
-      const total = Math.max(0, Math.round(Number(o.total || 0)));
-      const deliveryFee = Math.max(0, Math.round(Number(o.delivery_fee || 0)));
-      const discountAmt = Math.max(0, Math.round(Number(o.discount_amount || 0)));
-      const subtotalVal =
-        Number(o.subtotal || 0) > 0
-          ? Math.round(Number(o.subtotal))
-          : Math.max(0, total - deliveryFee + discountAmt);
+      const total = Math.max(0, Number(o.total || 0));
+      const deliveryFee = Math.max(0, Number(o.delivery_fee || 0));
+      const discount = Math.max(0, Number(o.discount_amount || 0));
       const productSales = Math.max(0, total - deliveryFee);
-      const itemsCount = Math.max(
-        0,
-        Math.round(Number(o.items_count ?? (Array.isArray(o.items) ? o.items.length : 0)))
-      );
+      const subtotal =
+        Number(o.subtotal || 0) > 0
+          ? Number(o.subtotal)
+          : Math.max(0, productSales + discount);
 
-      summary.items_count += itemsCount;
-      summary.subtotal_sales += subtotalVal;
-      summary.discount_total += discountAmt;
+      summary.items_count += Number(o.items_count || 0);
+      summary.subtotal_sales += subtotal;
+      summary.discount_total += discount;
       summary.delivery_fee_total += deliveryFee;
       summary.product_sales += productSales;
       summary.net_sales += total;
 
-      const chKey = String(o.channel || '').trim() === 'pos' ? 'pos' : 'catalog_wa';
-      const ch = channelAcc[chKey];
-      ch.order_count += 1;
-      ch.net_sales += total;
-      ch.product_sales += productSales;
-      ch.discount_total += discountAmt;
-      ch.delivery_fee_total += deliveryFee;
-
       const pmKey = String(o.payment_method || '').trim() || 'Lainnya';
-      const pmPrev = paymentAcc.get(pmKey) || { payment_method: pmKey, order_count: 0, net_sales: 0 };
-      pmPrev.order_count += 1;
-      pmPrev.net_sales += total;
-      paymentAcc.set(pmKey, pmPrev);
+      const pmCur = pmMap.get(pmKey) || { payment_method: pmKey, order_count: 0, net_sales: 0 };
+      pmCur.order_count += 1;
+      pmCur.net_sales += total;
+      pmMap.set(pmKey, pmCur);
 
       const dmKey = String(o.delivery_method || '').trim() || 'Lainnya';
-      const dmPrev = deliveryAcc.get(dmKey) || { delivery_method: dmKey, order_count: 0, net_sales: 0 };
-      dmPrev.order_count += 1;
-      dmPrev.net_sales += total;
-      deliveryAcc.set(dmKey, dmPrev);
+      const dmCur = dmMap.get(dmKey) || { delivery_method: dmKey, order_count: 0, net_sales: 0 };
+      dmCur.order_count += 1;
+      dmCur.net_sales += total;
+      dmMap.set(dmKey, dmCur);
 
-      const dateStr = getJakartaDateParts(o.created_at).dateString;
-      const dPrev = dailyAcc.get(dateStr) || { order_count: 0, net_sales: 0, pos_sales: 0, catalog_wa_sales: 0 };
-      dPrev.order_count += 1;
-      dPrev.net_sales += total;
-      if (chKey === 'pos') dPrev.pos_sales += total;
-      else dPrev.catalog_wa_sales += total;
-      dailyAcc.set(dateStr, dPrev);
+      const dStr = getJakartaDateParts(o.created_at).dateString;
+      const dayCur = dailyMap.get(dStr) || { order_count: 0, net_sales: 0 };
+      dayCur.order_count += 1;
+      dayCur.net_sales += total;
+      dailyMap.set(dStr, dayCur);
 
       if (!cleanVillageId) {
-        const va = villageAcc.get(o.village_id) || {
+        const vs = villageSalesMap.get(o.village_id) || {
           order_count: 0,
           net_sales: 0,
           product_sales: 0,
           discount_total: 0,
           delivery_fee_total: 0,
         };
-        va.order_count += 1;
-        va.net_sales += total;
-        va.product_sales += productSales;
-        va.discount_total += discountAmt;
-        va.delivery_fee_total += deliveryFee;
-        villageAcc.set(o.village_id, va);
-
-        const vObj = villageById.get(o.village_id);
-        if (vObj?.subdistrict_id) {
-          const sa = subdistrictAcc.get(vObj.subdistrict_id) || {
-            order_count: 0,
-            net_sales: 0,
-            product_sales: 0,
-          };
-          sa.order_count += 1;
-          sa.net_sales += total;
-          sa.product_sales += productSales;
-          subdistrictAcc.set(vObj.subdistrict_id, sa);
-        }
+        vs.order_count += 1;
+        vs.net_sales += total;
+        vs.product_sales += productSales;
+        vs.discount_total += discount;
+        vs.delivery_fee_total += deliveryFee;
+        villageSalesMap.set(o.village_id, vs);
       }
     }
 
-    if (summary.order_count > 0) {
-      summary.average_order_value = Math.round(summary.net_sales / summary.order_count);
-    }
+    summary.average_order_value =
+      summary.order_count > 0 ? Math.round(summary.net_sales / summary.order_count) : 0;
 
     const daily = [];
     for (let i = 0; i <= diffDays; i += 1) {
-      const dStr = shiftIsoDate(fromDate, i);
-      const agg = dailyAcc.get(dStr) || { order_count: 0, net_sales: 0, pos_sales: 0, catalog_wa_sales: 0 };
+      const dateStr = shiftIsoDate(fromDate, i);
+      const cur = dailyMap.get(dateStr) || { order_count: 0, net_sales: 0 };
       daily.push({
-        date: dStr,
-        day_label: `${dStr.slice(8, 10)}/${dStr.slice(5, 7)}`,
-        order_count: agg.order_count,
-        net_sales: agg.net_sales,
-        pos_sales: agg.pos_sales,
-        catalog_wa_sales: agg.catalog_wa_sales,
+        date: dateStr,
+        day_label: `${dateStr.slice(8, 10)}/${dateStr.slice(5, 7)}`,
+        order_count: cur.order_count,
+        net_sales: cur.net_sales,
       });
     }
 
-    const by_village = cleanVillageId
-      ? []
-      : scopedVillages
-          .filter((v) => (v.is_active && v.subdistrict_is_active) || (villageAcc.get(v.id)?.order_count || 0) > 0)
-          .map((v) => {
-            const va = villageAcc.get(v.id) || {};
-            return {
-              village_id: v.id,
-              village_name: v.display_name,
-              subdistrict_name: v.subdistrict_name,
-              order_count: va.order_count || 0,
-              net_sales: va.net_sales || 0,
-              product_sales: va.product_sales || 0,
-              discount_total: va.discount_total || 0,
-              delivery_fee_total: va.delivery_fee_total || 0,
-            };
-          })
-          .sort(
-            (a, b) =>
-              b.net_sales - a.net_sales ||
-              b.order_count - a.order_count ||
-              a.village_name.localeCompare(b.village_name, 'id')
-          );
+    let by_village = [];
+    let by_subdistrict = [];
+    if (!cleanVillageId) {
+      by_village = scopedVillages
+        .filter((v) => (v.is_active && v.subdistrict_is_active) || villageSalesMap.has(v.id))
+        .map((v) => {
+          const vs = villageSalesMap.get(v.id) || {};
+          return {
+            village_id: v.id,
+            village_name: v.display_name,
+            subdistrict_name: v.subdistrict_name,
+            order_count: vs.order_count || 0,
+            net_sales: vs.net_sales || 0,
+            product_sales: vs.product_sales || 0,
+            discount_total: vs.discount_total || 0,
+            delivery_fee_total: vs.delivery_fee_total || 0,
+          };
+        })
+        .sort(
+          (a, b) =>
+            b.net_sales - a.net_sales ||
+            b.order_count - a.order_count ||
+            a.village_name.localeCompare(b.village_name, 'id')
+        );
 
-    const by_subdistrict = cleanVillageId
-      ? []
-      : demoSubdistricts
-          .filter((s) => s.is_active || (subdistrictAcc.get(s.id)?.order_count || 0) > 0)
-          .map((s) => {
-            const sa = subdistrictAcc.get(s.id) || {};
-            return {
-              subdistrict_id: s.id,
-              subdistrict_name: s.name,
-              order_count: sa.order_count || 0,
-              net_sales: sa.net_sales || 0,
-              product_sales: sa.product_sales || 0,
-            };
-          })
-          .sort(
-            (a, b) =>
-              b.net_sales - a.net_sales ||
-              b.order_count - a.order_count ||
-              a.subdistrict_name.localeCompare(b.subdistrict_name, 'id')
-          );
+      const subSalesMap = new Map();
+      for (const [vid, vs] of villageSalesMap.entries()) {
+        const subId = villageById.get(vid)?.subdistrict_id;
+        if (!subId) continue;
+        const cur = subSalesMap.get(subId) || { order_count: 0, net_sales: 0, product_sales: 0 };
+        cur.order_count += vs.order_count;
+        cur.net_sales += vs.net_sales;
+        cur.product_sales += vs.product_sales;
+        subSalesMap.set(subId, cur);
+      }
+
+      by_subdistrict = demoSubdistricts
+        .filter((s) => s.is_active || subSalesMap.has(s.id))
+        .map((s) => {
+          const ss = subSalesMap.get(s.id) || {};
+          return {
+            subdistrict_id: s.id,
+            subdistrict_name: s.name,
+            order_count: ss.order_count || 0,
+            net_sales: ss.net_sales || 0,
+            product_sales: ss.product_sales || 0,
+          };
+        })
+        .sort(
+          (a, b) =>
+            b.net_sales - a.net_sales ||
+            b.order_count - a.order_count ||
+            a.subdistrict_name.localeCompare(b.subdistrict_name, 'id')
+        );
+    }
 
     return {
       ...basePayload,
       summary,
-      by_channel: [channelAcc.pos, channelAcc.catalog_wa],
-      by_payment_method: Array.from(paymentAcc.values()).sort(
+      by_payment_method: Array.from(pmMap.values()).sort(
         (a, b) =>
           b.net_sales - a.net_sales ||
           b.order_count - a.order_count ||
           a.payment_method.localeCompare(b.payment_method, 'id')
       ),
-      by_delivery_method: Array.from(deliveryAcc.values()).sort(
+      by_delivery_method: Array.from(dmMap.values()).sort(
         (a, b) =>
           b.net_sales - a.net_sales ||
           b.order_count - a.order_count ||
@@ -5968,825 +4638,198 @@ export function getDemoOperationalReport({
     };
   }
 
-  if (cleanSection === 'profit') {
-    const scopedProducts = cleanVillageId
-      ? getDemoAdminProductsByVillageId(cleanVillageId)
-      : getAllDemoAdminProducts();
-    const productById = new Map(scopedProducts.map((p) => [p.id, p]));
+  // SECTION: INVENTORY
+  const products = cleanVillageId
+    ? getDemoAdminProductsByVillageId(cleanVillageId)
+    : getAllDemoAdminProducts();
+  const productMap = new Map(products.map((p) => [p.id, p]));
 
-    const allCompleted = getDemoOrders({
-      villageId: cleanVillageId,
-      status: 'completed',
-      isSuperAdmin,
-    }).filter((o) => {
-      const d = getJakartaDateParts(o.created_at).dateString;
-      return d >= fromDate && d <= toDate;
-    });
+  const invSummary = {
+    total_sku: products.length,
+    tracked_sku: 0,
+    total_units: 0,
+    low_stock_count: 0,
+    out_of_stock_count: 0,
+  };
 
-    let productRevenueTotal = 0;
-    let costTotalSum = 0;
-    const productAgg = new Map();
-    const soldIds = new Set();
-    const villageAcc = new Map();
-    const subdistrictAcc = new Map();
+  const lowStockList = [];
+  const villageInvMap = new Map();
 
-    for (const o of allCompleted) {
-      const prodRev = Math.max(0, Math.round(Number(o.total || 0)) - Math.round(Number(o.delivery_fee || 0)));
-      const ordCost = Math.max(0, Math.round(Number(o.cost_total || 0)));
-      productRevenueTotal += prodRev;
-      costTotalSum += ordCost;
+  for (const p of products) {
+    const qty = Math.max(0, Number(p.stock_qty || 0));
+    const minStock = Number(p.min_stock || 0);
+    const tracked = Boolean(p.track_stock);
+    const isLow = tracked && qty <= minStock;
 
-      if (!cleanVillageId) {
-        const va = villageAcc.get(o.village_id) || { order_count: 0, product_revenue: 0, cost_total: 0 };
-        va.order_count += 1;
-        va.product_revenue += prodRev;
-        va.cost_total += ordCost;
-        villageAcc.set(o.village_id, va);
-
-        const vObj = villageById.get(o.village_id);
-        if (vObj?.subdistrict_id) {
-          const sa = subdistrictAcc.get(vObj.subdistrict_id) || { order_count: 0, product_revenue: 0, cost_total: 0 };
-          sa.order_count += 1;
-          sa.product_revenue += prodRev;
-          sa.cost_total += ordCost;
-          subdistrictAcc.set(vObj.subdistrict_id, sa);
-        }
-      }
-
-      for (const it of o.items || []) {
-        const qty = Math.max(0, Math.round(Number(it.qty || 0)));
-        if (qty <= 0) continue;
-        const pid = String(it.product_id || it.id || '').trim() || null;
-        if (pid) soldIds.add(pid);
-        const prodRef = pid ? productById.get(pid) : null;
-        const unitCost =
-          it.cost_price !== undefined && it.cost_price !== null
-            ? Math.max(0, Math.round(Number(it.cost_price)))
-            : Math.max(0, Math.round(Number(prodRef?.cost_price || 0)));
-        const lineRev =
-          it.line_total !== undefined && it.line_total !== null
-            ? Math.max(0, Math.round(Number(it.line_total)))
-            : Math.max(
-                0,
-                Math.round(Number(it.price || 0)) * qty - Math.round(Number(it.discount_amount || 0))
-              );
-        const key = pid || `${it.name || 'Produk'}|${o.village_id}`;
-        const vObj = villageById.get(o.village_id);
-        const prev = productAgg.get(key) || {
-          product_id: pid,
-          name: prodRef?.name || String(it.name || 'Produk'),
-          unit: prodRef?.unit || String(it.unit || 'pcs'),
-          village_id: o.village_id,
-          kdkmp_name: formatDemoKdkmpName(vObj),
-          qty_sold: 0,
-          revenue: 0,
-          cost_total: 0,
-        };
-        prev.qty_sold += qty;
-        prev.revenue += lineRev;
-        prev.cost_total += unitCost * qty;
-        productAgg.set(key, prev);
-      }
+    if (tracked) invSummary.tracked_sku += 1;
+    invSummary.total_units += qty;
+    if (isLow) {
+      invSummary.low_stock_count += 1;
+      lowStockList.push({
+        product_id: p.id,
+        name: p.name,
+        category_name: p.category_name || null,
+        unit: p.unit || 'pcs',
+        stock_qty: qty,
+        min_stock: minStock,
+        price: Number(p.price || 0),
+        stock_status: p.stock_status || 'tersedia',
+        village_id: p.village_id,
+        kdkmp_name: p.kdkmp_name || formatDemoKdkmpName(villageById.get(p.village_id)),
+      });
+    }
+    if (p.stock_status === 'habis' || (tracked && qty <= 0)) {
+      invSummary.out_of_stock_count += 1;
     }
 
-    const top_products = Array.from(productAgg.values())
-      .map((p) => ({
-        ...p,
-        gross_profit: p.revenue - p.cost_total,
-        margin_percent: roundMarginPercent(p.revenue, p.cost_total),
-      }))
-      .sort((a, b) => b.qty_sold - a.qty_sold || b.revenue - a.revenue || a.name.localeCompare(b.name, 'id'))
-      .slice(0, 10);
+    if (!cleanVillageId) {
+      const vi = villageInvMap.get(p.village_id) || {
+        total_sku: 0,
+        total_units: 0,
+        low_stock_count: 0,
+      };
+      vi.total_sku += 1;
+      vi.total_units += qty;
+      if (isLow) vi.low_stock_count += 1;
+      villageInvMap.set(p.village_id, vi);
+    }
+  }
 
-    const allSlowMoving = scopedProducts
-      .filter((p) => !soldIds.has(p.id))
-      .map((p) => {
-        const stockQty = Math.max(0, Math.round(Number(p.stock_qty ?? 0)));
-        const costPrice = Math.max(0, Math.round(Number(p.cost_price ?? 0)));
-        const vObj = villageById.get(p.village_id);
+  lowStockList.sort(
+    (a, b) =>
+      a.stock_qty - a.min_stock - (b.stock_qty - b.min_stock) ||
+      a.stock_qty - b.stock_qty ||
+      a.name.localeCompare(b.name, 'id')
+  );
+
+  const mvTypes = [
+    { movement_type: 'sale_pos', label: 'Penjualan Aplikasi', core: true },
+    { movement_type: 'sale_cancel', label: 'Batal Transaksi', core: true },
+    { movement_type: 'po_receive', label: 'Catatan PO (POS Asli)', core: true },
+    { movement_type: 'manual_adjust', label: 'Edit Manual Stok (POS/Koreksi)', core: true },
+    { movement_type: 'po_return', label: 'Retur Supplier', core: false },
+    { movement_type: 'opname', label: 'Stock Opname', core: false },
+  ];
+  const mvMap = new Map(
+    mvTypes.map((mt) => [
+      mt.movement_type,
+      {
+        movement_type: mt.movement_type,
+        label: mt.label,
+        movement_count: 0,
+        total_in: 0,
+        total_out: 0,
+        net_qty: 0,
+      },
+    ])
+  );
+
+  const scopedMovementsInRange = demoStockMovements.filter((m) => {
+    if (cleanVillageId && m.village_id !== cleanVillageId) return false;
+    const d = getJakartaDateParts(m.created_at).dateString;
+    return d >= fromDate && d <= toDate;
+  });
+
+  for (const m of scopedMovementsInRange) {
+    const entry = mvMap.get(m.movement_type);
+    if (!entry) continue;
+    const delta = Number(m.qty_delta || 0);
+    entry.movement_count += 1;
+    if (delta > 0) entry.total_in += delta;
+    if (delta < 0) entry.total_out += -delta;
+    entry.net_qty += delta;
+  }
+
+  const movements_summary = mvTypes
+    .map((mt) => ({ meta: mt, row: mvMap.get(mt.movement_type) }))
+    .filter(({ meta, row }) => meta.core || row.movement_count > 0)
+    .map(({ row }) => row);
+
+  const manual_adjustments = scopedMovementsInRange
+    .filter((m) => m.movement_type === 'manual_adjust')
+    .sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime())
+    .slice(0, 100)
+    .map((m) => {
+      const prod = productMap.get(m.product_id);
+      return {
+        id: m.id,
+        product_id: m.product_id,
+        product_name: prod?.name || 'Produk',
+        unit: prod?.unit || 'pcs',
+        village_id: m.village_id,
+        kdkmp_name: formatDemoKdkmpName(villageById.get(m.village_id)),
+        qty_before: Number(m.qty_before || 0),
+        qty_delta: Number(m.qty_delta || 0),
+        qty_after: Number(m.qty_after || 0),
+        note: m.note || null,
+        created_at: m.created_at,
+      };
+    });
+
+  let by_village = [];
+  let by_subdistrict = [];
+  if (!cleanVillageId) {
+    by_village = scopedVillages
+      .filter((v) => (v.is_active && v.subdistrict_is_active) || villageInvMap.has(v.id))
+      .map((v) => {
+        const vi = villageInvMap.get(v.id) || {};
         return {
-          product_id: p.id,
-          name: p.name,
-          category_name: p.category_name || null,
-          unit: p.unit || 'pcs',
-          price: Math.max(0, Math.round(Number(p.price ?? 0))),
-          cost_price: costPrice,
-          stock_qty: stockQty,
-          stock_status: p.stock_status,
-          track_stock: p.track_stock !== false,
-          stock_value: stockQty * costPrice,
-          village_id: p.village_id,
-          kdkmp_name: formatDemoKdkmpName(vObj),
+          village_id: v.id,
+          village_name: v.display_name,
+          subdistrict_name: v.subdistrict_name,
+          total_sku: vi.total_sku || 0,
+          total_units: vi.total_units || 0,
+          low_stock_count: vi.low_stock_count || 0,
         };
       })
       .sort(
         (a, b) =>
-          b.stock_value - a.stock_value ||
-          b.stock_qty - a.stock_qty ||
-          a.name.localeCompare(b.name, 'id')
+          b.low_stock_count - a.low_stock_count ||
+          b.total_units - a.total_units ||
+          a.village_name.localeCompare(b.village_name, 'id')
       );
 
-    const summary = {
-      order_count: allCompleted.length,
-      product_revenue: productRevenueTotal,
-      cost_total: costTotalSum,
-      gross_profit: productRevenueTotal - costTotalSum,
-      margin_percent: roundMarginPercent(productRevenueTotal, costTotalSum),
-      slow_moving_count: allSlowMoving.length,
-    };
-
-    const by_village = cleanVillageId
-      ? []
-      : scopedVillages
-          .filter((v) => (v.is_active && v.subdistrict_is_active) || (villageAcc.get(v.id)?.order_count || 0) > 0)
-          .map((v) => {
-            const va = villageAcc.get(v.id) || {};
-            const rev = va.product_revenue || 0;
-            const cost = va.cost_total || 0;
-            return {
-              village_id: v.id,
-              village_name: v.display_name,
-              subdistrict_name: v.subdistrict_name,
-              order_count: va.order_count || 0,
-              product_revenue: rev,
-              cost_total: cost,
-              gross_profit: rev - cost,
-              margin_percent: roundMarginPercent(rev, cost),
-            };
-          })
-          .sort(
-            (a, b) =>
-              b.gross_profit - a.gross_profit ||
-              b.product_revenue - a.product_revenue ||
-              a.village_name.localeCompare(b.village_name, 'id')
-          );
-
-    const by_subdistrict = cleanVillageId
-      ? []
-      : demoSubdistricts
-          .filter((s) => s.is_active || (subdistrictAcc.get(s.id)?.order_count || 0) > 0)
-          .map((s) => {
-            const sa = subdistrictAcc.get(s.id) || {};
-            const rev = sa.product_revenue || 0;
-            const cost = sa.cost_total || 0;
-            return {
-              subdistrict_id: s.id,
-              subdistrict_name: s.name,
-              order_count: sa.order_count || 0,
-              product_revenue: rev,
-              cost_total: cost,
-              gross_profit: rev - cost,
-              margin_percent: roundMarginPercent(rev, cost),
-            };
-          })
-          .sort(
-            (a, b) =>
-              b.gross_profit - a.gross_profit ||
-              b.product_revenue - a.product_revenue ||
-              a.subdistrict_name.localeCompare(b.subdistrict_name, 'id')
-          );
-
-    return {
-      ...basePayload,
-      summary,
-      top_products,
-      slow_moving_products: allSlowMoving.slice(0, 100),
-      by_village,
-      by_subdistrict,
-    };
-  }
-
-  if (cleanSection === 'inventory') {
-    const scopedProducts = cleanVillageId
-      ? getDemoAdminProductsByVillageId(cleanVillageId)
-      : getAllDemoAdminProducts();
-
-    const summary = {
-      total_sku: scopedProducts.length,
-      tracked_sku: 0,
-      total_units: 0,
-      inventory_valuation: 0,
-      low_stock_count: 0,
-      out_of_stock_count: 0,
-    };
-
-    const lowStockList = [];
-    const villageAcc = new Map();
-    const subdistrictAcc = new Map();
-
-    for (const p of scopedProducts) {
-      const tracked = p.track_stock === true;
-      const qty = Math.max(0, Math.round(Number(p.stock_qty ?? 0)));
-      const minStock = Math.max(0, Math.round(Number(p.min_stock ?? 0)));
-      const costPrice = Math.max(0, Math.round(Number(p.cost_price ?? 0)));
-      const valuation = qty * costPrice;
-      const lowFlag = isLowStock(p);
-      const outFlag = p.stock_status === 'habis' || (tracked && qty <= 0);
-
-      if (tracked) summary.tracked_sku += 1;
-      summary.total_units += qty;
-      summary.inventory_valuation += valuation;
-      if (lowFlag) {
-        summary.low_stock_count += 1;
-        const vObj = villageById.get(p.village_id);
-        lowStockList.push({
-          product_id: p.id,
-          name: p.name,
-          category_name: p.category_name || null,
-          unit: p.unit || 'pcs',
-          stock_qty: qty,
-          min_stock: minStock,
-          cost_price: costPrice,
-          price: Math.max(0, Math.round(Number(p.price ?? 0))),
-          valuation,
-          stock_status: p.stock_status,
-          village_id: p.village_id,
-          kdkmp_name: formatDemoKdkmpName(vObj),
-        });
-      }
-      if (outFlag) summary.out_of_stock_count += 1;
-
-      if (!cleanVillageId) {
-        const va = villageAcc.get(p.village_id) || {
-          total_sku: 0,
-          total_units: 0,
-          inventory_valuation: 0,
-          low_stock_count: 0,
-        };
-        va.total_sku += 1;
-        va.total_units += qty;
-        va.inventory_valuation += valuation;
-        if (lowFlag) va.low_stock_count += 1;
-        villageAcc.set(p.village_id, va);
-
-        const vObj = villageById.get(p.village_id);
-        if (vObj?.subdistrict_id) {
-          const sa = subdistrictAcc.get(vObj.subdistrict_id) || {
-            total_sku: 0,
-            total_units: 0,
-            inventory_valuation: 0,
-            low_stock_count: 0,
-          };
-          sa.total_sku += 1;
-          sa.total_units += qty;
-          sa.inventory_valuation += valuation;
-          if (lowFlag) sa.low_stock_count += 1;
-          subdistrictAcc.set(vObj.subdistrict_id, sa);
-        }
-      }
-    }
-
-    lowStockList.sort(
-      (a, b) =>
-        a.stock_qty - a.min_stock - (b.stock_qty - b.min_stock) ||
-        a.stock_qty - b.stock_qty ||
-        a.name.localeCompare(b.name, 'id')
-    );
-
-    const mvDefs = [
-      { movement_type: 'sale_pos', label: 'Penjualan' },
-      { movement_type: 'sale_cancel', label: 'Pembatalan Jual' },
-      { movement_type: 'po_receive', label: 'Terima PO' },
-      { movement_type: 'po_return', label: 'Retur Supplier' },
-      { movement_type: 'opname', label: 'Stock Opname' },
-      { movement_type: 'manual_adjust', label: 'Penyesuaian Manual' },
-    ];
-    const mvAcc = new Map(
-      mvDefs.map((d) => [
-        d.movement_type,
-        {
-          movement_type: d.movement_type,
-          label: d.label,
-          movement_count: 0,
-          total_in: 0,
-          total_out: 0,
-          net_qty: 0,
-          total_value: 0,
-        },
-      ])
-    );
-
-    for (const m of demoStockMovements) {
-      if (cleanVillageId && m.village_id !== cleanVillageId) continue;
-      const mDate = getJakartaDateParts(m.created_at).dateString;
-      if (mDate < fromDate || mDate > toDate) continue;
-      const bucket = mvAcc.get(m.movement_type);
-      if (!bucket) continue;
-      const delta = Math.round(Number(m.qty_delta || 0));
-      const unitCost = Math.max(0, Math.round(Number(m.unit_cost || 0)));
-      bucket.movement_count += 1;
-      if (delta > 0) bucket.total_in += delta;
-      else if (delta < 0) bucket.total_out += -delta;
-      bucket.net_qty += delta;
-      bucket.total_value += delta * unitCost;
-    }
-
-    const by_village = cleanVillageId
-      ? []
-      : scopedVillages
-          .filter((v) => (v.is_active && v.subdistrict_is_active) || (villageAcc.get(v.id)?.total_sku || 0) > 0)
-          .map((v) => {
-            const va = villageAcc.get(v.id) || {};
-            return {
-              village_id: v.id,
-              village_name: v.display_name,
-              subdistrict_name: v.subdistrict_name,
-              total_sku: va.total_sku || 0,
-              total_units: va.total_units || 0,
-              inventory_valuation: va.inventory_valuation || 0,
-              low_stock_count: va.low_stock_count || 0,
-            };
-          })
-          .sort(
-            (a, b) =>
-              b.inventory_valuation - a.inventory_valuation ||
-              a.village_name.localeCompare(b.village_name, 'id')
-          );
-
-    const by_subdistrict = cleanVillageId
-      ? []
-      : demoSubdistricts
-          .filter((s) => s.is_active || (subdistrictAcc.get(s.id)?.total_sku || 0) > 0)
-          .map((s) => {
-            const sa = subdistrictAcc.get(s.id) || {};
-            return {
-              subdistrict_id: s.id,
-              subdistrict_name: s.name,
-              total_sku: sa.total_sku || 0,
-              total_units: sa.total_units || 0,
-              inventory_valuation: sa.inventory_valuation || 0,
-              low_stock_count: sa.low_stock_count || 0,
-            };
-          })
-          .sort(
-            (a, b) =>
-              b.inventory_valuation - a.inventory_valuation ||
-              a.subdistrict_name.localeCompare(b.subdistrict_name, 'id')
-          );
-
-    return {
-      ...basePayload,
-      summary,
-      low_stock_products: lowStockList.slice(0, 200),
-      movements_summary: mvDefs.map((d) => mvAcc.get(d.movement_type)),
-      by_village,
-      by_subdistrict,
-    };
-  }
-
-  if (cleanSection === 'purchasing') {
-    const allPos = listDemoPurchaseOrders({
-      villageId: cleanVillageId,
-      isSuperAdmin,
-    });
-
-    const getPoReceivedSpend = (po) => {
-      if (po.status === 'received') return Math.max(0, Math.round(Number(po.total_amount || 0)));
-      return (po.items || []).reduce((sum, it) => {
-        const netQty = Math.max(0, Math.round(Number(it.qty_received || 0)) - Math.round(Number(it.qty_returned || 0)));
-        return sum + netQty * Math.max(0, Math.round(Number(it.unit_cost || 0)));
-      }, 0);
-    };
-
-    const receivedInPeriod = allPos.filter(
-      (po) =>
-        ['partial', 'received'].includes(po.status) &&
-        po.purchase_date >= fromDate &&
-        po.purchase_date <= toDate
-    );
-
-    const unpaidActive = allPos.filter(
-      (po) =>
-        ['ordered', 'partial', 'received'].includes(po.status) &&
-        ['unpaid', 'partial'].includes(po.payment_status) &&
-        Number(po.total_amount || 0) - Number(po.paid_amount || 0) > 0
-    );
-
-    const summary = {
-      po_count: receivedInPeriod.length,
-      received_po_count: receivedInPeriod.filter((po) => po.status === 'received').length,
-      partial_po_count: receivedInPeriod.filter((po) => po.status === 'partial').length,
-      total_spend: receivedInPeriod.reduce((s, po) => s + getPoReceivedSpend(po), 0),
-      paid_in_period: receivedInPeriod.reduce((s, po) => s + Math.max(0, Math.round(Number(po.paid_amount || 0))), 0),
-      unpaid_po_count: unpaidActive.length,
-      total_outstanding_debt: unpaidActive.reduce(
-        (s, po) => s + Math.max(0, Math.round(Number(po.total_amount || 0)) - Math.round(Number(po.paid_amount || 0))),
-        0
-      ),
-      overdue_count: unpaidActive.filter((po) => po.due_date && po.due_date < todayStr).length,
-      overdue_debt: unpaidActive
-        .filter((po) => po.due_date && po.due_date < todayStr)
-        .reduce(
-          (s, po) => s + Math.max(0, Math.round(Number(po.total_amount || 0)) - Math.round(Number(po.paid_amount || 0))),
-          0
-        ),
-    };
-
-    const supplierAcc = new Map();
-    for (const po of receivedInPeriod) {
-      const supKey = po.supplier_id || '__cash__';
-      const supName = po.supplier?.name || 'Pembelian Langsung (Tunai)';
-      const isAgrinas = Boolean(po.supplier?.is_po_agrinas);
-      const spend = getPoReceivedSpend(po);
-      const paid = Math.max(0, Math.round(Number(po.paid_amount || 0)));
-      const rem = Math.max(0, Math.round(Number(po.total_amount || 0)) - paid);
-      const prev = supplierAcc.get(supKey) || {
-        supplier_id: po.supplier_id || null,
-        supplier_name: supName,
-        is_po_agrinas: isAgrinas,
-        po_count: 0,
-        total_spend: 0,
-        paid_amount: 0,
-        remaining_debt: 0,
+    const subInvMap = new Map();
+    for (const [vid, vi] of villageInvMap.entries()) {
+      const subId = villageById.get(vid)?.subdistrict_id;
+      if (!subId) continue;
+      const cur = subInvMap.get(subId) || {
+        total_sku: 0,
+        total_units: 0,
+        low_stock_count: 0,
       };
-      prev.po_count += 1;
-      prev.total_spend += spend;
-      prev.paid_amount += paid;
-      prev.remaining_debt += rem;
-      supplierAcc.set(supKey, prev);
+      cur.total_sku += vi.total_sku;
+      cur.total_units += vi.total_units;
+      cur.low_stock_count += vi.low_stock_count;
+      subInvMap.set(subId, cur);
     }
 
-    const by_supplier = Array.from(supplierAcc.values()).sort(
-      (a, b) =>
-        b.total_spend - a.total_spend ||
-        b.po_count - a.po_count ||
-        a.supplier_name.localeCompare(b.supplier_name, 'id')
-    );
-
-    const unpaid_pos = unpaidActive
-      .map((po) => {
-        const vObj = villageById.get(po.village_id);
-        const daysOverdue =
-          po.due_date && po.due_date < todayStr
-            ? Math.round(
-                (new Date(`${todayStr}T00:00:00Z`).getTime() - new Date(`${po.due_date}T00:00:00Z`).getTime()) /
-                  86400000
-              )
-            : 0;
-        const totalAmt = Math.max(0, Math.round(Number(po.total_amount || 0)));
-        const paidAmt = Math.max(0, Math.round(Number(po.paid_amount || 0)));
+    by_subdistrict = demoSubdistricts
+      .filter((s) => s.is_active || subInvMap.has(s.id))
+      .map((s) => {
+        const si = subInvMap.get(s.id) || {};
         return {
-          po_id: po.id,
-          po_number: po.po_number,
-          village_id: po.village_id,
-          kdkmp_name: formatDemoKdkmpName(vObj),
-          supplier_id: po.supplier_id || null,
-          supplier_name: po.supplier?.name || 'Pembelian Langsung (Tunai)',
-          is_po_agrinas: Boolean(po.supplier?.is_po_agrinas),
-          purchase_date: po.purchase_date,
-          due_date: po.due_date || null,
-          days_overdue: daysOverdue,
-          status: po.status,
-          payment_status: po.payment_status,
-          total_amount: totalAmt,
-          paid_amount: paidAmt,
-          remaining_debt: Math.max(0, totalAmt - paidAmt),
+          subdistrict_id: s.id,
+          subdistrict_name: s.name,
+          total_sku: si.total_sku || 0,
+          total_units: si.total_units || 0,
+          low_stock_count: si.low_stock_count || 0,
         };
       })
-      .sort((a, b) => {
-        if (a.due_date && b.due_date) {
-          const cmp = a.due_date.localeCompare(b.due_date);
-          if (cmp !== 0) return cmp;
-        } else if (a.due_date) return -1;
-        else if (b.due_date) return 1;
-        return String(a.purchase_date || '').localeCompare(String(b.purchase_date || ''));
-      })
-      .slice(0, 200);
-
-    const villageAcc = new Map();
-    const subdistrictAcc = new Map();
-    if (!cleanVillageId) {
-      for (const po of allPos) {
-        const va = villageAcc.get(po.village_id) || {
-          po_count: 0,
-          total_spend: 0,
-          paid_amount: 0,
-          outstanding_debt: 0,
-        };
-        const vObj = villageById.get(po.village_id);
-        const sa =
-          vObj?.subdistrict_id
-            ? subdistrictAcc.get(vObj.subdistrict_id) || {
-                po_count: 0,
-                total_spend: 0,
-                paid_amount: 0,
-                outstanding_debt: 0,
-              }
-            : null;
-        if (
-          ['partial', 'received'].includes(po.status) &&
-          po.purchase_date >= fromDate &&
-          po.purchase_date <= toDate
-        ) {
-          const sp = getPoReceivedSpend(po);
-          const pd = Math.max(0, Math.round(Number(po.paid_amount || 0)));
-          va.po_count += 1;
-          va.total_spend += sp;
-          va.paid_amount += pd;
-          if (sa) {
-            sa.po_count += 1;
-            sa.total_spend += sp;
-            sa.paid_amount += pd;
-          }
-        }
-        if (
-          ['ordered', 'partial', 'received'].includes(po.status) &&
-          ['unpaid', 'partial'].includes(po.payment_status)
-        ) {
-          const debt = Math.max(0, Math.round(Number(po.total_amount || 0)) - Math.round(Number(po.paid_amount || 0)));
-          va.outstanding_debt += debt;
-          if (sa) sa.outstanding_debt += debt;
-        }
-        villageAcc.set(po.village_id, va);
-        if (sa && vObj?.subdistrict_id) subdistrictAcc.set(vObj.subdistrict_id, sa);
-      }
-    }
-
-    const by_village = cleanVillageId
-      ? []
-      : scopedVillages
-          .filter(
-            (v) =>
-              (v.is_active && v.subdistrict_is_active) ||
-              (villageAcc.get(v.id)?.po_count || 0) > 0 ||
-              (villageAcc.get(v.id)?.outstanding_debt || 0) > 0
-          )
-          .map((v) => {
-            const va = villageAcc.get(v.id) || {};
-            return {
-              village_id: v.id,
-              village_name: v.display_name,
-              subdistrict_name: v.subdistrict_name,
-              po_count: va.po_count || 0,
-              total_spend: va.total_spend || 0,
-              paid_amount: va.paid_amount || 0,
-              outstanding_debt: va.outstanding_debt || 0,
-            };
-          })
-          .sort(
-            (a, b) =>
-              b.total_spend - a.total_spend ||
-              b.outstanding_debt - a.outstanding_debt ||
-              a.village_name.localeCompare(b.village_name, 'id')
-          );
-
-    const by_subdistrict = cleanVillageId
-      ? []
-      : demoSubdistricts
-          .filter(
-            (s) =>
-              s.is_active ||
-              (subdistrictAcc.get(s.id)?.po_count || 0) > 0 ||
-              (subdistrictAcc.get(s.id)?.outstanding_debt || 0) > 0
-          )
-          .map((s) => {
-            const sa = subdistrictAcc.get(s.id) || {};
-            return {
-              subdistrict_id: s.id,
-              subdistrict_name: s.name,
-              po_count: sa.po_count || 0,
-              total_spend: sa.total_spend || 0,
-              paid_amount: sa.paid_amount || 0,
-              outstanding_debt: sa.outstanding_debt || 0,
-            };
-          })
-          .sort(
-            (a, b) =>
-              b.total_spend - a.total_spend ||
-              b.outstanding_debt - a.outstanding_debt ||
-              a.subdistrict_name.localeCompare(b.subdistrict_name, 'id')
-          );
-
-    return {
-      ...basePayload,
-      summary,
-      by_supplier,
-      unpaid_pos,
-      by_village,
-      by_subdistrict,
-    };
+      .sort(
+        (a, b) =>
+          b.low_stock_count - a.low_stock_count ||
+          b.total_units - a.total_units ||
+          a.subdistrict_name.localeCompare(b.subdistrict_name, 'id')
+      );
   }
-
-  // SECTION: OPNAME_AND_SHIFTS
-  const finalizedOpnames = listDemoStockOpnames({
-    villageId: cleanVillageId,
-    isSuperAdmin,
-    status: 'finalized',
-  })
-    .map((so) => ({
-      ...so,
-      effective_finalized_at: so.finalized_at || so.updated_at || so.created_at,
-    }))
-    .filter((so) => {
-      const d = getJakartaDateParts(so.effective_finalized_at).dateString;
-      return d >= fromDate && d <= toDate;
-    })
-    .sort((a, b) => new Date(b.effective_finalized_at) - new Date(a.effective_finalized_at));
-
-  const opnameSummary = {
-    session_count: finalizedOpnames.length,
-    total_items_checked: 0,
-    surplus_qty: 0,
-    surplus_value: 0,
-    shrinkage_qty: 0,
-    shrinkage_value: 0,
-    net_diff_qty: 0,
-    net_diff_value: 0,
-  };
-  const reasonAcc = new Map();
-  const villageOpAcc = new Map();
-  const subOpAcc = new Map();
-
-  for (const so of finalizedOpnames) {
-    opnameSummary.total_items_checked += Math.max(0, Math.round(Number(so.total_items || 0)));
-    opnameSummary.net_diff_qty += Math.round(Number(so.total_diff_qty || 0));
-    opnameSummary.net_diff_value += Math.round(Number(so.total_diff_value || 0));
-
-    for (const it of so.items || []) {
-      const dq = Math.round(Number(it.diff_qty || 0));
-      const dv = Math.round(Number(it.diff_value || 0));
-      if (dq > 0) {
-        opnameSummary.surplus_qty += dq;
-        opnameSummary.surplus_value += dv;
-      } else if (dq < 0) {
-        opnameSummary.shrinkage_qty += -dq;
-        opnameSummary.shrinkage_value += -dv;
-      }
-      if (dq !== 0) {
-        const reason = String(it.reason || 'none');
-        const prev = reasonAcc.get(reason) || {
-          reason,
-          item_count: 0,
-          net_diff_qty: 0,
-          net_diff_value: 0,
-        };
-        prev.item_count += 1;
-        prev.net_diff_qty += dq;
-        prev.net_diff_value += dv;
-        reasonAcc.set(reason, prev);
-      }
-    }
-
-    if (!cleanVillageId) {
-      const vo = villageOpAcc.get(so.village_id) || { opname_count: 0, net_diff_value: 0 };
-      vo.opname_count += 1;
-      vo.net_diff_value += Math.round(Number(so.total_diff_value || 0));
-      villageOpAcc.set(so.village_id, vo);
-
-      const vObj = villageById.get(so.village_id);
-      if (vObj?.subdistrict_id) {
-        const sop = subOpAcc.get(vObj.subdistrict_id) || { opname_count: 0, net_diff_value: 0 };
-        sop.opname_count += 1;
-        sop.net_diff_value += Math.round(Number(so.total_diff_value || 0));
-        subOpAcc.set(vObj.subdistrict_id, sop);
-      }
-    }
-  }
-
-  const opname_sessions = finalizedOpnames.slice(0, 100).map((so) => ({
-    id: so.id,
-    opname_number: so.opname_number,
-    village_id: so.village_id,
-    kdkmp_name: so.kdkmp_name || formatDemoKdkmpName(villageById.get(so.village_id)),
-    scope_type: so.scope_type,
-    total_items: so.total_items,
-    total_diff_qty: so.total_diff_qty,
-    total_diff_value: so.total_diff_value,
-    note: so.note || null,
-    finalized_at: so.effective_finalized_at,
-  }));
-
-  const closedShifts = ensureDemoCashShifts()
-    .filter((cs) => {
-      if (cs.status !== 'closed' || !cs.closed_at) return false;
-      if (cleanVillageId && cs.village_id !== cleanVillageId) return false;
-      const d = getJakartaDateParts(cs.closed_at).dateString;
-      return d >= fromDate && d <= toDate;
-    })
-    .sort((a, b) => new Date(b.closed_at) - new Date(a.closed_at));
-
-  const shiftSummary = {
-    closed_shift_count: closedShifts.length,
-    matched_shift_count: 0,
-    shortage_shift_count: 0,
-    surplus_shift_count: 0,
-    total_opening_cash: 0,
-    total_expected_cash: 0,
-    total_actual_cash: 0,
-    total_diff_cash: 0,
-  };
-  const villageShAcc = new Map();
-  const subShAcc = new Map();
-
-  for (const cs of closedShifts) {
-    const diff = Math.round(Number(cs.diff_cash ?? 0));
-    if (diff === 0) shiftSummary.matched_shift_count += 1;
-    else if (diff < 0) shiftSummary.shortage_shift_count += 1;
-    else shiftSummary.surplus_shift_count += 1;
-
-    shiftSummary.total_opening_cash += Math.round(Number(cs.opening_cash || 0));
-    shiftSummary.total_expected_cash += Math.round(Number(cs.expected_cash ?? 0));
-    shiftSummary.total_actual_cash += Math.round(Number(cs.actual_cash ?? 0));
-    shiftSummary.total_diff_cash += diff;
-
-    if (!cleanVillageId) {
-      const vs = villageShAcc.get(cs.village_id) || { closed_shift_count: 0, total_diff_cash: 0 };
-      vs.closed_shift_count += 1;
-      vs.total_diff_cash += diff;
-      villageShAcc.set(cs.village_id, vs);
-
-      const vObj = villageById.get(cs.village_id);
-      if (vObj?.subdistrict_id) {
-        const ssh = subShAcc.get(vObj.subdistrict_id) || { closed_shift_count: 0, total_diff_cash: 0 };
-        ssh.closed_shift_count += 1;
-        ssh.total_diff_cash += diff;
-        subShAcc.set(vObj.subdistrict_id, ssh);
-      }
-    }
-  }
-
-  const shifts = closedShifts.slice(0, 100).map((cs) => ({
-    id: cs.id,
-    village_id: cs.village_id,
-    kdkmp_name: formatDemoKdkmpName(villageById.get(cs.village_id)),
-    opened_at: cs.opened_at,
-    closed_at: cs.closed_at,
-    opening_cash: Math.round(Number(cs.opening_cash || 0)),
-    expected_cash: Math.round(Number(cs.expected_cash ?? 0)),
-    actual_cash: Math.round(Number(cs.actual_cash ?? 0)),
-    diff_cash: Math.round(Number(cs.diff_cash ?? 0)),
-    note: cs.note || null,
-  }));
-
-  const by_village = cleanVillageId
-    ? []
-    : scopedVillages
-        .filter(
-          (v) =>
-            (v.is_active && v.subdistrict_is_active) ||
-            (villageOpAcc.get(v.id)?.opname_count || 0) > 0 ||
-            (villageShAcc.get(v.id)?.closed_shift_count || 0) > 0
-        )
-        .map((v) => {
-          const vo = villageOpAcc.get(v.id) || {};
-          const vs = villageShAcc.get(v.id) || {};
-          return {
-            village_id: v.id,
-            village_name: v.display_name,
-            subdistrict_name: v.subdistrict_name,
-            opname_count: vo.opname_count || 0,
-            net_diff_value: vo.net_diff_value || 0,
-            closed_shift_count: vs.closed_shift_count || 0,
-            total_diff_cash: vs.total_diff_cash || 0,
-          };
-        })
-        .sort(
-          (a, b) =>
-            b.opname_count - a.opname_count ||
-            b.closed_shift_count - a.closed_shift_count ||
-            a.village_name.localeCompare(b.village_name, 'id')
-        );
-
-  const by_subdistrict = cleanVillageId
-    ? []
-    : demoSubdistricts
-        .filter(
-          (s) =>
-            s.is_active ||
-            (subOpAcc.get(s.id)?.opname_count || 0) > 0 ||
-            (subShAcc.get(s.id)?.closed_shift_count || 0) > 0
-        )
-        .map((s) => {
-          const sop = subOpAcc.get(s.id) || {};
-          const ssh = subShAcc.get(s.id) || {};
-          return {
-            subdistrict_id: s.id,
-            subdistrict_name: s.name,
-            opname_count: sop.opname_count || 0,
-            net_diff_value: sop.net_diff_value || 0,
-            closed_shift_count: ssh.closed_shift_count || 0,
-            total_diff_cash: ssh.total_diff_cash || 0,
-          };
-        })
-        .sort(
-          (a, b) =>
-            b.opname_count - a.opname_count ||
-            b.closed_shift_count - a.closed_shift_count ||
-            a.subdistrict_name.localeCompare(b.subdistrict_name, 'id')
-        );
 
   return {
     ...basePayload,
-    opname_summary: opnameSummary,
-    opname_by_reason: Array.from(reasonAcc.values()).sort(
-      (a, b) =>
-        Math.abs(b.net_diff_value) - Math.abs(a.net_diff_value) ||
-        b.item_count - a.item_count ||
-        a.reason.localeCompare(b.reason, 'id')
-    ),
-    opname_sessions,
-    shift_summary: shiftSummary,
-    shifts,
+    summary: invSummary,
+    low_stock_products: lowStockList.slice(0, 200),
+    movements_summary,
+    manual_adjustments,
     by_village,
     by_subdistrict,
   };

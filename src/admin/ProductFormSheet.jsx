@@ -103,6 +103,7 @@ export function ProductFormSheet({
   const [stockQtyInput, setStockQtyInput] = useState(() =>
     formatDigitsInput(initialProduct?.stock_qty ?? 0)
   );
+  const [stockNote, setStockNote] = useState('');
   const [minStockInput, setMinStockInput] = useState(() =>
     formatDigitsInput(initialProduct?.min_stock ?? 0)
   );
@@ -302,7 +303,7 @@ export function ProductFormSheet({
           const adj = await adjustProductStock(
             initialProduct.id,
             nextStockQty,
-            'Koreksi stok via form produk',
+            stockNote.trim() || 'Koreksi stok via form produk',
             { villageId, isDemo, actorUserId }
           );
           if (adj?.product) {
@@ -615,43 +616,75 @@ export function ProductFormSheet({
             </div>
 
             {trackStock && (
-              <div className="grid grid-cols-1 gap-3 border-t border-border pt-3 md:grid-cols-2">
-                <Input
-                  label="Jumlah Stok"
-                  type="text"
-                  inputMode="numeric"
-                  value={stockQtyInput}
-                  onChange={(e) => {
-                    const formatted = formatDigitsInput(e.target.value);
-                    setStockQtyInput(formatted);
-                    if (errors.stock_qty) {
-                      setErrors((prev) => ({ ...prev, stock_qty: '' }));
-                    }
-                    const parsed = parseFormattedInt(formatted) ?? 0;
-                    if (stockStatus !== 'pre-order') {
-                      setStockStatus(parsed > 0 ? 'ready' : 'habis');
-                    }
-                  }}
-                  error={errors.stock_qty}
-                  placeholder="0"
-                  className="tabular-nums text-right"
-                />
+              <div className="space-y-3 border-t border-border pt-3">
+                <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+                  <Input
+                    label="Jumlah Stok"
+                    type="text"
+                    inputMode="numeric"
+                    value={stockQtyInput}
+                    onChange={(e) => {
+                      const formatted = formatDigitsInput(e.target.value);
+                      setStockQtyInput(formatted);
+                      if (errors.stock_qty) {
+                        setErrors((prev) => ({ ...prev, stock_qty: '' }));
+                      }
+                      const parsed = parseFormattedInt(formatted) ?? 0;
+                      if (stockStatus !== 'pre-order') {
+                        setStockStatus(parsed > 0 ? 'ready' : 'habis');
+                      }
+                    }}
+                    error={errors.stock_qty}
+                    placeholder="0"
+                    className="tabular-nums text-right"
+                  />
 
-                <Input
-                  label="Stok Minimum"
-                  type="text"
-                  inputMode="numeric"
-                  value={minStockInput}
-                  onChange={(e) => {
-                    setMinStockInput(formatDigitsInput(e.target.value));
-                    if (errors.min_stock) {
-                      setErrors((prev) => ({ ...prev, min_stock: '' }));
-                    }
-                  }}
-                  error={errors.min_stock}
-                  placeholder="0"
-                  className="tabular-nums text-right"
-                />
+                  <Input
+                    label="Stok Minimum"
+                    type="text"
+                    inputMode="numeric"
+                    value={minStockInput}
+                    onChange={(e) => {
+                      setMinStockInput(formatDigitsInput(e.target.value));
+                      if (errors.min_stock) {
+                        setErrors((prev) => ({ ...prev, min_stock: '' }));
+                      }
+                    }}
+                    error={errors.min_stock}
+                    placeholder="0"
+                    className="tabular-nums text-right"
+                  />
+                </div>
+
+                {isEdit &&
+                  (parseFormattedInt(stockQtyInput) ?? 0) !==
+                    Number(initialProduct?.stock_qty ?? 0) && (
+                    <div className="space-y-2 border-t border-border pt-3">
+                      <Input
+                        label="Catatan Perubahan Stok"
+                        type="text"
+                        value={stockNote}
+                        onChange={(e) => setStockNote(e.target.value)}
+                        maxLength={120}
+                        placeholder="Contoh: Penjualan di tempat / POS asli, koreksi hitung"
+                      />
+                      <div className="flex flex-wrap gap-2">
+                        {[
+                          'Penjualan di tempat / POS asli',
+                          'Koreksi hitung fisik',
+                        ].map((preset) => (
+                          <button
+                            key={preset}
+                            type="button"
+                            onClick={() => setStockNote(preset)}
+                            className="inline-flex min-h-11 items-center rounded-lg border border-border bg-surface-3 px-3 text-xs font-medium text-text-2 transition hover:border-primary-700 hover:bg-primary-50 hover:text-primary-700 cursor-pointer"
+                          >
+                            {preset}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
               </div>
             )}
           </div>

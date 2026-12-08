@@ -420,18 +420,18 @@ describe('F2-02 operational inventory, stock ledger, and village flags', () => {
     }
   });
 
-  it('invokes atomic F2-05 PO RPCs (receive, direct purchase, return, payment) in live Supabase mode', async () => {
-    const samplePoJson = {
+  it('invokes atomic Catatan PO RPCs (create_po_note & approve_po_note) in live Supabase mode', async () => {
+    const draftPoJson = {
       id: 'po-rpc-1',
       po_number: 'PO-20261115-0001',
       village_id: '00000000-0000-4000-8000-352509200800',
       supplier_id: 'sup-rpc-1',
-      supplier: { id: 'sup-rpc-1', name: 'UD Berkah' },
+      supplier: { id: 'sup-rpc-1', name: 'UD Berkah', is_po_agrinas: false },
       purchase_date: '2026-11-12',
-      status: 'received',
-      payment_status: 'paid',
-      total_amount: 320000,
-      paid_amount: 320000,
+      status: 'draft',
+      payment_status: 'unpaid',
+      total_amount: 0,
+      paid_amount: 0,
       items: [
         {
           id: 'poi-1',
@@ -440,24 +440,26 @@ describe('F2-02 operational inventory, stock ledger, and village flags', () => {
           product_name: 'Beras 5kg',
           product_unit: 'karung',
           qty_ordered: 5,
-          qty_received: 5,
+          qty_received: 0,
           qty_returned: 0,
-          unit_cost: 64000,
-          subtotal: 320000,
+          unit_cost: 0,
+          subtotal: 0,
         },
       ],
     };
+    const approvedPoJson = {
+      ...draftPoJson,
+      status: 'received',
+      received_at: '2026-11-12T10:00:00Z',
+      items: [{ ...draftPoJson.items[0], qty_received: 5 }],
+    };
 
-    const mockRpc = vi.fn(async (fnName) => {
-      if (
-        [
-          'receive_purchase_order',
-          'create_direct_purchase',
-          'return_purchase_order_items',
-          'record_po_payment',
-        ].includes(fnName)
-      ) {
-        return { data: samplePoJson, error: null };
+    const mockRpc = vi.fn(async (fnName, args) => {
+      if (fnName === 'create_po_note') {
+        return { data: args?.p_approve ? approvedPoJson : draftPoJson, error: null };
+      }
+      if (fnName === 'approve_po_note') {
+        return { data: approvedPoJson, error: null };
       }
       return { data: null, error: null };
     });
@@ -472,53 +474,41 @@ describe('F2-02 operational inventory, stock ledger, and village flags', () => {
     try {
       const mockedApi = await import('./api');
 
-      const rec = await mockedApi.receivePurchaseOrder(
-        'po-rpc-1',
-        [{ product_id: 'prod-1', qty_now: 5, unit_cost: 64000 }],
-        { purchaseDate: '2026-11-12', note: 'Batch lengkap' }
-      );
-      expect(mockRpc).toHaveBeenCalledWith('receive_purchase_order', {
-        p_po_id: 'po-rpc-1',
-        p_items: [{ product_id: 'prod-1', qty_now: 5, unit_cost: 64000 }],
-        p_purchase_date: '2026-11-12',
-        p_note: 'Batch lengkap',
-      });
-      expect(rec.po_number).toBe('PO-20261115-0001');
-
-      await mockedApi.createDirectPurchase(
+      const draft = await mockedApi.createPoNote(
         '00000000-0000-4000-8000-352509200800',
         {
-          supplierId: null,
-          purchaseDate: '2026-11-10',
-          items: [{ product_id: 'prod-1', qty: 4, unit_cost: 62000 }],
-          note: 'Tunai',
+          supplierId: 'sup-rpc-1',
+          purchaseDate: '2026-11-12',
+          items: [{ product_id: 'prod-1', qty: 5 }],
+          note: 'Kirim pagi',
+          approve: false,
         }
       );
-      expect(mockRpc).toHaveBeenCalledWith('create_direct_purchase', {
+      expect(mockRpc).toHaveBeenCalledWith('create_po_note', {
         p_village_id: '00000000-0000-4000-8000-352509200800',
-        p_supplier_id: null,
-        p_purchase_date: '2026-11-10',
-        p_items: [{ product_id: 'prod-1', qty: 4, unit_cost: 62000 }],
-        p_note: 'Tunai',
+        p_supplier_id: 'sup-rpc-1',
+        p_purchase_date: '2026-11-12',
+        p_items: [{ product_id: 'prod-1', qty: 5 }],
+        p_note: 'Kirim pagi',
+        p_approve: false,
       });
+      expect(draft.po_number).toBe('PO-20261115-0001');
+      expect(draft.status).toBe('draft');
 
-      await mockedApi.returnPurchaseOrderItems(
-        'po-rpc-1',
-        [{ product_id: 'prod-1', qty_return: 1 }],
-        'Rusak'
-      );
-      expect(mockRpc).toHaveBeenCalledWith('return_purchase_order_items', {
-        p_po_id: 'po-rpc-1',
-        p_items: [{ product_id: 'prod-1', qty_return: 1 }],
-        p_reason: 'Rusak',
+      const approved = await mockedApi.approvePoNote('po-rpc-1', {
+        note: 'Sudah masuk POS asli',
       });
+      expect(mockRpc).toHaveBeenCalledWith('approve_po_note', {
+        p_po_id: 'po-rpc-1',
+        p_note: 'Sudah masuk POS asli',
+      });
+      expect(approved.status).toBe('received');
 
-      await mockedApi.recordPoPayment('po-rpc-1', 150000, 'Transfer BRI');
-      expect(mockRpc).toHaveBeenCalledWith('record_po_payment', {
-        p_po_id: 'po-rpc-1',
-        p_amount: 150000,
-        p_note: 'Transfer BRI',
-      });
+      await expect(
+        mockedApi.createPoNote('00000000-0000-4000-8000-352509200800', {
+          items: [{ product_id: '', qty: 2 }],
+        })
+      ).rejects.toThrow(/wajib memilih produk/i);
     } finally {
       vi.doUnmock('./supabase');
       vi.resetModules();
@@ -664,11 +654,18 @@ describe('F2-02 operational inventory, stock ledger, and village flags', () => {
         villageId: 'all',
         from: '2026-11-01',
         to: '2026-11-15',
-        section: 'profit',
+        section: 'inventory',
         isSuperAdmin: true,
       });
       expect(rpcCalls[1].params.p_village).toBeNull();
-      expect(allKdkmpRes.section).toBe('profit');
+      expect(allKdkmpRes.section).toBe('inventory');
+
+      await expect(
+        mockedApi.getOperationalReport({
+          villageId: GOLOKAN_VILLAGE_ID,
+          section: 'profit',
+        })
+      ).rejects.toThrow(/tidak valid/i);
 
       await expect(
         mockedApi.getOperationalReport({
@@ -1094,7 +1091,7 @@ describe('Master Produk Pusat, Adopsi KDKMP, Sinkronisasi & Proteksi Edit', () =
   });
 });
 
-describe('OPT-01 getAdminProfile cache/deduplication, light stock opname list, & deleteStockOpnameSession RPC', () => {
+describe('OPT-01 getAdminProfile cache & deduplication', () => {
   beforeEach(() => {
     clearCache();
     resetDemoAdminData();
@@ -1239,120 +1236,6 @@ describe('OPT-01 getAdminProfile cache/deduplication, light stock opname list, &
       await mockedApi.revokeVillageAdmin(ADMIN_GOLOKAN_ID);
       await mockedApi.getAdminProfile(ADMIN_GOLOKAN_ID);
       expect(adminQueryCount).toBe(5);
-    } finally {
-      vi.doUnmock('./supabase');
-      vi.resetModules();
-    }
-  });
-
-  it('uses light select without nested items on getAdminStockOpnames and invokes delete_stock_opname_session RPC in live mode', async () => {
-    vi.resetModules();
-    const selectStrings = [];
-    const rpcCalls = [];
-
-    const mockListRow = {
-      id: 'so-list-1',
-      opname_number: 'OPN-20261202-000001',
-      village_id: GOLOKAN_VILLAGE_ID,
-      scope_type: 'all',
-      category_id: null,
-      status: 'draft',
-      total_items: 12,
-      total_diff_qty: -1,
-      total_diff_value: -15000,
-      note: 'Opname pagi',
-      created_by: ADMIN_GOLOKAN_ID,
-      finalized_by: null,
-      finalized_at: null,
-      created_at: '2026-12-02T03:00:00Z',
-      updated_at: '2026-12-02T03:05:00Z',
-      villages: { id: GOLOKAN_VILLAGE_ID, name: 'Golokan', business_name: 'KDKMP Desa Golokan' },
-      category: null,
-    };
-
-    const makeQueryChain = () => {
-      const chain = {
-        eq: vi.fn(() => chain),
-        or: vi.fn(() => chain),
-        order: vi.fn(() => chain),
-        range: vi.fn(async () => ({ data: [mockListRow], count: 1, error: null })),
-      };
-      return chain;
-    };
-
-    const mockFrom = vi.fn((table) => {
-      if (table === 'stock_opnames') {
-        return {
-          select: vi.fn((sel) => {
-            selectStrings.push(sel);
-            return makeQueryChain();
-          }),
-          delete: vi.fn(() => ({
-            eq: vi.fn(() => ({
-              eq: vi.fn(async () => ({ error: null })),
-              then: (res) => Promise.resolve({ error: null }).then(res),
-            })),
-          })),
-        };
-      }
-      return {};
-    });
-
-    const mockRpc = vi.fn(async (fnName, params) => {
-      rpcCalls.push({ fnName, params });
-      if (params.p_opname_id === 'so-finalized') {
-        return {
-          data: null,
-          error: { code: '42501', message: 'Sesi stock opname yang sudah difinalisasi terkunci permanen dan tidak dapat dihapus.' },
-        };
-      }
-      if (params.p_opname_id === 'so-missing-rpc') {
-        return {
-          data: null,
-          error: { code: 'PGRST202', message: 'Could not find the function public.delete_stock_opname_session' },
-        };
-      }
-      return { data: { success: true, id: params.p_opname_id }, error: null };
-    });
-
-    vi.doMock('./supabase', () => ({
-      supabase: { from: mockFrom, rpc: mockRpc },
-      isSupabaseConfigured: () => true,
-      isDemoMode: () => false,
-    }));
-
-    try {
-      const mockedApi = await import('./api');
-      const listRes = await mockedApi.getAdminStockOpnames({
-        villageId: GOLOKAN_VILLAGE_ID,
-      });
-      expect(selectStrings).toHaveLength(1);
-      expect(selectStrings[0]).not.toMatch(/stock_opname_items|items:/);
-      expect(listRes.stockOpnames).toHaveLength(1);
-      expect(listRes.stockOpnames[0]).toMatchObject({
-        id: 'so-list-1',
-        total_items: 12,
-        total_diff_qty: -1,
-        total_diff_value: -15000,
-        items: [],
-      });
-
-      const delRes = await mockedApi.deleteStockOpnameSession('so-list-1');
-      expect(delRes).toEqual({ success: true });
-      expect(rpcCalls[0]).toEqual({
-        fnName: 'delete_stock_opname_session',
-        params: { p_opname_id: 'so-list-1' },
-      });
-
-      await expect(
-        mockedApi.deleteStockOpnameSession('so-finalized')
-      ).rejects.toThrow(/terkunci permanen/i);
-
-      // Safe fallback only when RPC does not exist yet
-      const fallbackRes = await mockedApi.deleteStockOpnameSession('so-missing-rpc', {
-        villageId: GOLOKAN_VILLAGE_ID,
-      });
-      expect(fallbackRes).toEqual({ success: true });
     } finally {
       vi.doUnmock('./supabase');
       vi.resetModules();

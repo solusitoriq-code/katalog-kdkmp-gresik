@@ -9,7 +9,6 @@ import {
   X,
   Plus,
   Pencil,
-  Printer,
 } from 'lucide-react';
 import {
   Button,
@@ -32,7 +31,6 @@ import {
 import { normalizePhone } from '../lib/whatsapp';
 import { useAuth } from './AuthContext';
 import { STATUS_CONFIG, STATUS_TABS } from './adminOrderUtils';
-import { PosReceiptModal } from './PosReceiptModal';
 export { AdminOrderFormPage, AdminOrderFormPage as OrderFormSheet } from './AdminOrderFormPage';
 
 const PAGE_SIZE = 10;
@@ -44,7 +42,6 @@ export function OrderDetailsSheet({
   onStatusChange,
   onDelete,
   onEdit,
-  onPrintReceipt,
   isUpdating = false,
   isDeleting = false,
   isSuperAdmin = false,
@@ -78,18 +75,6 @@ export function OrderDetailsSheet({
       footer={
         isReadOnly ? (
           <div className="flex w-full items-center justify-end gap-2">
-            {onPrintReceipt && (
-              <Button
-                type="button"
-                variant="secondary"
-                size="sm"
-                onClick={() => onPrintReceipt(order)}
-                className="min-h-11 inline-flex items-center gap-1.5"
-              >
-                <Printer className="h-4 w-4" aria-hidden="true" />
-                <span>Cetak Struk</span>
-              </Button>
-            )}
             <Button
               type="button"
               variant="primary"
@@ -155,18 +140,6 @@ export function OrderDetailsSheet({
                   </Button>
                 </div>
                 <div className="flex items-center gap-2">
-                  {onPrintReceipt && (
-                    <Button
-                      type="button"
-                      variant="secondary"
-                      size="sm"
-                      onClick={() => onPrintReceipt(order)}
-                      title="Cetak struk"
-                    >
-                      <Printer className="h-4 w-4 mr-1" aria-hidden="true" />
-                      <span>Struk</span>
-                    </Button>
-                  )}
                   <Button
                     type="button"
                     variant="primary"
@@ -446,7 +419,6 @@ export function AdminOrdersPage({
   const [isUpdatingStatus, setIsUpdatingStatus] = useState(false);
   const [isDeleting, setIsDeleting] = useState(false);
   const [toastMessage, setToastMessage] = useState('');
-  const [receiptOrder, setReceiptOrder] = useState(null);
 
   const showToast = useCallback((msg) => {
     setToastMessage(msg);
@@ -984,17 +956,9 @@ export function AdminOrdersPage({
           handleCloseDetail();
           navigate(`/admin/transaksi/${ord.id}/edit`);
         }}
-        onPrintReceipt={(ord) => setReceiptOrder(ord)}
         isUpdating={isUpdatingStatus}
         isDeleting={isDeleting}
         isSuperAdmin={isSuperAdmin}
-      />
-
-      <PosReceiptModal
-        open={Boolean(receiptOrder)}
-        onClose={() => setReceiptOrder(null)}
-        order={receiptOrder}
-        village={auth?.activeVillage || null}
       />
     </div>
   );

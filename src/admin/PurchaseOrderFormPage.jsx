@@ -13,10 +13,7 @@ import {
   Search,
   ScanBarcode,
   Trash2,
-  PackageCheck,
-  Wallet,
-  RotateCcw,
-  MessageCircle,
+  CheckCircle2,
   Ban,
 } from 'lucide-react';
 import {
@@ -26,46 +23,36 @@ import {
   Select,
   Skeleton,
   EmptyState,
-  Money,
   Num,
   DateText,
 } from '../components/ui';
 import {
-  getAdminProducts,
-  getAdminSuppliers,
-  getAdminPurchaseOrderById,
-  createAdminPurchaseOrder,
-  updateAdminPurchaseOrder,
+  approvePoNote,
   cancelAdminPurchaseOrder,
+  createPoNote,
   deleteAdminPurchaseOrder,
-  createDirectPurchase,
+  getAdminProducts,
+  getAdminPurchaseOrderById,
+  getAdminSuppliers,
+  updateAdminPurchaseOrder,
 } from '../lib/api';
-import {
-  computeMovingAverageCost,
-  computePoDueDate,
-  getJakartaTodayDateString,
-  getPoDueStatus,
-} from '../lib/inventory';
+import { getJakartaTodayDateString } from '../lib/inventory';
 import { formatDigitsInput, parseFormattedInt } from '../lib/format';
-import { buildPoMessage, buildWaUrl, isValidPhone } from '../lib/whatsapp';
 import { useAuth } from './AuthContext';
 import { BarcodeScannerModal } from './BarcodeScannerModal';
 import { SuppliersSheet } from './SuppliersSheet';
-import { PoReceiveSheet } from './PoReceiveSheet';
 
 const PO_STATUS_CONFIG = {
-  draft: { label: 'Draft', variant: 'mute' },
-  ordered: { label: 'Dipesan', variant: 'warn' },
-  partial: { label: 'Parsial', variant: 'warn' },
-  received: { label: 'Diterima', variant: 'ok' },
+  draft: { label: 'Menunggu POS Asli', variant: 'warn' },
+  ordered: { label: 'Menunggu POS Asli', variant: 'warn' },
+  partial: { label: 'Menunggu POS Asli', variant: 'warn' },
+  received: { label: 'Disetujui POS Asli', variant: 'ok' },
   cancelled: { label: 'Dibatalkan', variant: 'mute' },
 };
 
-const PAYMENT_STATUS_CONFIG = {
-  unpaid: { label: 'Belum Lunas', variant: 'primary' },
-  partial: { label: 'Sebagian', variant: 'warn' },
-  paid: { label: 'Lunas', variant: 'ok' },
-};
+function isPendingPosStatus(status) {
+  return status === 'draft' || status === 'ordered' || status === 'partial';
+}
 
 function mapPoItemsToDraft(items = []) {
   return items.map((it) => ({
@@ -73,9 +60,7 @@ function mapPoItemsToDraft(items = []) {
     product_name: it.product_name || 'Produk',
     product_unit: it.product_unit || 'pcs',
     current_stock_qty: Number(it.current_stock_qty ?? 0),
-    current_cost_price: Number(it.current_cost_price ?? 0),
-    qtyDigits: String(Math.max(1, Number(it.qty_ordered ?? 1))),
-    costDigits: String(Math.max(0, Math.round(Number(it.unit_cost ?? 0)))),
+    qtyDigits: String(Math.max(1, Number(it.qty_ordered ?? it.qty ?? 1))),
   }));
 }
 
@@ -117,7 +102,6 @@ function PurchaseOrderFormBody({
   initialPo = null,
   initialProducts = null,
   initialSuppliers = null,
-  initialMode = 'po',
   defaultVillageId = '',
   routeParams = {},
   navigateFn = null,
@@ -138,7 +122,6 @@ function PurchaseOrderFormBody({
   const isSuperAdmin = role === 'super_admin';
   const isDemo = auth?.session?.is_demo ? true : undefined;
   const activeVillageId = defaultVillageId || auth?.activeVillageId || initialPo?.village_id || '';
-  const activeVillage = auth?.activeVillage || null;
   const preselectProductId =
     searchParams.get('product') || locationObj?.state?.productId || '';
 
@@ -151,19 +134,12 @@ function PurchaseOrderFormBody({
   const [error, setError] = useState('');
   const [successMsg, setSuccessMsg] = useState('');
 
-  const [mode, setMode] = useState(() => {
-    const qMode = searchParams.get('mode');
-    if (qMode === 'direct' || initialMode === 'direct') return 'direct';
-    return 'po';
-  });
   const [purchaseDate, setPurchaseDate] = useState(() =>
     initialPo?.purchase_date || getJakartaTodayDateString()
   );
   const [supplierId, setSupplierId] = useState(() => initialPo?.supplier_id || '');
-  const [dueDateOverride, setDueDateOverride] = useState(() =>
-    initialPo?.due_date ? initialPo.due_date : null
-  );
   const [note, setNote] = useState(() => initialPo?.note || '');
+  const [alreadyApproved, setAlreadyApproved] = useState(false);
   const [draftItems, setDraftItems] = useState(() => {
     if (initialPo) {
       return mapPoItemsToDraft(initialPo.items || []);
@@ -177,9 +153,7 @@ function PurchaseOrderFormBody({
             product_name: match.name,
             product_unit: match.unit || 'pcs',
             current_stock_qty: Number(match.stock_qty ?? 0),
-            current_cost_price: Number(match.cost_price ?? 0),
             qtyDigits: '1',
-            costDigits: String(Math.max(0, Math.round(Number(match.cost_price ?? 0)))),
           },
         ];
       }
@@ -190,156 +164,166 @@ function PurchaseOrderFormBody({
   const [productQuery, setProductQuery] = useState('');
   const [scannerOpen, setScannerOpen] = useState(false);
   const [supplierModalOpen, setSupplierModalOpen] = useState(false);
-  const [receiveSheet, setReceiveSheet] = useState({
-    open: false,
-    tab: 'receive',
-  });
   const [submitting, setSubmitting] = useState(false);
-  const [confirmAction, setConfirmAction] = useState(''); // 'cancel' | 'delete' | ''
+  const [confirmAction, setConfirmAction] = useState(''); // 'approve' | 'cancel' | 'delete' | ''
 
   const hydrateFromPo = useCallback((loadedPo) => {
-    if (!loadedPo) return;
     setPo(loadedPo);
+    if (!loadedPo) return;
     setPurchaseDate(loadedPo.purchase_date || getJakartaTodayDateString());
     setSupplierId(loadedPo.supplier_id || '');
-    setDueDateOverride(loadedPo.due_date || null);
     setNote(loadedPo.note || '');
     setDraftItems(mapPoItemsToDraft(loadedPo.items || []));
   }, []);
 
   useEffect(() => {
-    const needsFetch =
-      (isDetailRoute && initialPo === null) ||
-      (!isDetailRoute && (initialProducts === null || initialSuppliers === null));
-    if (!needsFetch) return undefined;
+    let cancelled = false;
+    async function load() {
+      if (!activeVillageId && !isDetailRoute) {
+        setLoading(false);
+        return;
+      }
+      if (isDetailRoute && initialPo !== null && initialProducts !== null && initialSuppliers !== null) {
+        return;
+      }
+      if (!isDetailRoute && initialProducts !== null && initialSuppliers !== null) {
+        return;
+      }
 
-    let active = true;
-    const targetVillageId = po?.village_id || activeVillageId;
-
-    Promise.resolve()
-      .then(async () => {
-        if (!active) return;
-        setLoading(true);
-        setError('');
-        let fetchedPo = initialPo;
-        if (isDetailRoute && !fetchedPo) {
-          fetchedPo = await getAdminPurchaseOrderById(poId, {
-            villageId: isSuperAdmin ? null : activeVillageId || null,
+      setLoading(true);
+      setError('');
+      try {
+        let loadedPo = initialPo;
+        if (isDetailRoute && initialPo === null) {
+          loadedPo = await getAdminPurchaseOrderById(poId, {
+            villageId: activeVillageId,
             isSuperAdmin,
             isDemo,
           });
-          if (!active) return;
-          if (!fetchedPo) {
-            setError('Purchase Order tidak ditemukan.');
+          if (cancelled) return;
+          if (!loadedPo) {
+            setError('Catatan PO tidak ditemukan.');
+            setLoading(false);
             return;
           }
-          hydrateFromPo(fetchedPo);
+          hydrateFromPo(loadedPo);
         }
 
-        const vid = fetchedPo?.village_id || targetVillageId;
-        if (vid) {
-          const [prodList, supList] = await Promise.all([
-            initialProducts !== null
-              ? Promise.resolve(initialProducts)
-              : getAdminProducts(vid, { isDemo }),
-            initialSuppliers !== null
-              ? Promise.resolve(initialSuppliers)
-              : getAdminSuppliers({ villageId: vid, isSuperAdmin }, { isDemo }),
-          ]);
-          if (!active) return;
-          const safeProducts = Array.isArray(prodList) ? prodList : [];
-          setProducts(safeProducts);
-          setSuppliers(Array.isArray(supList) ? supList : []);
-          if (!isDetailRoute && preselectProductId) {
-            const match = safeProducts.find((p) => p.id === preselectProductId);
-            if (match) {
-              setDraftItems((prev) =>
-                prev.some((it) => it.product_id === match.id)
-                  ? prev
-                  : [
-                      ...prev,
-                      {
-                        product_id: match.id,
-                        product_name: match.name,
-                        product_unit: match.unit || 'pcs',
-                        current_stock_qty: Number(match.stock_qty ?? 0),
-                        current_cost_price: Number(match.cost_price ?? 0),
-                        qtyDigits: '1',
-                        costDigits: String(Math.max(0, Math.round(Number(match.cost_price ?? 0)))),
-                      },
-                    ]
-              );
-            }
+        const vid = loadedPo?.village_id || activeVillageId;
+        const [prodList, supList] = await Promise.all([
+          initialProducts !== null
+            ? Promise.resolve(initialProducts)
+            : vid
+              ? getAdminProducts(vid, { isDemo })
+              : Promise.resolve([]),
+          initialSuppliers !== null
+            ? Promise.resolve(initialSuppliers)
+            : getAdminSuppliers(
+                { villageId: vid, activeOnly: false, isSuperAdmin },
+                { isDemo }
+              ),
+        ]);
+
+        if (cancelled) return;
+        setProducts(prodList || []);
+        setSuppliers(supList || []);
+
+        if (!isDetailRoute && preselectProductId && (prodList || []).length > 0) {
+          const match = prodList.find((p) => p.id === preselectProductId);
+          if (match) {
+            setDraftItems((prev) => {
+              if (prev.some((it) => it.product_id === match.id)) return prev;
+              return [
+                ...prev,
+                {
+                  product_id: match.id,
+                  product_name: match.name,
+                  product_unit: match.unit || 'pcs',
+                  current_stock_qty: Number(match.stock_qty ?? 0),
+                  qtyDigits: '1',
+                },
+              ];
+            });
           }
         }
-      })
-      .catch((err) => {
-        if (!active) return;
-        setError(err?.message || 'Gagal memuat data pembelian.');
-      })
-      .finally(() => {
-        if (active) setLoading(false);
-      });
-
+      } catch (err) {
+        if (!cancelled) {
+          setError(err?.message || 'Gagal memuat data Catatan PO.');
+        }
+      } finally {
+        if (!cancelled) setLoading(false);
+      }
+    }
+    load();
     return () => {
-      active = false;
+      cancelled = true;
     };
   }, [
+    activeVillageId,
     isDetailRoute,
     poId,
-    activeVillageId,
-    isSuperAdmin,
-    isDemo,
     initialPo,
     initialProducts,
     initialSuppliers,
-    po?.village_id,
-    preselectProductId,
+    isSuperAdmin,
+    isDemo,
     hydrateFromPo,
+    preselectProductId,
   ]);
+
+  const supplierOptions = useMemo(() => {
+    const activeSuppliers = suppliers.filter((s) => s.is_active !== false || s.id === supplierId);
+    return [
+      { value: '', label: 'Tanpa Supplier' },
+      ...activeSuppliers.map((s) => ({
+        value: s.id,
+        label: s.is_po_agrinas ? `${s.name} (PO Agrinas)` : s.name,
+      })),
+    ];
+  }, [suppliers, supplierId]);
 
   const selectedSupplier = useMemo(
     () => suppliers.find((s) => s.id === supplierId) || po?.supplier || null,
-    [suppliers, supplierId, po?.supplier]
-  );
-
-  const effectiveDueDate =
-    dueDateOverride !== null
-      ? dueDateOverride
-      : mode === 'direct'
-        ? purchaseDate
-        : computePoDueDate(purchaseDate, Number(selectedSupplier?.payment_term_days ?? 0)) ||
-          purchaseDate;
-
-  const activeSuppliers = useMemo(
-    () => suppliers.filter((s) => s.is_active !== false || s.id === supplierId),
-    [suppliers, supplierId]
+    [suppliers, supplierId, po]
   );
 
   const filteredProducts = useMemo(() => {
     const q = productQuery.trim().toLowerCase();
-    if (!q) return products.slice(0, 8);
-    return products
+    const list = products || [];
+    if (!q) return list.slice(0, 8);
+    return list
       .filter(
         (p) =>
-          (p.name || '').toLowerCase().includes(q) ||
+          p.name?.toLowerCase().includes(q) ||
           (p.barcode && String(p.barcode).toLowerCase().includes(q))
       )
-      .slice(0, 10);
+      .slice(0, 12);
   }, [products, productQuery]);
 
+  const totalQty = useMemo(() => {
+    return draftItems.reduce(
+      (sum, it) => sum + Math.max(0, parseFormattedInt(it.qtyDigits) ?? 0),
+      0
+    );
+  }, [draftItems]);
+
+  const isPending = isDetailRoute ? isPendingPosStatus(po?.status) : false;
+  const canEditFields = !isSuperAdmin && (!isDetailRoute || po?.status === 'draft');
+  const canApprove = !isSuperAdmin && isDetailRoute && isPending;
+  const canCancel = !isSuperAdmin && isDetailRoute && isPending;
+  const canDelete = !isSuperAdmin && isDetailRoute && (po?.status === 'draft' || po?.status === 'cancelled');
+
   const handleAddProduct = (prod) => {
-    if (!prod) return;
+    if (!prod || !canEditFields) return;
+    setError('');
     setDraftItems((prev) => {
       const idx = prev.findIndex((it) => it.product_id === prod.id);
-      if (idx !== -1) {
-        const next = [...prev];
-        const currentQty = parseFormattedInt(next[idx].qtyDigits);
-        next[idx] = {
-          ...next[idx],
-          qtyDigits: String(currentQty + 1),
-        };
-        return next;
+      if (idx >= 0) {
+        return prev.map((it, i) =>
+          i === idx
+            ? { ...it, qtyDigits: String((parseFormattedInt(it.qtyDigits) ?? 0) + 1) }
+            : it
+        );
       }
       return [
         ...prev,
@@ -348,987 +332,626 @@ function PurchaseOrderFormBody({
           product_name: prod.name,
           product_unit: prod.unit || 'pcs',
           current_stock_qty: Number(prod.stock_qty ?? 0),
-          current_cost_price: Number(prod.cost_price ?? 0),
           qtyDigits: '1',
-          costDigits: String(Math.max(0, Math.round(Number(prod.cost_price ?? 0)))),
         },
       ];
     });
-    setProductQuery('');
-    setError('');
   };
 
-  const handleSearchKeyDown = (e) => {
-    if (e.key !== 'Enter') return;
-    const q = productQuery.trim().toLowerCase();
-    if (!q) return;
-    const exactBarcode = products.find(
-      (p) => p.barcode && String(p.barcode).toLowerCase() === q
+  const handleScanBarcode = (code) => {
+    setScannerOpen(false);
+    const clean = String(code || '').trim();
+    if (!clean) return;
+    const match = products.find((p) => String(p.barcode || '').trim() === clean);
+    if (match) {
+      handleAddProduct(match);
+      setSuccessMsg(`Produk "${match.name}" ditambahkan ke daftar.`);
+      setTimeout(() => setSuccessMsg(''), 2500);
+    } else {
+      setProductQuery(clean);
+      setError(`Produk dengan barcode "${clean}" tidak ditemukan.`);
+    }
+  };
+
+  const handleUpdateQty = (productId, rawValue) => {
+    const clean = rawValue.replace(/\D/g, '');
+    setDraftItems((prev) =>
+      prev.map((it) => (it.product_id === productId ? { ...it, qtyDigits: clean } : it))
     );
-    if (exactBarcode) {
-      e.preventDefault();
-      handleAddProduct(exactBarcode);
-      return;
-    }
-    if (filteredProducts.length === 1) {
-      e.preventDefault();
-      handleAddProduct(filteredProducts[0]);
-    }
   };
 
-  const grandTotal = useMemo(
-    () =>
-      draftItems.reduce(
-        (sum, it) => sum + parseFormattedInt(it.qtyDigits) * parseFormattedInt(it.costDigits),
-        0
-      ),
-    [draftItems]
-  );
+  const handleRemoveItem = (productId) => {
+    setDraftItems((prev) => prev.filter((it) => it.product_id !== productId));
+  };
 
-  const isFormEditable =
-    !isSuperAdmin && (!isDetailRoute || (po && ['draft', 'ordered'].includes(po.status)));
-
-  const buildItemsPayload = () => {
+  const validateForm = () => {
+    if (!purchaseDate) {
+      setError('Tanggal PO wajib diisi.');
+      return null;
+    }
     if (draftItems.length === 0) {
-      throw new Error('Tambahkan minimal satu produk ke daftar pembelian.');
+      setError('Pilih minimal 1 produk dari daftar katalog.');
+      return null;
     }
-    return draftItems.map((it) => {
-      const qty = parseFormattedInt(it.qtyDigits);
-      const cost = parseFormattedInt(it.costDigits);
+    const items = [];
+    for (const it of draftItems) {
+      const qty = parseFormattedInt(it.qtyDigits) ?? 0;
       if (qty <= 0) {
-        throw new Error(`Jumlah ${it.product_name} harus lebih dari 0.`);
+        setError(`Jumlah untuk "${it.product_name}" harus lebih dari 0.`);
+        return null;
       }
-      return {
+      items.push({
         product_id: it.product_id,
-        qty_ordered: qty,
         qty,
-        unit_cost: cost,
-      };
-    });
+        qty_ordered: qty,
+        unit_cost: 0,
+      });
+    }
+    return items;
   };
 
-  const handleSavePo = async (targetStatus) => {
-    if (isSuperAdmin) return;
+  const handleCreatePoNote = async () => {
+    const items = validateForm();
+    if (!items || submitting) return;
+
+    setSubmitting(true);
     setError('');
     setSuccessMsg('');
     try {
-      const itemsPayload = buildItemsPayload();
-      setSubmitting(true);
-
-      let saved;
-      if (isDetailRoute && po) {
-        saved = await updateAdminPurchaseOrder(
-          po.id,
-          {
-            supplier_id: supplierId || null,
-            purchase_date: purchaseDate,
-            due_date: effectiveDueDate || purchaseDate,
-            status: targetStatus,
-            note: note.trim() || null,
-            items: itemsPayload,
-          },
-          { villageId: po.village_id, isDemo }
-        );
-        hydrateFromPo(saved);
-        setSuccessMsg(
-          targetStatus === 'ordered' ? 'PO berhasil dipesan ke supplier.' : 'Draft PO diperbarui.'
-        );
+      const created = await createPoNote(
+        activeVillageId,
+        {
+          supplierId: supplierId || null,
+          purchaseDate,
+          items,
+          note: note.trim() || null,
+          approve: alreadyApproved,
+        },
+        { isDemo }
+      );
+      if (navigateFn) {
+        navigateFn(`/admin/pembelian/${created.id}`);
       } else {
-        saved = await createAdminPurchaseOrder(
-          activeVillageId,
-          {
-            supplier_id: supplierId || null,
-            purchase_date: purchaseDate,
-            due_date: effectiveDueDate || purchaseDate,
-            status: targetStatus,
-            note: note.trim() || null,
-            items: itemsPayload,
-          },
-          { isDemo }
+        hydrateFromPo(created);
+        setSuccessMsg(
+          alreadyApproved
+            ? 'Catatan PO disimpan dan stok produk telah ditambahkan.'
+            : 'Catatan PO disimpan dengan status Menunggu POS Asli.'
         );
-        if (navigateFn) {
-          navigateFn(`/admin/pembelian/${saved.id}`, { replace: true });
-        } else {
-          hydrateFromPo(saved);
-        }
       }
     } catch (err) {
-      setError(err?.message || 'Gagal menyimpan PO.');
+      setError(err?.message || 'Gagal menyimpan Catatan PO.');
     } finally {
       setSubmitting(false);
     }
   };
 
-  const handleSubmitDirectPurchase = async () => {
-    if (isSuperAdmin) return;
+  const handleUpdateDraft = async () => {
+    const items = validateForm();
+    if (!items || submitting || !po?.id) return;
+
+    setSubmitting(true);
     setError('');
     setSuccessMsg('');
     try {
-      const itemsPayload = buildItemsPayload();
-      setSubmitting(true);
-      const created = await createDirectPurchase(
-        activeVillageId,
+      const updated = await updateAdminPurchaseOrder(
+        po.id,
         {
-          supplierId: supplierId || null,
-          purchaseDate,
-          items: itemsPayload,
+          supplier_id: supplierId || null,
+          purchase_date: purchaseDate,
           note: note.trim() || null,
+          items,
         },
-        { isDemo }
+        { villageId: po.village_id || activeVillageId, isDemo }
       );
-      if (navigateFn) {
-        navigateFn(`/admin/pembelian/${created.id}`, { replace: true });
-      } else {
-        hydrateFromPo(created);
-      }
+      hydrateFromPo(updated);
+      setSuccessMsg('Perubahan Catatan PO berhasil disimpan.');
     } catch (err) {
-      setError(err?.message || 'Gagal mencatat pembelian langsung.');
+      setError(err?.message || 'Gagal memperbarui Catatan PO.');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleApprovePoNote = async () => {
+    if (!po?.id || submitting) return;
+    setSubmitting(true);
+    setError('');
+    try {
+      const approved = await approvePoNote(
+        po.id,
+        {},
+        { villageId: po.village_id || activeVillageId, isDemo }
+      );
+      hydrateFromPo(approved);
+      setConfirmAction('');
+      setSuccessMsg('Catatan PO disetujui. Stok produk berhasil ditambahkan.');
+    } catch (err) {
+      setError(err?.message || 'Gagal menyetujui Catatan PO.');
     } finally {
       setSubmitting(false);
     }
   };
 
   const handleConfirmCancelPo = async () => {
-    if (!po || isSuperAdmin) return;
+    if (!po?.id || submitting) return;
     setSubmitting(true);
     setError('');
     try {
-      const updated = await cancelAdminPurchaseOrder(po.id, {
-        villageId: po.village_id,
+      const cancelled = await cancelAdminPurchaseOrder(po.id, {
+        villageId: po.village_id || activeVillageId,
         isDemo,
       });
-      hydrateFromPo(updated);
+      hydrateFromPo(cancelled);
       setConfirmAction('');
-      setSuccessMsg('PO telah dibatalkan.');
+      setSuccessMsg('Catatan PO dibatalkan.');
     } catch (err) {
-      setError(err?.message || 'Gagal membatalkan PO.');
+      setError(err?.message || 'Gagal membatalkan Catatan PO.');
     } finally {
       setSubmitting(false);
     }
   };
 
   const handleConfirmDeletePo = async () => {
-    if (!po || isSuperAdmin) return;
+    if (!po?.id || submitting) return;
     setSubmitting(true);
     setError('');
     try {
       await deleteAdminPurchaseOrder(po.id, {
-        villageId: po.village_id,
+        villageId: po.village_id || activeVillageId,
         isDemo,
       });
       if (navigateFn) {
-        navigateFn('/admin/pembelian', { replace: true });
+        navigateFn('/admin/pembelian');
       }
     } catch (err) {
-      setError(err?.message || 'Gagal menghapus PO.');
+      setError(err?.message || 'Gagal menghapus Catatan PO.');
+    } finally {
       setSubmitting(false);
     }
   };
 
-  const waOrderUrl = useMemo(() => {
-    const phone = selectedSupplier?.phone || po?.supplier?.phone;
-    if (!phone || !isValidPhone(phone)) return null;
-    const msg = buildPoMessage({
-      village: activeVillage,
-      po: po || {
-        purchase_date: purchaseDate,
-        due_date: effectiveDueDate,
-        note,
-      },
-      supplier: selectedSupplier || po?.supplier,
-      items: draftItems.map((it) => ({
-        product_name: it.product_name,
-        product_unit: it.product_unit,
-        qty_ordered: parseFormattedInt(it.qtyDigits),
-        unit_cost: parseFormattedInt(it.costDigits),
-      })),
-    });
-    return buildWaUrl(phone, msg);
-  }, [selectedSupplier, po, activeVillage, purchaseDate, effectiveDueDate, note, draftItems]);
+  const statusMeta = PO_STATUS_CONFIG[po?.status] || PO_STATUS_CONFIG.draft;
 
   if (loading) {
     return (
       <div className="space-y-4">
-        <Skeleton className="h-10 w-56 rounded-lg" />
-        <Skeleton className="h-64 w-full rounded-xl" />
+        <Skeleton className="h-10 w-64 rounded-lg" />
+        <Skeleton className="h-48 w-full rounded-xl" />
       </div>
     );
   }
-
-  if (isDetailRoute && !po) {
-    return (
-      <div className="space-y-4">
-        <Link to="/admin/pembelian">
-          <Button type="button" variant="secondary" size="sm">
-            <ArrowLeft className="h-4 w-4" aria-hidden="true" />
-            Kembali
-          </Button>
-        </Link>
-        <EmptyState message={error || 'Purchase Order tidak ditemukan.'} />
-      </div>
-    );
-  }
-
-  const poStatusCfg = po ? PO_STATUS_CONFIG[po.status] || PO_STATUS_CONFIG.draft : null;
-  const payStatusCfg = po
-    ? PAYMENT_STATUS_CONFIG[po.payment_status] || PAYMENT_STATUS_CONFIG.unpaid
-    : null;
-  const dueStatus = po ? getPoDueStatus(po) : null;
-  const remainingDebt = po
-    ? Math.max(0, Number(po.total_amount || 0) - Number(po.paid_amount || 0))
-    : 0;
-  const canReceive = Boolean(
-    !isSuperAdmin &&
-      po &&
-      ['draft', 'ordered', 'partial'].includes(po.status) &&
-      (po.items || []).some((it) => Number(it.qty_ordered || 0) > Number(it.qty_received || 0))
-  );
-  const canPay = Boolean(
-    !isSuperAdmin && po && !['draft', 'cancelled'].includes(po.status) && remainingDebt > 0
-  );
-  const canReturn = Boolean(
-    !isSuperAdmin &&
-      po &&
-      ['partial', 'received'].includes(po.status) &&
-      (po.items || []).some((it) => Number(it.qty_received || 0) > Number(it.qty_returned || 0))
-  );
 
   return (
     <div className="space-y-4">
+      {/* Header */}
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div className="flex items-center gap-2.5">
           <Link to="/admin/pembelian">
-            <Button type="button" variant="secondary" size="sm" aria-label="Kembali ke daftar PO">
+            <Button type="button" variant="secondary" size="sm" className="min-h-11">
               <ArrowLeft className="h-4 w-4" aria-hidden="true" />
+              Kembali
             </Button>
           </Link>
-          <div className="flex flex-wrap items-center gap-2">
-            <h1 className="text-lg font-bold text-text md:text-xl">
-              {isDetailRoute ? po.po_number : 'Catat Pembelian'}
-            </h1>
-            {poStatusCfg && <Badge variant={poStatusCfg.variant}>{poStatusCfg.label}</Badge>}
-            {po && po.status !== 'cancelled' && payStatusCfg && (
-              <Badge variant={payStatusCfg.variant}>{payStatusCfg.label}</Badge>
-            )}
-            {dueStatus?.label && dueStatus.state !== 'paid' && dueStatus.state !== 'none' && (
-              <Badge variant={dueStatus.badgeVariant}>{dueStatus.label}</Badge>
+          <div>
+            <div className="flex flex-wrap items-center gap-2">
+              <h1 className="text-lg font-extrabold text-text md:text-xl">
+                {isDetailRoute ? `Catatan PO ${po?.po_number || ''}` : 'Tambah Catatan PO'}
+              </h1>
+              {isDetailRoute && po && (
+                <Badge variant={statusMeta.variant}>{statusMeta.label}</Badge>
+              )}
+              {selectedSupplier?.is_po_agrinas && (
+                <Badge variant="ok">PO Agrinas</Badge>
+              )}
+            </div>
+            {isDetailRoute && po?.received_at && po?.status === 'received' && (
+              <p className="mt-0.5 text-xs text-text-3 tabular-nums">
+                Stok disetujui pada <DateText value={po.received_at} mode="datetime" />
+              </p>
             )}
           </div>
         </div>
 
-        {isDetailRoute && (
+        {/* Action buttons for Detail View */}
+        {isDetailRoute && po && (
           <div className="flex flex-wrap items-center gap-2">
-            {waOrderUrl && po?.status !== 'cancelled' && (
-              <a href={waOrderUrl} target="_blank" rel="noopener noreferrer">
-                <Button type="button" variant="secondary" size="sm">
-                  <MessageCircle className="h-4 w-4" aria-hidden="true" />
-                  Kirim WA Supplier
-                </Button>
-              </a>
-            )}
-            {canReceive && (
+            {canApprove && confirmAction !== 'approve' && (
               <Button
                 type="button"
                 variant="primary"
                 size="sm"
-                onClick={() => setReceiveSheet({ open: true, tab: 'receive' })}
+                className="min-h-11"
+                disabled={submitting}
+                onClick={() => setConfirmAction('approve')}
               >
-                <PackageCheck className="h-4 w-4" aria-hidden="true" />
-                Terima Barang
+                <CheckCircle2 className="h-4 w-4" aria-hidden="true" />
+                Disetujui POS Asli
               </Button>
             )}
-            {canPay && (
+
+            {canCancel && confirmAction !== 'cancel' && (
               <Button
                 type="button"
                 variant="secondary"
                 size="sm"
-                onClick={() => setReceiveSheet({ open: true, tab: 'payment' })}
+                className="min-h-11"
+                disabled={submitting}
+                onClick={() => setConfirmAction('cancel')}
               >
-                <Wallet className="h-4 w-4" aria-hidden="true" />
-                Bayar Hutang
+                <Ban className="h-4 w-4" aria-hidden="true" />
+                Batalkan
               </Button>
             )}
-            {canReturn && (
+
+            {canDelete && confirmAction !== 'delete' && (
               <Button
                 type="button"
                 variant="secondary"
                 size="sm"
-                onClick={() => setReceiveSheet({ open: true, tab: 'return' })}
+                className="min-h-11 text-primary-700"
+                disabled={submitting}
+                onClick={() => setConfirmAction('delete')}
               >
-                <RotateCcw className="h-4 w-4" aria-hidden="true" />
-                Retur Supplier
+                <Trash2 className="h-4 w-4" aria-hidden="true" />
+                Hapus
               </Button>
             )}
           </div>
         )}
       </div>
 
+      {/* Inline Confirm Panels */}
+      {confirmAction === 'approve' && (
+        <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between rounded-xl border border-ok-700/30 bg-ok-50 p-3.5 text-sm">
+          <span className="font-semibold text-ok-700">
+            Tambahan stok sudah disetujui / masuk di POS asli? Stok <Num value={totalQty} /> unit akan ditambahkan ke katalog.
+          </span>
+          <div className="flex items-center gap-2">
+            <Button
+              type="button"
+              variant="secondary"
+              size="sm"
+              className="min-h-11"
+              disabled={submitting}
+              onClick={() => setConfirmAction('')}
+            >
+              Batal
+            </Button>
+            <Button
+              type="button"
+              variant="primary"
+              size="sm"
+              className="min-h-11"
+              disabled={submitting}
+              onClick={handleApprovePoNote}
+            >
+              {submitting ? 'Menyimpan...' : 'Ya, Tambah Stok'}
+            </Button>
+          </div>
+        </div>
+      )}
+
+      {confirmAction === 'cancel' && (
+        <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between rounded-xl border border-warn-700/30 bg-warn-50 p-3.5 text-sm">
+          <span className="font-semibold text-warn-700">
+            Batalkan Catatan PO ini?
+          </span>
+          <div className="flex items-center gap-2">
+            <Button
+              type="button"
+              variant="secondary"
+              size="sm"
+              className="min-h-11"
+              disabled={submitting}
+              onClick={() => setConfirmAction('')}
+            >
+              Batal
+            </Button>
+            <Button
+              type="button"
+              variant="primary"
+              size="sm"
+              className="min-h-11"
+              disabled={submitting}
+              onClick={handleConfirmCancelPo}
+            >
+              Ya, Batalkan
+            </Button>
+          </div>
+        </div>
+      )}
+
+      {confirmAction === 'delete' && (
+        <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between rounded-xl border border-primary-600 bg-primary-50 p-3.5 text-sm">
+          <span className="font-semibold text-primary-800">
+            Hapus permanen Catatan PO ini?
+          </span>
+          <div className="flex items-center gap-2">
+            <Button
+              type="button"
+              variant="secondary"
+              size="sm"
+              className="min-h-11"
+              disabled={submitting}
+              onClick={() => setConfirmAction('')}
+            >
+              Batal
+            </Button>
+            <Button
+              type="button"
+              variant="primary"
+              size="sm"
+              className="min-h-11"
+              disabled={submitting}
+              onClick={handleConfirmDeletePo}
+            >
+              Ya, Hapus
+            </Button>
+          </div>
+        </div>
+      )}
+
       {error && (
-        <div className="rounded-xl border border-primary-600 bg-primary-50 px-3.5 py-2.5 text-xs font-medium text-primary-800">
+        <div className="rounded-xl border border-primary-600 bg-primary-50 px-4 py-3 text-sm font-medium text-primary-800">
           {error}
         </div>
       )}
       {successMsg && (
-        <div className="rounded-xl border border-border bg-ok-50 px-3.5 py-2.5 text-xs font-medium text-ok-700">
+        <div className="rounded-xl border border-ok-700/30 bg-ok-50 px-4 py-3 text-sm font-medium text-ok-700">
           {successMsg}
         </div>
       )}
 
-      {isFormEditable ? (
-        <>
-          {!isDetailRoute && (
-            <div className="inline-flex rounded-xl border border-border bg-surface p-1 gap-1">
-              <button
-                type="button"
-                onClick={() => setMode('po')}
-                className={`min-h-11 rounded-lg px-4 py-2 text-xs font-semibold transition-colors cursor-pointer ${
-                  mode === 'po'
-                    ? 'bg-primary-700 text-white'
-                    : 'text-text-2 hover:bg-surface-3 hover:text-text'
-                }`}
-              >
-                PO Bertahap
-              </button>
-              <button
-                type="button"
-                onClick={() => setMode('direct')}
-                className={`min-h-11 rounded-lg px-4 py-2 text-xs font-semibold transition-colors cursor-pointer ${
-                  mode === 'direct'
-                    ? 'bg-primary-700 text-white'
-                    : 'text-text-2 hover:bg-surface-3 hover:text-text'
-                }`}
-              >
-                Pembelian Langsung (Tunai)
-              </button>
-            </div>
-          )}
-
-          <div className="rounded-xl border border-border bg-surface p-4 space-y-3">
-            <div className="grid grid-cols-1 gap-3 md:grid-cols-12">
-              <div className="md:col-span-5">
-                <div className="flex items-end gap-2">
-                  <div className="flex-1">
-                    <Select
-                      label="Supplier"
-                      value={supplierId}
-                      onChange={(e) => {
-                        setSupplierId(e.target.value);
-                        setDueDateOverride(null);
-                      }}
-                    >
-                      <option value="">
-                        {mode === 'direct' ? 'Tanpa Supplier (Pembelian Tunai)' : '-- Pilih Supplier --'}
-                      </option>
-                      {activeSuppliers.map((sup) => (
-                        <option key={sup.id} value={sup.id}>
-                          {sup.name}
-                          {sup.is_po_agrinas ? ' · PO Agrinas' : ''}
-                          {Number(sup.payment_term_days || 0) > 0
-                            ? ` (Tempo ${sup.payment_term_days} hr)`
-                            : ''}
-                        </option>
-                      ))}
-                    </Select>
-                  </div>
-                  <Button
-                    type="button"
-                    variant="secondary"
-                    onClick={() => setSupplierModalOpen(true)}
-                    aria-label="Tambah supplier baru"
-                  >
-                    <Plus className="h-4 w-4" aria-hidden="true" />
-                    Supplier
-                  </Button>
-                </div>
-              </div>
-
-              <div className={mode === 'direct' ? 'md:col-span-4' : 'md:col-span-3'}>
-                <Input
-                  label="Tanggal Nota / Pembelian *"
-                  type="date"
-                  value={purchaseDate}
-                  onChange={(e) => setPurchaseDate(e.target.value)}
-                />
-              </div>
-
-              {mode === 'po' && (
-                <div className="md:col-span-4">
-                  <Input
-                    label="Jatuh Tempo"
-                    type="date"
-                    value={effectiveDueDate}
-                    onChange={(e) => {
-                      setDueDateOverride(e.target.value);
-                    }}
-                  />
-                </div>
-              )}
-
-              {mode === 'direct' && (
-                <div className="md:col-span-3 flex items-end">
-                  <div className="w-full rounded-lg border border-border bg-ok-50 px-3 py-2.5 text-xs font-semibold text-ok-700">
-                    Status: Diterima &amp; Lunas
-                  </div>
-                </div>
+      {/* Header Fields: PO Dari (Supplier), Tanggal PO, Catatan */}
+      <div className="rounded-xl border border-border bg-surface p-4 space-y-3">
+        <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+          <div>
+            <div className="mb-1.5 flex items-center justify-between gap-2">
+              <label className="text-xs font-semibold uppercase tracking-wide text-text-3">
+                PO Dari (Supplier)
+              </label>
+              {canEditFields && (
+                <button
+                  type="button"
+                  onClick={() => setSupplierModalOpen(true)}
+                  className="min-h-11 px-2 text-xs font-semibold text-primary-700 hover:underline cursor-pointer"
+                >
+                  + Supplier
+                </button>
               )}
             </div>
-
-            <Input
-              label="Catatan"
-              value={note}
-              onChange={(e) => setNote(e.target.value)}
-              placeholder="No. faktur / keterangan pembelian"
+            <Select
+              aria-label="Supplier"
+              value={supplierId}
+              disabled={!canEditFields}
+              onChange={(e) => setSupplierId(e.target.value)}
+              options={supplierOptions}
             />
           </div>
 
-          <div className="rounded-xl border border-border bg-surface p-4 space-y-3">
-            <div className="flex flex-col gap-2 sm:flex-row sm:items-end">
-              <div className="flex-1">
-                <div className="relative">
-                  <Search
-                    className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-text-3"
-                    aria-hidden="true"
-                  />
-                  <Input
-                    aria-label="Cari produk atau scan barcode"
-                    className="pl-9"
-                    value={productQuery}
-                    onChange={(e) => setProductQuery(e.target.value)}
-                    onKeyDown={handleSearchKeyDown}
-                    placeholder="Cari nama produk atau scan barcode..."
-                  />
-                </div>
-              </div>
-              <Button
-                type="button"
-                variant="secondary"
-                onClick={() => setScannerOpen(true)}
-              >
-                <ScanBarcode className="h-4 w-4" aria-hidden="true" />
-                Scan Barcode
-              </Button>
-            </div>
+          <Input
+            label="Tanggal PO"
+            type="date"
+            value={purchaseDate}
+            disabled={!canEditFields}
+            onChange={(e) => setPurchaseDate(e.target.value)}
+          />
+        </div>
 
-            {filteredProducts.length > 0 && (
-              <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2 lg:grid-cols-3">
-                {filteredProducts.map((prod) => (
-                  <button
-                    key={prod.id}
-                    type="button"
-                    onClick={() => handleAddProduct(prod)}
-                    className="min-h-11 flex items-center justify-between gap-2 rounded-lg border border-border bg-surface px-3 py-2 text-left text-xs hover:bg-surface-3 cursor-pointer"
-                  >
-                    <div className="min-w-0">
-                      <div className="font-semibold text-text truncate">{prod.name}</div>
-                      <div className="text-text-3 flex gap-2">
-                        <span>
-                          Stok: <Num value={prod.stock_qty ?? 0} suffix={` ${prod.unit}`} />
-                        </span>
-                        <span>
-                          HPP: <Money value={prod.cost_price ?? 0} />
-                        </span>
-                      </div>
-                    </div>
-                    <Plus className="h-4 w-4 shrink-0 text-primary-700" aria-hidden="true" />
-                  </button>
-                ))}
-              </div>
-            )}
+        <Input
+          label="Catatan (Opsional)"
+          value={note}
+          disabled={!canEditFields}
+          onChange={(e) => setNote(e.target.value)}
+          placeholder="Contoh: Kiriman beras mingguan, surat jalan #12"
+        />
+
+        {!isDetailRoute && !isSuperAdmin && (
+          <div className="flex items-center justify-between gap-3 rounded-lg border border-border bg-surface-3/40 px-3.5 py-2.5">
+            <span className="text-sm font-semibold text-text">
+              Sudah disetujui / stok masuk di POS asli
+            </span>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={alreadyApproved}
+              aria-label="Sudah disetujui / stok masuk di POS asli"
+              onClick={() => setAlreadyApproved((prev) => !prev)}
+              className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer items-center rounded-full border transition-colors ${
+                alreadyApproved
+                  ? 'border-ok-700 bg-ok-700'
+                  : 'border-border bg-surface-3'
+              }`}
+            >
+              <span
+                className={`inline-block h-4 w-4 rounded-full bg-surface shadow-sm transition-transform ${
+                  alreadyApproved ? 'translate-x-6' : 'translate-x-1'
+                }`}
+              />
+            </button>
+          </div>
+        )}
+      </div>
+
+      {/* Picker Produk */}
+      {canEditFields && (
+        <div className="rounded-xl border border-border bg-surface p-4 space-y-3">
+          <div className="flex items-center justify-between gap-2">
+            <h2 className="text-sm font-bold text-text">Pilih Produk dari Katalog</h2>
+            <Button
+              type="button"
+              variant="secondary"
+              size="sm"
+              className="min-h-11"
+              onClick={() => setScannerOpen(true)}
+            >
+              <ScanBarcode className="h-4 w-4" aria-hidden="true" />
+              Scan Barcode
+            </Button>
           </div>
 
-          {draftItems.length === 0 ? (
-            <EmptyState message="Belum ada produk dipilih. Pilih atau scan produk di atas." />
-          ) : (
-            <div className="rounded-xl border border-border bg-surface overflow-hidden">
-              {/* Mobile cards */}
-              <div className="divide-y divide-border md:hidden">
-                {draftItems.map((it) => {
-                  const qty = parseFormattedInt(it.qtyDigits);
-                  const cost = parseFormattedInt(it.costDigits);
-                  const subtotal = qty * cost;
-                  const nextAvgHpp =
-                    qty > 0
-                      ? computeMovingAverageCost({
-                          currentStock: it.current_stock_qty,
-                          currentCost: it.current_cost_price,
-                          incomingQty: qty,
-                          incomingCost: cost,
-                        })
-                      : it.current_cost_price;
+          <div className="relative">
+            <Search
+              className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-text-3"
+              aria-hidden="true"
+            />
+            <Input
+              type="search"
+              value={productQuery}
+              onChange={(e) => setProductQuery(e.target.value)}
+              placeholder="Cari nama produk atau barcode..."
+              aria-label="Cari produk"
+              className="pl-9"
+            />
+          </div>
 
-                  return (
-                    <div key={it.product_id} className="p-3.5 space-y-2.5">
-                      <div className="flex items-start justify-between gap-2">
-                        <div>
-                          <div className="text-sm font-semibold text-text">{it.product_name}</div>
-                          <div className="text-xs text-text-3">
-                            Stok: <Num value={it.current_stock_qty} suffix={` ${it.product_unit}`} /> · HPP:{' '}
-                            <Money value={it.current_cost_price} />
-                          </div>
-                        </div>
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setDraftItems((prev) =>
-                              prev.filter((row) => row.product_id !== it.product_id)
-                            )
-                          }
-                          className="min-h-11 min-w-11 inline-flex items-center justify-center rounded-lg text-text-3 hover:bg-primary-50 hover:text-primary-700 cursor-pointer"
-                          aria-label={`Hapus ${it.product_name}`}
-                        >
-                          <Trash2 className="h-4 w-4" aria-hidden="true" />
-                        </button>
-                      </div>
+          {filteredProducts.length > 0 && (
+            <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
+              {filteredProducts.map((prod) => (
+                <button
+                  key={prod.id}
+                  type="button"
+                  onClick={() => handleAddProduct(prod)}
+                  className="flex min-h-11 items-center justify-between gap-2 rounded-lg border border-border px-3 py-2 text-left text-xs hover:border-primary-700 hover:bg-primary-50/40 cursor-pointer"
+                >
+                  <div className="min-w-0">
+                    <div className="truncate font-semibold text-text">{prod.name}</div>
+                    <div className="text-text-3 tabular-nums">
+                      Stok saat ini: <Num value={prod.stock_qty ?? 0} /> {prod.unit || 'pcs'}
+                    </div>
+                  </div>
+                  <span className="shrink-0 inline-flex items-center gap-1 font-bold text-primary-700">
+                    <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+                    Tambah
+                  </span>
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
 
-                      <div className="grid grid-cols-2 gap-2.5">
+      {/* Daftar Item Terpilih */}
+      <div className="rounded-xl border border-border bg-surface p-4 space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h2 className="text-sm font-bold text-text">Daftar Item Catatan PO</h2>
+          <div className="text-xs font-semibold text-text-2 tabular-nums">
+            <Num value={draftItems.length} /> produk · Total <Num value={totalQty} /> unit
+          </div>
+        </div>
+
+        {draftItems.length === 0 ? (
+          <EmptyState message="Belum ada item produk." />
+        ) : (
+          <div className="divide-y divide-border rounded-lg border border-border">
+            {draftItems.map((it) => {
+              const qty = parseFormattedInt(it.qtyDigits) ?? 0;
+
+              return (
+                <div
+                  key={it.product_id}
+                  className="flex flex-col gap-2 p-3 sm:flex-row sm:items-center sm:justify-between"
+                >
+                  <div className="min-w-0 flex-1">
+                    <div className="font-semibold text-sm text-text">{it.product_name}</div>
+                    <div className="mt-0.5 text-xs text-text-3 tabular-nums">
+                      Satuan: {it.product_unit} · Stok saat ini: <Num value={it.current_stock_qty} />
+                    </div>
+                  </div>
+
+                  <div className="flex items-center gap-2 sm:shrink-0">
+                    {canEditFields ? (
+                      <div className="w-28">
                         <Input
                           label="Jumlah"
                           inputMode="numeric"
                           className="text-right tabular-nums"
                           value={formatDigitsInput(it.qtyDigits)}
-                          onChange={(e) => {
-                            const digits = e.target.value.replace(/\D/g, '');
-                            setDraftItems((prev) =>
-                              prev.map((row) =>
-                                row.product_id === it.product_id
-                                  ? { ...row, qtyDigits: digits }
-                                  : row
-                              )
-                            );
-                          }}
-                        />
-                        <Input
-                          label="Harga Beli (Rp)"
-                          inputMode="numeric"
-                          className="text-right tabular-nums"
-                          value={formatDigitsInput(it.costDigits)}
-                          onChange={(e) => {
-                            const digits = e.target.value.replace(/\D/g, '');
-                            setDraftItems((prev) =>
-                              prev.map((row) =>
-                                row.product_id === it.product_id
-                                  ? { ...row, costDigits: digits }
-                                  : row
-                              )
-                            );
-                          }}
+                          onChange={(e) => handleUpdateQty(it.product_id, e.target.value)}
                         />
                       </div>
-
-                      <div className="flex items-center justify-between text-xs pt-1">
-                        <span className="text-text-2">
-                          Est. HPP Baru: <Money value={nextAvgHpp} className="font-semibold text-text" />
-                        </span>
-                        <Money value={subtotal} className="text-sm font-bold text-text" />
+                    ) : (
+                      <div className="text-right text-sm font-bold text-text tabular-nums">
+                        <Num value={qty} /> {it.product_unit}
                       </div>
-                    </div>
-                  );
-                })}
-              </div>
+                    )}
 
-              {/* Desktop table */}
-              <div className="hidden md:block overflow-x-auto">
-                <table className="w-full border-collapse text-left text-sm">
-                  <thead>
-                    <tr className="border-b border-border bg-surface-3 text-xs font-semibold text-text-2">
-                      <th className="px-4 py-3">Produk</th>
-                      <th className="px-4 py-3 text-right">Qty</th>
-                      <th className="px-4 py-3 text-right">Harga Beli (Rp)</th>
-                      <th className="px-4 py-3 text-right">Est. HPP Baru</th>
-                      <th className="px-4 py-3 text-right">Subtotal</th>
-                      <th className="px-4 py-3 text-right">Hapus</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-border">
-                    {draftItems.map((it) => {
-                      const qty = parseFormattedInt(it.qtyDigits);
-                      const cost = parseFormattedInt(it.costDigits);
-                      const subtotal = qty * cost;
-                      const nextAvgHpp =
-                        qty > 0
-                          ? computeMovingAverageCost({
-                              currentStock: it.current_stock_qty,
-                              currentCost: it.current_cost_price,
-                              incomingQty: qty,
-                              incomingCost: cost,
-                            })
-                          : it.current_cost_price;
-
-                      return (
-                        <tr key={it.product_id}>
-                          <td className="px-4 py-3">
-                            <div className="font-semibold text-text">{it.product_name}</div>
-                            <div className="text-xs text-text-3">
-                              Stok: <Num value={it.current_stock_qty} suffix={` ${it.product_unit}`} /> · HPP lama:{' '}
-                              <Money value={it.current_cost_price} />
-                            </div>
-                          </td>
-                          <td className="px-4 py-3 w-28">
-                            <Input
-                              aria-label={`Jumlah ${it.product_name}`}
-                              inputMode="numeric"
-                              className="text-right tabular-nums"
-                              value={formatDigitsInput(it.qtyDigits)}
-                              onChange={(e) => {
-                                const digits = e.target.value.replace(/\D/g, '');
-                                setDraftItems((prev) =>
-                                  prev.map((row) =>
-                                    row.product_id === it.product_id
-                                      ? { ...row, qtyDigits: digits }
-                                      : row
-                                  )
-                                );
-                              }}
-                            />
-                          </td>
-                          <td className="px-4 py-3 w-40">
-                            <Input
-                              aria-label={`Harga beli ${it.product_name}`}
-                              inputMode="numeric"
-                              className="text-right tabular-nums"
-                              value={formatDigitsInput(it.costDigits)}
-                              onChange={(e) => {
-                                const digits = e.target.value.replace(/\D/g, '');
-                                setDraftItems((prev) =>
-                                  prev.map((row) =>
-                                    row.product_id === it.product_id
-                                      ? { ...row, costDigits: digits }
-                                      : row
-                                  )
-                                );
-                              }}
-                            />
-                          </td>
-                          <td className="px-4 py-3 text-right font-medium text-text-2">
-                            <Money value={nextAvgHpp} />
-                          </td>
-                          <td className="px-4 py-3 text-right font-semibold text-text">
-                            <Money value={subtotal} />
-                          </td>
-                          <td className="px-4 py-3 text-right">
-                            <button
-                              type="button"
-                              onClick={() =>
-                                setDraftItems((prev) =>
-                                  prev.filter((row) => row.product_id !== it.product_id)
-                                )
-                              }
-                              className="min-h-9 min-w-9 inline-flex items-center justify-center rounded-lg text-text-3 hover:bg-primary-50 hover:text-primary-700 cursor-pointer"
-                              aria-label={`Hapus ${it.product_name}`}
-                            >
-                              <Trash2 className="h-4 w-4" aria-hidden="true" />
-                            </button>
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
-              </div>
-
-              <div className="flex flex-col gap-3 border-t border-border bg-surface-3 p-4 sm:flex-row sm:items-center sm:justify-between">
-                <div>
-                  <div className="text-xs text-text-3">Total Pembelian</div>
-                  <div className="text-lg font-bold text-text">
-                    <Money value={grandTotal} />
+                    {canEditFields && (
+                      <button
+                        type="button"
+                        onClick={() => handleRemoveItem(it.product_id)}
+                        aria-label={`Hapus ${it.product_name}`}
+                        className="mt-4 inline-flex min-h-11 min-w-11 items-center justify-center rounded-lg border border-border text-text-3 hover:border-primary-600 hover:bg-primary-50 hover:text-primary-700 cursor-pointer"
+                      >
+                        <Trash2 className="h-4 w-4" aria-hidden="true" />
+                      </button>
+                    )}
                   </div>
                 </div>
+              );
+            })}
+          </div>
+        )}
 
-                <div className="flex flex-wrap items-center gap-2">
-                  {isDetailRoute && po && ['draft', 'ordered'].includes(po.status) && (
-                    <>
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        onClick={() =>
-                          setConfirmAction(confirmAction === 'cancel' ? '' : 'cancel')
-                        }
-                        disabled={submitting}
-                      >
-                        <Ban className="h-4 w-4" aria-hidden="true" />
-                        Batalkan PO
-                      </Button>
-                      {po.status === 'draft' && (
-                        <Button
-                          type="button"
-                          variant="ghost"
-                          onClick={() =>
-                            setConfirmAction(confirmAction === 'delete' ? '' : 'delete')
-                          }
-                          disabled={submitting}
-                        >
-                          <Trash2 className="h-4 w-4" aria-hidden="true" />
-                          Hapus
-                        </Button>
-                      )}
-                    </>
-                  )}
-
-                  {mode === 'direct' && !isDetailRoute ? (
-                    <Button
-                      type="button"
-                      variant="primary"
-                      disabled={submitting || draftItems.length === 0}
-                      onClick={handleSubmitDirectPurchase}
-                    >
-                      <PackageCheck className="h-4 w-4" aria-hidden="true" />
-                      {submitting ? 'Memproses...' : 'Terima & Lunas Sekarang'}
-                    </Button>
-                  ) : (
-                    <>
-                      <Button
-                        type="button"
-                        variant="secondary"
-                        disabled={submitting || draftItems.length === 0}
-                        onClick={() => handleSavePo('draft')}
-                      >
-                        {submitting ? 'Menyimpan...' : 'Simpan Draft'}
-                      </Button>
-                      <Button
-                        type="button"
-                        variant="primary"
-                        disabled={submitting || draftItems.length === 0}
-                        onClick={() => handleSavePo('ordered')}
-                      >
-                        {submitting ? 'Memproses...' : 'Pesan ke Supplier'}
-                      </Button>
-                    </>
-                  )}
-                </div>
-              </div>
-            </div>
-          )}
-
-          {confirmAction && isDetailRoute && po && (
-            <div className="flex flex-col gap-2 rounded-xl border border-primary-600 bg-primary-50 p-3.5 text-xs sm:flex-row sm:items-center sm:justify-between">
-              <span className="font-semibold text-primary-800">
-                {confirmAction === 'delete'
-                  ? `Hapus permanen draft ${po.po_number}?`
-                  : `Batalkan PO ${po.po_number}?`}
-              </span>
-              <div className="flex items-center gap-2">
-                <Button
-                  type="button"
-                  variant="secondary"
-                  size="sm"
-                  onClick={() => setConfirmAction('')}
-                >
-                  Kembali
-                </Button>
+        {/* Footer Submit */}
+        {canEditFields && (
+          <div className="flex flex-col-reverse gap-2 pt-3 border-t border-border sm:flex-row sm:items-center sm:justify-between">
+            <Link to="/admin/pembelian">
+              <Button type="button" variant="secondary" className="w-full sm:w-auto min-h-11">
+                Kembali
+              </Button>
+            </Link>
+            <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+              {!isDetailRoute ? (
                 <Button
                   type="button"
                   variant="primary"
-                  size="sm"
+                  className="min-h-11"
                   disabled={submitting}
-                  onClick={
-                    confirmAction === 'delete'
-                      ? handleConfirmDeletePo
-                      : handleConfirmCancelPo
-                  }
+                  onClick={handleCreatePoNote}
                 >
-                  {confirmAction === 'delete' ? 'Ya, Hapus' : 'Ya, Batalkan'}
+                  {submitting
+                    ? 'Menyimpan...'
+                    : alreadyApproved
+                      ? 'Simpan & Tambah Stok'
+                      : 'Simpan Catatan PO'}
                 </Button>
-              </div>
-            </div>
-          )}
-        </>
-      ) : (
-        /* Read-only / Processed Detail View (partial, received, cancelled, or Super Admin) */
-        <div className="space-y-4">
-          <div className="grid grid-cols-1 gap-3 rounded-xl border border-border bg-surface p-4 sm:grid-cols-2 lg:grid-cols-4 text-xs">
-            <div>
-              <div className="text-text-3">Supplier</div>
-              <div className="mt-1 flex flex-wrap items-center gap-1.5 font-semibold text-text">
-                <span>{po.supplier?.name || 'Pembelian Tunai'}</span>
-                {po.supplier && (
-                  <Badge variant={po.supplier.is_po_agrinas ? 'primary' : 'mute'}>
-                    {po.supplier.is_po_agrinas ? 'PO Agrinas' : 'Supplier Lain'}
-                  </Badge>
-                )}
-              </div>
-            </div>
-            <div>
-              <div className="text-text-3">Tanggal Nota</div>
-              <div className="mt-1 font-semibold text-text">
-                <DateText value={po.purchase_date} mode="date" />
-              </div>
-            </div>
-            <div>
-              <div className="text-text-3">Jatuh Tempo</div>
-              <div className="mt-1 font-semibold text-text">
-                {po.due_date ? <DateText value={po.due_date} mode="date" /> : '-'}
-              </div>
-            </div>
-            <div>
-              <div className="text-text-3">Pembayaran</div>
-              <div className="mt-1 flex items-center gap-2 font-semibold text-text">
-                <Money value={po.paid_amount} /> / <Money value={po.total_amount} />
-              </div>
-            </div>
-          </div>
-
-          {po.note && (
-            <div className="rounded-xl border border-border bg-surface p-3.5 text-xs text-text-2 whitespace-pre-line">
-              {po.note}
-            </div>
-          )}
-
-          <div className="rounded-xl border border-border bg-surface overflow-hidden">
-            {/* Mobile cards */}
-            <div className="divide-y divide-border md:hidden">
-              {(po.items || []).map((it) => (
-                <div key={it.id} className="p-3.5 space-y-1.5 text-xs">
-                  <div className="font-semibold text-sm text-text">{it.product_name}</div>
-                  <div className="flex flex-wrap gap-x-3 gap-y-1 text-text-2">
-                    <span>
-                      Pesan: <Num value={it.qty_ordered} suffix={` ${it.product_unit}`} />
-                    </span>
-                    <span>
-                      Terima: <Num value={it.qty_received} />
-                    </span>
-                    {Number(it.qty_returned || 0) > 0 && (
-                      <span className="text-primary-700">
-                        Retur: <Num value={it.qty_returned} />
-                      </span>
-                    )}
-                  </div>
-                  <div className="flex items-center justify-between pt-1">
-                    <span className="text-text-3">
-                      @ <Money value={it.unit_cost} />
-                    </span>
-                    <Money value={it.subtotal} className="font-bold text-text" />
-                  </div>
-                </div>
-              ))}
-            </div>
-
-            {/* Desktop table */}
-            <div className="hidden md:block overflow-x-auto">
-              <table className="w-full border-collapse text-left text-sm">
-                <thead>
-                  <tr className="border-b border-border bg-surface-3 text-xs font-semibold text-text-2">
-                    <th className="px-4 py-3">Produk</th>
-                    <th className="px-4 py-3 text-right">Pesan</th>
-                    <th className="px-4 py-3 text-right">Terima</th>
-                    <th className="px-4 py-3 text-right">Retur</th>
-                    <th className="px-4 py-3 text-right">Harga Beli</th>
-                    <th className="px-4 py-3 text-right">Subtotal</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-border">
-                  {(po.items || []).map((it) => (
-                    <tr key={it.id}>
-                      <td className="px-4 py-3 font-medium text-text">
-                        {it.product_name}{' '}
-                        <span className="text-xs text-text-3">({it.product_unit})</span>
-                      </td>
-                      <td className="px-4 py-3 text-right">
-                        <Num value={it.qty_ordered} />
-                      </td>
-                      <td className="px-4 py-3 text-right">
-                        <Num value={it.qty_received} />
-                      </td>
-                      <td className="px-4 py-3 text-right">
-                        <Num value={it.qty_returned || 0} />
-                      </td>
-                      <td className="px-4 py-3 text-right">
-                        <Money value={it.unit_cost} />
-                      </td>
-                      <td className="px-4 py-3 text-right font-semibold text-text">
-                        <Money value={it.subtotal} />
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-
-            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border bg-surface-3 p-4 text-sm">
-              <div className="text-text-2">
-                Sisa Tagihan:{' '}
-                <Money value={remainingDebt} className="font-bold text-primary-700" />
-              </div>
-              <div className="font-bold text-text">
-                Total: <Money value={po.total_amount} />
-              </div>
-            </div>
-          </div>
-
-          {!isSuperAdmin && po.status === 'cancelled' && Number(po.paid_amount || 0) === 0 && (
-            <div className="flex justify-end">
-              {confirmAction === 'delete' ? (
-                <div className="flex items-center gap-2">
-                  <Button
-                    type="button"
-                    variant="secondary"
-                    size="sm"
-                    onClick={() => setConfirmAction('')}
-                  >
-                    Batal
-                  </Button>
-                  <Button
-                    type="button"
-                    variant="primary"
-                    size="sm"
-                    disabled={submitting}
-                    onClick={handleConfirmDeletePo}
-                  >
-                    Ya, Hapus PO
-                  </Button>
-                </div>
               ) : (
                 <Button
                   type="button"
-                  variant="ghost"
-                  size="sm"
-                  onClick={() => setConfirmAction('delete')}
+                  variant="primary"
+                  className="min-h-11"
+                  disabled={submitting}
+                  onClick={handleUpdateDraft}
                 >
-                  <Trash2 className="h-4 w-4" aria-hidden="true" />
-                  Hapus PO
+                  {submitting ? 'Menyimpan...' : 'Simpan Perubahan'}
                 </Button>
               )}
             </div>
-          )}
-        </div>
-      )}
+          </div>
+        )}
+      </div>
 
       <BarcodeScannerModal
         open={scannerOpen}
         onClose={() => setScannerOpen(false)}
-        products={products}
-        mode="lookup"
-        onScan={(matchedProduct) => {
-          handleAddProduct(matchedProduct);
-        }}
+        onDetected={handleScanBarcode}
       />
 
       <SuppliersSheet
         open={supplierModalOpen}
         onClose={() => setSupplierModalOpen(false)}
         villageId={po?.village_id || activeVillageId}
-        initialSuppliers={suppliers}
+        readOnly={isSuperAdmin}
         defaultStartCreating
-        readOnly={isSuperAdmin}
-        onChanged={({ supplier: savedSupplier, suppliers: nextSuppliers, action }) => {
-          if (Array.isArray(nextSuppliers)) {
-            setSuppliers(nextSuppliers);
+        onChanged={({ supplier: savedSup, suppliers: updatedList }) => {
+          if (Array.isArray(updatedList)) {
+            setSuppliers(updatedList);
           }
-          if (savedSupplier && action === 'create') {
-            setSupplierId(savedSupplier.id);
-            setDueDateOverride(null);
+          if (savedSup?.id) {
+            setSupplierId(savedSup.id);
           }
-        }}
-      />
-
-      <PoReceiveSheet
-        open={receiveSheet.open}
-        onClose={() => setReceiveSheet((prev) => ({ ...prev, open: false }))}
-        po={po}
-        initialTab={receiveSheet.tab}
-        readOnly={isSuperAdmin}
-        onUpdated={(updatedPo) => {
-          hydrateFromPo(updatedPo);
-          setSuccessMsg('Data PO berhasil diperbarui.');
         }}
       />
     </div>

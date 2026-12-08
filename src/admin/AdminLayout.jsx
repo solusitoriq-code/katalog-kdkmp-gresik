@@ -2,7 +2,6 @@ import { useState, useMemo } from 'react';
 import { NavLink, Outlet, useLocation } from 'react-router';
 import {
   LayoutDashboard,
-  Calculator,
   ReceiptText,
   Package,
   Tags,
@@ -12,7 +11,6 @@ import {
   KeyRound,
   MoreHorizontal,
   Truck,
-  ClipboardCheck,
   BarChart3,
   ImagePlus,
 } from 'lucide-react';
@@ -21,12 +19,10 @@ import { useAuth } from './AuthContext';
 import { ChangePasswordModal } from './ChangePasswordModal';
 
 const OVERVIEW_ITEM = { to: '/admin', label: 'Ringkasan', mobileLabel: 'Ringkasan', icon: LayoutDashboard, end: true };
-const POS_ITEM = { to: '/admin/pos', label: 'Kasir (POS)', mobileLabel: 'Kasir', icon: Calculator, end: false };
 const ORDERS_ITEM = { to: '/admin/transaksi', label: 'Transaksi', mobileLabel: 'Transaksi', icon: ReceiptText, end: false };
 const PRODUCTS_ITEM = { to: '/admin/produk', label: 'Produk', mobileLabel: 'Produk', icon: Package, end: false };
-const PURCHASES_ITEM = { to: '/admin/pembelian', label: 'Pembelian (PO)', icon: Truck, end: false };
-const OPNAME_ITEM = { to: '/admin/stock-opname', label: 'Stock Opname', icon: ClipboardCheck, end: false };
-const REPORTS_ITEM = { to: '/admin/laporan', label: 'Laporan', icon: BarChart3, end: false };
+const PURCHASES_ITEM = { to: '/admin/pembelian', label: 'Catatan PO', mobileLabel: 'Catatan PO', icon: Truck, end: false };
+const REPORTS_ITEM = { to: '/admin/laporan', label: 'Laporan', mobileLabel: 'Laporan', icon: BarChart3, end: false };
 const PROMO_ITEM = { to: '/admin/promosi', label: 'Poster Promo', icon: ImagePlus, end: false };
 const CATEGORIES_ITEM = { to: '/admin/kategori', label: 'Kategori', icon: Tags, end: false };
 const SETTINGS_ITEM = { to: '/admin/pengaturan', label: 'Pengaturan', icon: Settings, end: false };
@@ -65,7 +61,6 @@ export function AdminLayout({ children, initialPasswordModalOpen = false }) {
           ORDERS_ITEM,
           PRODUCTS_ITEM,
           PURCHASES_ITEM,
-          OPNAME_ITEM,
           REPORTS_ITEM,
           PROMO_ITEM,
           CATEGORIES_ITEM,
@@ -78,17 +73,15 @@ export function AdminLayout({ children, initialPasswordModalOpen = false }) {
           PRODUCTS_ITEM,
           CATEGORIES_ITEM,
         ],
-        mobileMoreItems: [PURCHASES_ITEM, OPNAME_ITEM, REPORTS_ITEM, PROMO_ITEM, SATUAN_NAV_ITEM, WILAYAH_NAV_ITEM],
+        mobileMoreItems: [PURCHASES_ITEM, REPORTS_ITEM, PROMO_ITEM, SATUAN_NAV_ITEM, WILAYAH_NAV_ITEM],
       };
     }
     return {
       sidebarItems: [
         OVERVIEW_ITEM,
-        POS_ITEM,
         ORDERS_ITEM,
         PRODUCTS_ITEM,
         PURCHASES_ITEM,
-        OPNAME_ITEM,
         REPORTS_ITEM,
         PROMO_ITEM,
         CATEGORIES_ITEM,
@@ -96,14 +89,12 @@ export function AdminLayout({ children, initialPasswordModalOpen = false }) {
       ],
       mobilePrimaryItems: [
         OVERVIEW_ITEM,
-        POS_ITEM,
         ORDERS_ITEM,
         PRODUCTS_ITEM,
+        REPORTS_ITEM,
       ],
       mobileMoreItems: [
         PURCHASES_ITEM,
-        OPNAME_ITEM,
-        REPORTS_ITEM,
         PROMO_ITEM,
         CATEGORIES_ITEM,
         SETTINGS_ITEM,

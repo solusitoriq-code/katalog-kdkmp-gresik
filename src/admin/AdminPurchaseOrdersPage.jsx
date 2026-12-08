@@ -4,9 +4,9 @@ import {
   Plus,
   Search,
   Users,
-  PackageCheck,
-  Wallet,
-  Eye,
+  CheckCircle2,
+  ClipboardList,
+  Clock,
   Building2,
 } from 'lucide-react';
 import {
@@ -16,41 +16,57 @@ import {
   Select,
   Skeleton,
   EmptyState,
-  Money,
   Num,
   DateText,
   Pagination,
 } from '../components/ui';
-import { getAdminPurchaseOrders, getAdminSuppliers } from '../lib/api';
-import { getPoDueStatus } from '../lib/inventory';
+import {
+  approvePoNote,
+  getAdminPurchaseOrders,
+  getAdminSuppliers,
+} from '../lib/api';
 import { useAuth } from './AuthContext';
 import { SuppliersSheet } from './SuppliersSheet';
-import { PoReceiveSheet } from './PoReceiveSheet';
 
 const STATUS_TABS = [
   { value: 'all', label: 'Semua' },
-  { value: 'draft', label: 'Draft' },
-  { value: 'ordered', label: 'Dipesan' },
-  { value: 'partial', label: 'Parsial' },
-  { value: 'received', label: 'Diterima' },
+  { value: 'pending_pos', label: 'Menunggu POS Asli' },
+  { value: 'received', label: 'Disetujui POS Asli' },
   { value: 'cancelled', label: 'Dibatalkan' },
 ];
 
 const PO_STATUS_CONFIG = {
-  draft: { label: 'Draft', variant: 'mute' },
-  ordered: { label: 'Dipesan', variant: 'warn' },
-  partial: { label: 'Parsial', variant: 'warn' },
-  received: { label: 'Diterima', variant: 'ok' },
+  draft: { label: 'Menunggu POS Asli', variant: 'warn' },
+  ordered: { label: 'Menunggu POS Asli', variant: 'warn' },
+  partial: { label: 'Menunggu POS Asli', variant: 'warn' },
+  received: { label: 'Disetujui POS Asli', variant: 'ok' },
   cancelled: { label: 'Dibatalkan', variant: 'mute' },
 };
 
-const PAYMENT_STATUS_CONFIG = {
-  unpaid: { label: 'Belum Lunas', variant: 'primary' },
-  partial: { label: 'Sebagian', variant: 'warn' },
-  paid: { label: 'Lunas', variant: 'ok' },
-};
-
 const PAGE_SIZE = 15;
+
+function isPendingPosStatus(status) {
+  return status === 'draft' || status === 'ordered' || status === 'partial';
+}
+
+function getPoItemSummary(po) {
+  const items = Array.isArray(po?.items) ? po.items : [];
+  const totalQty = items.reduce(
+    (sum, it) => sum + Math.max(0, Number(it.qty_ordered ?? it.qty ?? 0)),
+    0
+  );
+  const previewNames = items
+    .slice(0, 2)
+    .map((it) => it.product_name || 'Produk')
+    .filter(Boolean)
+    .join(', ');
+  const extraCount = Math.max(0, items.length - 2);
+  return {
+    itemCount: items.length,
+    totalQty,
+    previewText: extraCount > 0 ? `${previewNames} +${extraCount} lainnya` : previewNames,
+  };
+}
 
 export function AdminPurchaseOrdersPage({
   initialPurchaseOrders = null,
@@ -72,7 +88,6 @@ export function AdminPurchaseOrdersPage({
   const isSuperAdmin = role === 'super_admin';
   const isDemo = auth?.session?.is_demo ? true : undefined;
   const activeVillageId = auth?.activeVillageId || '';
-  const villages = auth?.villages || [];
 
   const [selectedVillageId, setSelectedVillageId] = useState(
     isSuperAdmin ? 'all' : activeVillageId
@@ -92,7 +107,11 @@ export function AdminPurchaseOrdersPage({
   const [purchaseOrders, setPurchaseOrders] = useState(() => initialPurchaseOrders || []);
   const [suppliers, setSuppliers] = useState(() => initialSuppliers || []);
   const [total, setTotal] = useState(() =>
-    initialTotal !== null ? initialTotal : Array.isArray(initialPurchaseOrders) ? initialPurchaseOrders.length : 0
+    initialTotal !== null
+      ? initialTotal
+      : Array.isArray(initialPurchaseOrders)
+        ? initialPurchaseOrders.length
+        : 0
   );
   const [totalPages, setTotalPages] = useState(() =>
     Math.max(
@@ -108,22 +127,26 @@ export function AdminPurchaseOrdersPage({
   );
   const [loading, setLoading] = useState(() => initialPurchaseOrders === null);
   const [error, setError] = useState('');
-
+  const [toastMsg, setToastMsg] = useState('');
   const [suppliersSheetOpen, setSuppliersSheetOpen] = useState(false);
-  const [receiveSheetState, setReceiveSheetState] = useState({
-    open: false,
-    po: null,
-    tab: 'receive',
-  });
+  const [confirmApproveId, setConfirmApproveId] = useState('');
+  const [approvingId, setApprovingId] = useState('');
 
   useEffect(() => {
-    const timer = setTimeout(() => {
-      setDebouncedSearch(searchInput.trim());
+    const t = setTimeout(() => {
+      setDebouncedSearch(searchInput);
+      setPage(1);
     }, 250);
-    return () => clearTimeout(timer);
+    return () => clearTimeout(t);
   }, [searchInput]);
 
-  const loadPurchaseOrders = useCallback(async () => {
+  useEffect(() => {
+    if (!toastMsg) return undefined;
+    const t = setTimeout(() => setToastMsg(''), 3200);
+    return () => clearTimeout(t);
+  }, [toastMsg]);
+
+  const fetchData = useCallback(async () => {
     if (!isSuperAdmin && !effectiveVillageId) {
       setLoading(false);
       return;
@@ -131,82 +154,8 @@ export function AdminPurchaseOrdersPage({
     setLoading(true);
     setError('');
     try {
-      const res = await getAdminPurchaseOrders(
-        {
-          villageId: effectiveVillageId,
-          status: statusFilter,
-          supplierId: supplierFilter,
-          search: debouncedSearch,
-          page,
-          pageSize: PAGE_SIZE,
-          isSuperAdmin,
-        },
-        { isDemo }
-      );
-      setPurchaseOrders(res.purchaseOrders || []);
-      setTotal(Number(res.total || 0));
-      setTotalPages(Math.max(1, Number(res.totalPages || 1)));
-    } catch (err) {
-      setError(err?.message || 'Gagal memuat daftar pembelian.');
-    } finally {
-      setLoading(false);
-    }
-  }, [
-    effectiveVillageId,
-    isSuperAdmin,
-    statusFilter,
-    supplierFilter,
-    debouncedSearch,
-    page,
-    isDemo,
-  ]);
-
-  useEffect(() => {
-    if (initialSuppliers !== null) return undefined;
-    if (!isSuperAdmin && !effectiveVillageId) return undefined;
-    let active = true;
-    Promise.resolve()
-      .then(() =>
-        getAdminSuppliers(
-          {
-            villageId: effectiveVillageId,
-            isSuperAdmin,
-          },
-          { isDemo }
-        )
-      )
-      .then((list) => {
-        if (!active) return;
-        setSuppliers(Array.isArray(list) ? list : []);
-      })
-      .catch(() => {
-        // ignore supplier list failure in filter dropdown
-      });
-    return () => {
-      active = false;
-    };
-  }, [effectiveVillageId, isSuperAdmin, isDemo, initialSuppliers]);
-
-  useEffect(() => {
-    if (
-      initialPurchaseOrders !== null &&
-      statusFilter === initialStatus &&
-      debouncedSearch === initialSearch &&
-      supplierFilter === 'all' &&
-      page === initialPage
-    ) {
-      return undefined;
-    }
-    if (!isSuperAdmin && !effectiveVillageId) {
-      return undefined;
-    }
-    let active = true;
-    Promise.resolve()
-      .then(() => {
-        if (!active) return null;
-        setLoading(true);
-        setError('');
-        return getAdminPurchaseOrders(
+      const [poRes, supRes] = await Promise.all([
+        getAdminPurchaseOrders(
           {
             villageId: effectiveVillageId,
             status: statusFilter,
@@ -217,123 +166,220 @@ export function AdminPurchaseOrdersPage({
             isSuperAdmin,
           },
           { isDemo }
-        );
-      })
-      .then((res) => {
-        if (!active || !res) return;
-        setPurchaseOrders(res.purchaseOrders || []);
-        setTotal(Number(res.total || 0));
-        setTotalPages(Math.max(1, Number(res.totalPages || 1)));
-      })
-      .catch((err) => {
-        if (!active) return;
-        setError(err?.message || 'Gagal memuat daftar pembelian.');
-      })
-      .finally(() => {
-        if (active) setLoading(false);
-      });
-    return () => {
-      active = false;
-    };
+        ),
+        getAdminSuppliers(
+          {
+            villageId: effectiveVillageId,
+            activeOnly: false,
+            isSuperAdmin,
+          },
+          { isDemo }
+        ),
+      ]);
+      setPurchaseOrders(poRes.purchaseOrders || []);
+      setTotal(poRes.total || 0);
+      setTotalPages(poRes.totalPages || 1);
+      setSuppliers(supRes || []);
+    } catch (err) {
+      setError(err?.message || 'Gagal memuat Catatan PO.');
+    } finally {
+      setLoading(false);
+    }
   }, [
-    effectiveVillageId,
     isSuperAdmin,
+    effectiveVillageId,
     statusFilter,
     supplierFilter,
     debouncedSearch,
     page,
     isDemo,
-    initialPurchaseOrders,
-    initialStatus,
-    initialSearch,
-    initialPage,
   ]);
 
-  const summary = useMemo(() => {
-    let unpaidTotal = 0;
-    let overdueCount = 0;
-    for (const po of purchaseOrders) {
-      if (po.status === 'cancelled') continue;
-      const rem = Math.max(0, Number(po.total_amount || 0) - Number(po.paid_amount || 0));
-      if (rem > 0) {
-        unpaidTotal += rem;
-        const due = getPoDueStatus(po);
-        if (due.state === 'overdue' || due.state === 'due_today') {
-          overdueCount += 1;
+  useEffect(() => {
+    if (initialPurchaseOrders !== null) {
+      return undefined;
+    }
+    if (!isSuperAdmin && !effectiveVillageId) {
+      return undefined;
+    }
+    let cancelled = false;
+    Promise.resolve().then(() => {
+      if (!cancelled) {
+        fetchData();
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [fetchData, initialPurchaseOrders, isSuperAdmin, effectiveVillageId]);
+
+  const handleStatusChange = (nextStatus) => {
+    setStatusFilter(nextStatus);
+    setPage(1);
+    setConfirmApproveId('');
+  };
+
+  const handleVillageChange = (e) => {
+    setSelectedVillageId(e.target.value);
+    setSupplierFilter('all');
+    setPage(1);
+    setConfirmApproveId('');
+  };
+
+  const handleConfirmApprove = async (po) => {
+    if (isSuperAdmin || !po?.id || approvingId) return;
+    setApprovingId(po.id);
+    setError('');
+    try {
+      const updated = await approvePoNote(
+        po.id,
+        {},
+        {
+          villageId: po.village_id || effectiveVillageId,
+          isDemo,
         }
+      );
+      setPurchaseOrders((prev) =>
+        prev.map((row) => (row.id === updated.id ? updated : row))
+      );
+      setConfirmApproveId('');
+      setToastMsg('Catatan PO disetujui. Stok produk berhasil ditambahkan.');
+    } catch (err) {
+      setError(err?.message || 'Gagal menyetujui Catatan PO.');
+    } finally {
+      setApprovingId('');
+    }
+  };
+
+  const summaryStats = useMemo(() => {
+    let pendingCount = 0;
+    let approvedCount = 0;
+
+    for (const po of purchaseOrders) {
+      if (isPendingPosStatus(po.status)) {
+        pendingCount += 1;
+      } else if (po.status === 'received') {
+        approvedCount += 1;
       }
     }
-    return { unpaidTotal, overdueCount };
+
+    return { pendingCount, approvedCount };
   }, [purchaseOrders]);
 
-  const handleOpenSheet = (po, tab) => {
-    setReceiveSheetState({ open: true, po, tab });
-  };
+  const villageOptions = useMemo(() => {
+    const list = Array.isArray(auth?.villages) ? auth.villages : [];
+    return [
+      { value: 'all', label: 'Semua KDKMP' },
+      ...list.map((v) => ({
+        value: v.id,
+        label: v.business_name || `KDKMP ${v.name}`,
+      })),
+    ];
+  }, [auth]);
 
-  const handlePoUpdated = () => {
-    loadPurchaseOrders();
-  };
+  const supplierOptions = useMemo(() => {
+    return [
+      { value: 'all', label: 'Semua Supplier' },
+      { value: 'none', label: 'Tanpa Supplier' },
+      ...suppliers.map((s) => ({
+        value: s.id,
+        label: s.is_po_agrinas ? `${s.name} (PO Agrinas)` : s.name,
+      })),
+    ];
+  }, [suppliers]);
 
   return (
     <div className="space-y-4">
+      {toastMsg && (
+        <div
+          role="status"
+          className="rounded-lg border border-ok-700/30 bg-ok-50 px-3.5 py-2.5 text-sm font-semibold text-ok-700"
+        >
+          {toastMsg}
+        </div>
+      )}
+
+      {/* Header */}
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-        <h1 className="text-lg font-bold text-text md:text-xl">Pembelian & PO</h1>
+        <div>
+          <h1 className="text-lg font-extrabold text-text md:text-xl">
+            Catatan PO
+          </h1>
+        </div>
         <div className="flex flex-wrap items-center gap-2">
           <Button
             type="button"
             variant="secondary"
+            size="sm"
+            className="min-h-11"
             onClick={() => setSuppliersSheetOpen(true)}
           >
             <Users className="h-4 w-4" aria-hidden="true" />
-            Data Supplier
+            Supplier
           </Button>
           {!isSuperAdmin && (
             <Link to="/admin/pembelian/tambah">
-              <Button type="button" variant="primary">
+              <Button type="button" variant="primary" size="sm" className="min-h-11">
                 <Plus className="h-4 w-4" aria-hidden="true" />
-                Catat Pembelian
+                Catatan PO
               </Button>
             </Link>
           )}
         </div>
       </div>
 
-      <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
-        <div className="rounded-xl border border-border bg-surface p-3">
-          <div className="text-xs text-text-3">Total PO (Filter)</div>
-          <div className="mt-1 text-base font-bold text-text">
+      {/* Ringkasan */}
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+        <div className="rounded-xl border border-border bg-surface p-3.5">
+          <div className="flex items-center justify-between text-xs font-medium text-text-3">
+            <span>Total Catatan PO</span>
+            <ClipboardList className="h-4 w-4 text-text-3" aria-hidden="true" />
+          </div>
+          <div className="mt-1 text-xl font-extrabold text-text tabular-nums">
             <Num value={total} />
           </div>
         </div>
-        <div className="rounded-xl border border-border bg-surface p-3">
-          <div className="text-xs text-text-3">Sisa Hutang (Halaman)</div>
-          <div className="mt-1 text-base font-bold text-primary-700">
-            <Money value={summary.unpaidTotal} />
+
+        <div className="rounded-xl border border-border bg-surface p-3.5">
+          <div className="flex items-center justify-between text-xs font-medium text-text-3">
+            <span>Menunggu POS Asli</span>
+            <Clock className="h-4 w-4 text-warn-700" aria-hidden="true" />
+          </div>
+          <div className="mt-1 text-xl font-extrabold text-warn-700 tabular-nums">
+            <Num value={summaryStats.pendingCount} />
           </div>
         </div>
-        <div className="col-span-2 sm:col-span-1 rounded-xl border border-border bg-surface p-3">
-          <div className="text-xs text-text-3">Jatuh Tempo / Terlambat</div>
-          <div className="mt-1 text-base font-bold text-warn-700">
-            <Num value={summary.overdueCount} suffix=" PO" />
+
+        <div className="rounded-xl border border-border bg-surface p-3.5">
+          <div className="flex items-center justify-between text-xs font-medium text-text-3">
+            <span>Disetujui POS Asli</span>
+            <CheckCircle2 className="h-4 w-4 text-ok-700" aria-hidden="true" />
+          </div>
+          <div className="mt-1 text-xl font-extrabold text-ok-700 tabular-nums">
+            <Num value={summaryStats.approvedCount} />
           </div>
         </div>
       </div>
 
-      <div className="flex gap-1.5 overflow-x-auto pb-1">
+      {/* Tab Status */}
+      <div
+        className="flex flex-wrap items-center gap-1.5"
+        role="tablist"
+        aria-label="Filter status Catatan PO"
+      >
         {STATUS_TABS.map((tab) => {
           const active = statusFilter === tab.value;
           return (
             <button
               key={tab.value}
               type="button"
-              onClick={() => {
-                setStatusFilter(tab.value);
-                setPage(1);
-              }}
-              className={`min-h-11 inline-flex items-center rounded-lg px-3 py-2 text-xs font-semibold whitespace-nowrap transition-colors cursor-pointer ${
+              role="tab"
+              aria-selected={active}
+              onClick={() => handleStatusChange(tab.value)}
+              className={`min-h-11 rounded-lg border px-3 text-xs font-semibold transition-colors cursor-pointer ${
                 active
-                  ? 'bg-primary-700 text-white'
-                  : 'border border-border bg-surface text-text-2 hover:bg-surface-3 hover:text-text'
+                  ? 'border-primary-700 bg-primary-700 text-white'
+                  : 'border-border bg-surface text-text-2 hover:bg-surface-3 hover:text-text'
               }`}
             >
               {tab.label}
@@ -342,110 +388,85 @@ export function AdminPurchaseOrdersPage({
         })}
       </div>
 
-      <div className="grid grid-cols-1 gap-2.5 md:grid-cols-12">
-        <div className={isSuperAdmin ? 'md:col-span-5' : 'md:col-span-7'}>
-          <div className="relative">
-            <Search
-              className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-text-3"
-              aria-hidden="true"
-            />
-            <Input
-              aria-label="Cari nomor PO atau supplier"
-              className="pl-9"
-              value={searchInput}
-              onChange={(e) => {
-                setSearchInput(e.target.value);
-                setPage(1);
-              }}
-              placeholder="Cari no. PO / supplier / produk..."
-            />
-          </div>
+      {/* Filter Bar */}
+      <div className="flex flex-col gap-2.5 md:flex-row md:items-center">
+        <div className="relative flex-1">
+          <Search
+            className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-text-3"
+            aria-hidden="true"
+          />
+          <Input
+            type="search"
+            value={searchInput}
+            onChange={(e) => setSearchInput(e.target.value)}
+            placeholder="Cari nomor PO atau catatan..."
+            aria-label="Cari Catatan PO"
+            className="pl-9"
+          />
         </div>
 
-        <div className={isSuperAdmin ? 'md:col-span-4' : 'md:col-span-5'}>
+        <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
           <Select
-            aria-label="Filter supplier"
+            aria-label="Filter Supplier"
             value={supplierFilter}
             onChange={(e) => {
               setSupplierFilter(e.target.value);
               setPage(1);
             }}
-          >
-            <option value="all">Semua Supplier</option>
-            <option value="none">Tanpa Supplier (Tunai)</option>
-            {suppliers.map((s) => (
-              <option key={s.id} value={s.id}>
-                {s.name}
-                {s.is_po_agrinas ? ' · PO Agrinas' : ''}
-              </option>
-            ))}
-          </Select>
-        </div>
+            options={supplierOptions}
+            className="min-w-[190px]"
+          />
 
-        {isSuperAdmin && (
-          <div className="md:col-span-3">
+          {isSuperAdmin && (
             <Select
               aria-label="Filter KDKMP"
               value={selectedVillageId}
-              onChange={(e) => {
-                setSelectedVillageId(e.target.value);
-                setSupplierFilter('all');
-                setPage(1);
-              }}
-            >
-              <option value="all">Semua KDKMP</option>
-              {villages.map((v) => (
-                <option key={v.id} value={v.id}>
-                  {v.business_name || v.name}
-                </option>
-              ))}
-            </Select>
-          </div>
-        )}
+              onChange={handleVillageChange}
+              options={villageOptions}
+              className="min-w-[200px]"
+            />
+          )}
+        </div>
       </div>
 
       {error && (
-        <div className="rounded-xl border border-primary-600 bg-primary-50 px-3.5 py-2.5 text-xs font-medium text-primary-800">
+        <div className="rounded-xl border border-primary-600 bg-primary-50 px-4 py-3 text-sm font-medium text-primary-800">
           {error}
         </div>
       )}
 
+      {/* Content */}
       {loading ? (
-        <div className="space-y-2.5">
+        <div className="space-y-3">
           {[1, 2, 3].map((i) => (
-            <Skeleton key={i} className="h-20 w-full rounded-xl" />
+            <Skeleton key={i} className="h-24 w-full rounded-xl" />
           ))}
         </div>
       ) : purchaseOrders.length === 0 ? (
         <EmptyState
-          message="Belum ada catatan pembelian atau PO."
-          actionLabel={!isSuperAdmin ? 'Catat Pembelian' : undefined}
+          message="Belum ada Catatan PO."
           action={
             !isSuperAdmin ? (
               <Link to="/admin/pembelian/tambah">
-                <Button type="button" variant="secondary">
-                  Catat Pembelian
+                <Button type="button" variant="primary" size="sm">
+                  <Plus className="h-4 w-4" aria-hidden="true" />
+                  Catatan PO
                 </Button>
               </Link>
-            ) : undefined
+            ) : null
           }
         />
       ) : (
         <>
-          {/* Mobile Cards (360px - 767px) */}
-          <div className="space-y-2.5 md:hidden">
+          {/* Mobile cards */}
+          <div className="space-y-3 md:hidden">
             {purchaseOrders.map((po) => {
-              const st = PO_STATUS_CONFIG[po.status] || PO_STATUS_CONFIG.draft;
-              const pay = PAYMENT_STATUS_CONFIG[po.payment_status] || PAYMENT_STATUS_CONFIG.unpaid;
-              const due = getPoDueStatus(po);
-              const remainingDebt = Math.max(0, Number(po.total_amount || 0) - Number(po.paid_amount || 0));
-              const canReceive =
-                !isSuperAdmin &&
-                ['draft', 'ordered', 'partial'].includes(po.status);
-              const canPay =
-                !isSuperAdmin &&
-                !['draft', 'cancelled'].includes(po.status) &&
-                remainingDebt > 0;
+              const statusMeta = PO_STATUS_CONFIG[po.status] || PO_STATUS_CONFIG.draft;
+              const { itemCount, totalQty, previewText } = getPoItemSummary(po);
+              const isPending = isPendingPosStatus(po.status);
+              const canApprove = !isSuperAdmin && isPending;
+              const isConfirming = confirmApproveId === po.id;
+              const isApproving = approvingId === po.id;
 
               return (
                 <div
@@ -456,203 +477,208 @@ export function AdminPurchaseOrdersPage({
                     <div className="min-w-0">
                       <Link
                         to={`/admin/pembelian/${po.id}`}
-                        className="text-sm font-bold text-text hover:text-primary-700"
+                        className="font-mono text-sm font-bold text-primary-700 hover:underline"
                       >
                         {po.po_number}
                       </Link>
-                      <div className="text-xs text-text-3">
-                        <DateText value={po.purchase_date} mode="date" />
+                      <div className="mt-1 flex flex-wrap items-center gap-1.5">
+                        <Badge variant={statusMeta.variant}>{statusMeta.label}</Badge>
+                        {po.supplier?.is_po_agrinas && (
+                          <Badge variant="ok">PO Agrinas</Badge>
+                        )}
                       </div>
                     </div>
-                    <div className="flex flex-wrap justify-end gap-1">
-                      <Badge variant={st.variant}>{st.label}</Badge>
-                      {po.status !== 'cancelled' && <Badge variant={pay.variant}>{pay.label}</Badge>}
+                    <div className="shrink-0 text-right">
+                      <div className="text-xs font-medium text-text-3">Tanggal PO</div>
+                      <div className="text-xs font-semibold text-text tabular-nums">
+                        <DateText value={po.purchase_date} />
+                      </div>
                     </div>
                   </div>
 
-                  <div className="text-xs text-text-2 space-y-1">
-                    <div className="flex flex-wrap items-center gap-1.5 font-medium text-text">
-                      <span>{po.supplier?.name || 'Pembelian Tunai'}</span>
-                      {po.supplier && (
-                        <Badge variant={po.supplier.is_po_agrinas ? 'primary' : 'mute'}>
-                          {po.supplier.is_po_agrinas ? 'PO Agrinas' : 'Supplier Lain'}
-                        </Badge>
-                      )}
+                  <div className="text-xs text-text-2 space-y-0.5">
+                    <div className="font-semibold text-text">
+                      {po.supplier?.name || 'Tanpa Supplier'}
                     </div>
-                    {isSuperAdmin && (
+                    {isSuperAdmin && po.kdkmp_name && (
                       <div className="inline-flex items-center gap-1 text-text-3">
                         <Building2 className="h-3.5 w-3.5" aria-hidden="true" />
                         <span>{po.kdkmp_name}</span>
                       </div>
                     )}
-                    {due.label && due.state !== 'paid' && due.state !== 'none' && (
-                      <div>
-                        <Badge variant={due.badgeVariant}>{due.label}</Badge>
-                      </div>
-                    )}
-                  </div>
-
-                  <div className="flex items-center justify-between border-t border-border pt-2 text-xs">
-                    <div>
-                      <span className="text-text-3">Total: </span>
-                      <Money value={po.total_amount} className="font-bold text-text" />
+                    <div className="tabular-nums text-text-2">
+                      <Num value={itemCount} /> produk · <Num value={totalQty} /> unit
                     </div>
-                    {remainingDebt > 0 && po.status !== 'cancelled' && (
-                      <div>
-                        <span className="text-text-3">Sisa: </span>
-                        <Money value={remainingDebt} className="font-semibold text-primary-700" />
-                      </div>
+                    {previewText && (
+                      <p className="truncate text-text-3">{previewText}</p>
                     )}
                   </div>
 
-                  <div className="flex flex-wrap gap-2 pt-1">
-                    {canReceive && (
-                      <Button
-                        type="button"
-                        variant="primary"
-                        size="sm"
-                        onClick={() => handleOpenSheet(po, 'receive')}
-                      >
-                        <PackageCheck className="h-4 w-4" aria-hidden="true" />
-                        Terima
-                      </Button>
-                    )}
-                    {canPay && (
-                      <Button
-                        type="button"
-                        variant="secondary"
-                        size="sm"
-                        onClick={() => handleOpenSheet(po, 'payment')}
-                      >
-                        <Wallet className="h-4 w-4" aria-hidden="true" />
-                        Bayar
-                      </Button>
-                    )}
-                    <Link to={`/admin/pembelian/${po.id}`} className="ml-auto">
-                      <Button type="button" variant="ghost" size="sm">
-                        <Eye className="h-4 w-4" aria-hidden="true" />
-                        Detail
-                      </Button>
-                    </Link>
-                  </div>
+                  {isConfirming ? (
+                    <div className="rounded-lg border border-border bg-surface-3 p-2.5 space-y-2">
+                      <p className="text-xs font-semibold text-text">
+                        Stok di POS asli sudah masuk? Tambah <Num value={totalQty} /> unit ke katalog.
+                      </p>
+                      <div className="flex items-center justify-end gap-2">
+                        <Button
+                          type="button"
+                          variant="secondary"
+                          size="sm"
+                          className="min-h-11"
+                          disabled={isApproving}
+                          onClick={() => setConfirmApproveId('')}
+                        >
+                          Batal
+                        </Button>
+                        <Button
+                          type="button"
+                          variant="primary"
+                          size="sm"
+                          className="min-h-11"
+                          disabled={isApproving}
+                          onClick={() => handleConfirmApprove(po)}
+                        >
+                          {isApproving ? 'Menyimpan...' : 'Ya, Tambah Stok'}
+                        </Button>
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="flex flex-wrap items-center justify-end gap-2 pt-1 border-t border-border">
+                      {canApprove && (
+                        <Button
+                          type="button"
+                          variant="primary"
+                          size="sm"
+                          className="min-h-11"
+                          onClick={() => setConfirmApproveId(po.id)}
+                        >
+                          <CheckCircle2 className="h-4 w-4" aria-hidden="true" />
+                          Disetujui POS Asli
+                        </Button>
+                      )}
+                      <Link to={`/admin/pembelian/${po.id}`}>
+                        <Button type="button" variant="secondary" size="sm" className="min-h-11">
+                          Detail
+                        </Button>
+                      </Link>
+                    </div>
+                  )}
                 </div>
               );
             })}
           </div>
 
-          {/* Desktop / Tablet Table (768px+) */}
+          {/* Desktop table */}
           <div className="hidden md:block overflow-x-auto rounded-xl border border-border bg-surface">
-            <table className="w-full border-collapse text-left text-sm">
-              <thead>
-                <tr className="border-b border-border bg-surface-3 text-xs font-semibold text-text-2">
-                  <th className="px-4 py-3">No. PO / Tanggal</th>
-                  <th className="px-4 py-3">Supplier</th>
+            <table className="w-full text-left text-sm">
+              <thead className="border-b border-border bg-surface-3 text-xs font-semibold uppercase tracking-wide text-text-3">
+                <tr>
+                  <th className="px-4 py-3">Nomor PO &amp; Status</th>
+                  <th className="px-4 py-3">Tanggal PO</th>
+                  <th className="px-4 py-3">PO Dari</th>
                   {isSuperAdmin && <th className="px-4 py-3">KDKMP</th>}
-                  <th className="px-4 py-3">Status</th>
-                  <th className="px-4 py-3">Pembayaran</th>
-                  <th className="px-4 py-3 text-right">Total</th>
-                  <th className="px-4 py-3 text-right">Sisa</th>
+                  <th className="px-4 py-3 text-right">Item</th>
+                  <th className="px-4 py-3 text-right">Total Unit</th>
                   <th className="px-4 py-3 text-right">Aksi</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-border">
                 {purchaseOrders.map((po) => {
-                  const st = PO_STATUS_CONFIG[po.status] || PO_STATUS_CONFIG.draft;
-                  const pay =
-                    PAYMENT_STATUS_CONFIG[po.payment_status] || PAYMENT_STATUS_CONFIG.unpaid;
-                  const due = getPoDueStatus(po);
-                  const remainingDebt = Math.max(
-                    0,
-                    Number(po.total_amount || 0) - Number(po.paid_amount || 0)
-                  );
-                  const canReceive =
-                    !isSuperAdmin &&
-                    ['draft', 'ordered', 'partial'].includes(po.status);
-                  const canPay =
-                    !isSuperAdmin &&
-                    !['draft', 'cancelled'].includes(po.status) &&
-                    remainingDebt > 0;
+                  const statusMeta = PO_STATUS_CONFIG[po.status] || PO_STATUS_CONFIG.draft;
+                  const { itemCount, totalQty, previewText } = getPoItemSummary(po);
+                  const isPending = isPendingPosStatus(po.status);
+                  const canApprove = !isSuperAdmin && isPending;
+                  const isConfirming = confirmApproveId === po.id;
+                  const isApproving = approvingId === po.id;
 
                   return (
-                    <tr key={po.id} className="hover:bg-surface-3">
+                    <tr key={po.id} className="hover:bg-surface-3/40">
                       <td className="px-4 py-3 align-top">
                         <Link
                           to={`/admin/pembelian/${po.id}`}
-                          className="font-semibold text-text hover:text-primary-700"
+                          className="font-mono font-bold text-primary-700 hover:underline"
                         >
                           {po.po_number}
                         </Link>
-                        <div className="text-xs text-text-3">
-                          <DateText value={po.purchase_date} mode="date" />
-                        </div>
-                      </td>
-                      <td className="px-4 py-3 align-top">
-                        <div className="flex flex-wrap items-center gap-1.5 font-medium text-text">
-                          <span>{po.supplier?.name || 'Pembelian Tunai'}</span>
-                          {po.supplier && (
-                            <Badge variant={po.supplier.is_po_agrinas ? 'primary' : 'mute'}>
-                              {po.supplier.is_po_agrinas ? 'PO Agrinas' : 'Supplier Lain'}
-                            </Badge>
+                        <div className="mt-1 flex flex-wrap items-center gap-1.5">
+                          <Badge variant={statusMeta.variant}>{statusMeta.label}</Badge>
+                          {po.supplier?.is_po_agrinas && (
+                            <Badge variant="ok">PO Agrinas</Badge>
                           )}
                         </div>
-                        <div className="text-xs text-text-3">
-                          <Num value={po.items?.length || 0} suffix=" item" />
+                      </td>
+                      <td className="px-4 py-3 align-top text-xs text-text-2 tabular-nums">
+                        <div className="font-semibold text-text">
+                          <DateText value={po.purchase_date} />
                         </div>
+                        {po.received_at && po.status === 'received' && (
+                          <div className="mt-0.5 text-text-3">
+                            Disetujui: <DateText value={po.received_at} />
+                          </div>
+                        )}
+                      </td>
+                      <td className="px-4 py-3 align-top">
+                        <div className="font-medium text-text">
+                          {po.supplier?.name || 'Tanpa Supplier'}
+                        </div>
+                        {previewText && (
+                          <div className="mt-0.5 max-w-xs truncate text-xs text-text-3">
+                            {previewText}
+                          </div>
+                        )}
                       </td>
                       {isSuperAdmin && (
                         <td className="px-4 py-3 align-top text-xs text-text-2">
                           {po.kdkmp_name}
                         </td>
                       )}
-                      <td className="px-4 py-3 align-top">
-                        <Badge variant={st.variant}>{st.label}</Badge>
+                      <td className="px-4 py-3 align-top text-right font-semibold text-text tabular-nums">
+                        <Num value={itemCount} />
+                      </td>
+                      <td className="px-4 py-3 align-top text-right font-semibold text-text tabular-nums">
+                        <Num value={totalQty} />
                       </td>
                       <td className="px-4 py-3 align-top">
-                        <div className="flex flex-col items-start gap-1">
-                          {po.status !== 'cancelled' ? (
-                            <Badge variant={pay.variant}>{pay.label}</Badge>
-                          ) : (
-                            <span className="text-xs text-text-3">-</span>
-                          )}
-                          {due.label && due.state !== 'paid' && due.state !== 'none' && (
-                            <Badge variant={due.badgeVariant}>{due.label}</Badge>
-                          )}
-                        </div>
-                      </td>
-                      <td className="px-4 py-3 align-top text-right font-semibold text-text">
-                        <Money value={po.total_amount} />
-                      </td>
-                      <td className="px-4 py-3 align-top text-right font-semibold text-primary-700">
-                        {po.status !== 'cancelled' ? <Money value={remainingDebt} /> : '-'}
-                      </td>
-                      <td className="px-4 py-3 align-top">
-                        <div className="flex items-center justify-end gap-1.5">
-                          {canReceive && (
-                            <Button
-                              type="button"
-                              variant="primary"
-                              size="sm"
-                              onClick={() => handleOpenSheet(po, 'receive')}
-                            >
-                              Terima
-                            </Button>
-                          )}
-                          {canPay && (
+                        {isConfirming ? (
+                          <div className="flex items-center justify-end gap-1.5">
                             <Button
                               type="button"
                               variant="secondary"
                               size="sm"
-                              onClick={() => handleOpenSheet(po, 'payment')}
+                              disabled={isApproving}
+                              onClick={() => setConfirmApproveId('')}
                             >
-                              Bayar
+                              Batal
                             </Button>
-                          )}
-                          <Link to={`/admin/pembelian/${po.id}`}>
-                            <Button type="button" variant="ghost" size="sm">
-                              Detail
+                            <Button
+                              type="button"
+                              variant="primary"
+                              size="sm"
+                              disabled={isApproving}
+                              onClick={() => handleConfirmApprove(po)}
+                            >
+                              {isApproving ? 'Menyimpan...' : 'Ya, Tambah Stok'}
                             </Button>
-                          </Link>
-                        </div>
+                          </div>
+                        ) : (
+                          <div className="flex items-center justify-end gap-1.5">
+                            {canApprove && (
+                              <Button
+                                type="button"
+                                variant="primary"
+                                size="sm"
+                                onClick={() => setConfirmApproveId(po.id)}
+                              >
+                                Disetujui POS Asli
+                              </Button>
+                            )}
+                            <Link to={`/admin/pembelian/${po.id}`}>
+                              <Button type="button" variant="secondary" size="sm">
+                                Detail
+                              </Button>
+                            </Link>
+                          </div>
+                        )}
                       </td>
                     </tr>
                   );
@@ -681,15 +707,6 @@ export function AdminPurchaseOrdersPage({
             setSuppliers(updatedList);
           }
         }}
-      />
-
-      <PoReceiveSheet
-        open={receiveSheetState.open}
-        onClose={() => setReceiveSheetState((prev) => ({ ...prev, open: false }))}
-        po={receiveSheetState.po}
-        initialTab={receiveSheetState.tab}
-        readOnly={isSuperAdmin}
-        onUpdated={handlePoUpdated}
       />
     </div>
   );

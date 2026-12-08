@@ -16,12 +16,12 @@ import { formatDigitsInput, parseFormattedInt } from '../lib/format';
 import { isLowStock } from '../lib/inventory';
 
 const MOVEMENT_META = {
-  sale_pos: { label: 'Penjualan', variant: 'primary' },
-  sale_cancel: { label: 'Batal Jual', variant: 'warn' },
-  po_receive: { label: 'Terima PO', variant: 'ok' },
+  sale_pos: { label: 'Penjualan Aplikasi', variant: 'primary' },
+  sale_cancel: { label: 'Batal Transaksi', variant: 'warn' },
+  po_receive: { label: 'Catatan PO', variant: 'ok' },
   po_return: { label: 'Retur PO', variant: 'warn' },
-  opname: { label: 'Stok Opname', variant: 'mute' },
-  manual_adjust: { label: 'Koreksi Stok', variant: 'mute' },
+  opname: { label: 'Stock Opname', variant: 'mute' },
+  manual_adjust: { label: 'Edit Manual Stok', variant: 'mute' },
 };
 
 const STOCK_STATUS_BADGE = {
@@ -222,7 +222,7 @@ export function StockCardSheet({
             >
               <Button type="button" variant="primary">
                 <Truck className="h-4 w-4" aria-hidden="true" />
-                Catat Pembelian
+                Catatan PO
               </Button>
             </a>
           ) : (
@@ -283,7 +283,7 @@ export function StockCardSheet({
             >
               <div className="flex items-center justify-between gap-2">
                 <span className="text-xs font-bold uppercase tracking-wide text-text-2">
-                  Koreksi Non-Pembelian
+                  Penyesuaian Stok Manual
                 </span>
                 <div className="flex flex-wrap items-center gap-1.5">
                   <button
@@ -335,12 +335,12 @@ export function StockCardSheet({
                 />
 
                 <Input
-                  label="Catatan Koreksi"
+                  label="Catatan Perubahan"
                   value={noteInput}
                   onChange={(e) => setNoteInput(e.target.value)}
                   disabled={saving}
                   maxLength={120}
-                  placeholder="Contoh: Salah hitung, barang rusak, atau koreksi awal"
+                  placeholder="Contoh: Penjualan di tempat / POS asli, koreksi hitung"
                 />
               </div>
 
@@ -407,7 +407,7 @@ export function StockCardSheet({
                             {mov.note}
                           </p>
                         )}
-                        {mov.unit_cost !== null && mov.unit_cost !== undefined && (
+                        {Number(mov.unit_cost) > 0 && (
                           <div className="text-xs text-text-3">
                             HPP <Money value={mov.unit_cost} />
                           </div>

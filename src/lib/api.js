@@ -19,7 +19,7 @@ import {
 } from './publicApi';
 import { isReservedSlug } from '../config/reservedSlugs';
 import { normalizePhone, isValidPhone } from './whatsapp';
-import { computePoDueDate, getJakartaTodayDateString, shiftIsoDate } from './inventory';
+import { getJakartaTodayDateString, shiftIsoDate } from './inventory';
 import {
   PRODUCT_IMAGES_BUCKET,
   IMAGE_CACHE_CONTROL,
@@ -3962,319 +3962,6 @@ export async function updateAdminOrderStatus(
 
 export const transitionOrderStatus = updateAdminOrderStatus;
 
-export async function createPosOrder(
-  {
-    villageId,
-    items = [],
-    discountAmount = 0,
-    deliveryFee = 0,
-    customer = {},
-    paymentMethod = 'Tunai',
-    cashTendered = null,
-    status = 'completed',
-    note = '',
-  } = {},
-  options = {}
-) {
-  const isDemo = resolveOptionsDemo(options);
-  const { effectiveSuperAdmin: isSuperAdmin } = await resolveCategoryActor({
-    actorUserId: options.actorUserId,
-    isSuperAdmin: Boolean(options.isSuperAdmin),
-    useDemo: isDemo,
-  });
-
-  if (!villageId) {
-    throw new Error('ID KDKMP wajib diisi.');
-  }
-
-  if (isDemo) {
-    const { createDemoPosOrder } = await loadDemoData();
-    const created = createDemoPosOrder({
-      villageId,
-      items,
-      discountAmount,
-      deliveryFee,
-      customer,
-      paymentMethod,
-      cashTendered,
-      status,
-      note,
-      isSuperAdmin,
-      actorUserId: options.actorUserId,
-    });
-    invalidateCache();
-    return created;
-  }
-
-  const parsedTendered =
-    cashTendered === null || cashTendered === undefined || cashTendered === ''
-      ? null
-      : Math.round(Number(cashTendered));
-
-  const { data, error } = await supabase.rpc('create_pos_order', {
-    p_village_id: villageId,
-    p_items: items,
-    p_discount_amount: Math.max(0, Math.round(Number(discountAmount) || 0)),
-    p_delivery_fee: Math.max(0, Math.round(Number(deliveryFee) || 0)),
-    p_customer: customer || {},
-    p_payment_method: paymentMethod || 'Tunai',
-    p_cash_tendered: parsedTendered,
-    p_status: status || 'completed',
-    p_note: note ? String(note).trim() : null,
-  });
-
-  if (error) {
-    throw new Error(error.message || 'Gagal menyimpan transaksi POS.');
-  }
-
-  invalidateCache();
-  return Array.isArray(data) ? data[0] : data;
-}
-
-export async function getActiveCashShift(villageId, options = {}) {
-  if (!villageId) return null;
-  const isDemo = resolveOptionsDemo(options);
-
-  if (isDemo) {
-    const { getDemoActiveCashShift } = await loadDemoData();
-    return getDemoActiveCashShift(villageId);
-  }
-
-  const { data, error } = await supabase
-    .from('cash_shifts')
-    .select('*')
-    .eq('village_id', villageId)
-    .eq('status', 'open')
-    .order('opened_at', { ascending: false })
-    .limit(1)
-    .maybeSingle();
-
-  if (error) {
-    throw new Error(error.message || 'Gagal memuat shift kasir aktif.');
-  }
-
-  return data || null;
-}
-
-export async function listCashShifts(
-  { villageId = null, isSuperAdmin = false, limit = 20 } = {},
-  options = {}
-) {
-  const isDemo = resolveOptionsDemo(options);
-  const { effectiveSuperAdmin: effSuperAdmin } = await resolveCategoryActor({
-    actorUserId: options.actorUserId,
-    isSuperAdmin: Boolean(isSuperAdmin),
-    useDemo: isDemo,
-  });
-  const safeLimit = Math.min(Math.max(Number(limit) || 20, 1), 100);
-
-  if (isDemo) {
-    const { listDemoCashShifts } = await loadDemoData();
-    return listDemoCashShifts({
-      villageId,
-      isSuperAdmin: effSuperAdmin,
-      limit: safeLimit,
-    });
-  }
-
-  if (!effSuperAdmin && !villageId) {
-    return [];
-  }
-
-  let query = supabase
-    .from('cash_shifts')
-    .select('*')
-    .order('opened_at', { ascending: false })
-    .limit(safeLimit);
-
-  if (villageId) {
-    query = query.eq('village_id', villageId);
-  }
-
-  const { data, error } = await query;
-  if (error) {
-    throw new Error(error.message || 'Gagal memuat riwayat shift kasir.');
-  }
-
-  return data || [];
-}
-
-export async function openCashShift(
-  { villageId, openingCash = 0, note = '' } = {},
-  options = {}
-) {
-  const isDemo = resolveOptionsDemo(options);
-  const { effectiveSuperAdmin: isSuperAdmin } = await resolveCategoryActor({
-    actorUserId: options.actorUserId,
-    isSuperAdmin: Boolean(options.isSuperAdmin),
-    useDemo: isDemo,
-  });
-
-  if (!villageId) {
-    throw new Error('ID KDKMP wajib diisi.');
-  }
-
-  if (isDemo) {
-    const { openDemoCashShift } = await loadDemoData();
-    const shift = openDemoCashShift({
-      villageId,
-      openingCash,
-      note,
-      isSuperAdmin,
-      actorUserId: options.actorUserId,
-    });
-    invalidateCache();
-    return shift;
-  }
-
-  const { data, error } = await supabase.rpc('open_cash_shift', {
-    p_village_id: villageId,
-    p_opening_cash: Math.max(0, Math.round(Number(openingCash) || 0)),
-    p_note: note ? String(note).trim() : null,
-  });
-
-  if (error) {
-    throw new Error(error.message || 'Gagal membuka shift kasir.');
-  }
-
-  invalidateCache();
-  return Array.isArray(data) ? data[0] : data;
-}
-
-export async function addCashDrawerLog(
-  { shiftId, type, amount, category = 'lainnya', note = '' } = {},
-  options = {}
-) {
-  const isDemo = resolveOptionsDemo(options);
-  const { effectiveSuperAdmin: isSuperAdmin } = await resolveCategoryActor({
-    actorUserId: options.actorUserId,
-    isSuperAdmin: Boolean(options.isSuperAdmin),
-    useDemo: isDemo,
-  });
-
-  if (!shiftId) {
-    throw new Error('ID shift kasir wajib diisi.');
-  }
-
-  if (isDemo) {
-    const { addDemoCashDrawerLog } = await loadDemoData();
-    const log = addDemoCashDrawerLog({
-      shiftId,
-      type,
-      amount,
-      category,
-      note,
-      villageId: options.villageId || null,
-      isSuperAdmin,
-      actorUserId: options.actorUserId,
-    });
-    invalidateCache();
-    return log;
-  }
-
-  const { data, error } = await supabase.rpc('add_cash_drawer_log', {
-    p_shift_id: shiftId,
-    p_type: type,
-    p_amount: Math.round(Number(amount) || 0),
-    p_category: category || 'lainnya',
-    p_note: note ? String(note).trim() : null,
-  });
-
-  if (error) {
-    throw new Error(error.message || 'Gagal mencatat mutasi laci kas.');
-  }
-
-  invalidateCache();
-  return Array.isArray(data) ? data[0] : data;
-}
-
-export async function getCashDrawerLogs(
-  { shiftId = null, villageId = null, isSuperAdmin = false } = {},
-  options = {}
-) {
-  const isDemo = resolveOptionsDemo(options);
-  const { effectiveSuperAdmin: effSuperAdmin } = await resolveCategoryActor({
-    actorUserId: options.actorUserId,
-    isSuperAdmin: Boolean(isSuperAdmin),
-    useDemo: isDemo,
-  });
-
-  if (isDemo) {
-    const { getDemoCashDrawerLogs } = await loadDemoData();
-    return getDemoCashDrawerLogs({
-      shiftId,
-      villageId,
-      isSuperAdmin: effSuperAdmin,
-    });
-  }
-
-  if (!effSuperAdmin && !villageId && !shiftId) {
-    return [];
-  }
-
-  let query = supabase
-    .from('cash_drawer_logs')
-    .select('*')
-    .order('created_at', { ascending: false });
-
-  if (shiftId) {
-    query = query.eq('shift_id', shiftId);
-  }
-  if (villageId) {
-    query = query.eq('village_id', villageId);
-  }
-
-  const { data, error } = await query;
-  if (error) {
-    throw new Error(error.message || 'Gagal memuat riwayat mutasi kas.');
-  }
-
-  return data || [];
-}
-
-export async function closeCashShift(
-  { shiftId, actualCash, note = '' } = {},
-  options = {}
-) {
-  const isDemo = resolveOptionsDemo(options);
-  const { effectiveSuperAdmin: isSuperAdmin } = await resolveCategoryActor({
-    actorUserId: options.actorUserId,
-    isSuperAdmin: Boolean(options.isSuperAdmin),
-    useDemo: isDemo,
-  });
-
-  if (!shiftId) {
-    throw new Error('ID shift kasir wajib diisi.');
-  }
-
-  if (isDemo) {
-    const { closeDemoCashShift } = await loadDemoData();
-    const closed = closeDemoCashShift({
-      shiftId,
-      actualCash,
-      note,
-      villageId: options.villageId || null,
-      isSuperAdmin,
-      actorUserId: options.actorUserId,
-    });
-    invalidateCache();
-    return closed;
-  }
-
-  const { data, error } = await supabase.rpc('close_cash_shift', {
-    p_shift_id: shiftId,
-    p_actual_cash: Math.round(Number(actualCash) || 0),
-    p_note: note ? String(note).trim() : null,
-  });
-
-  if (error) {
-    throw new Error(error.message || 'Gagal menutup shift kasir.');
-  }
-
-  invalidateCache();
-  return Array.isArray(data) ? data[0] : data;
-}
-
 export async function updateAdminOrder(
   orderId,
   patch = {},
@@ -4361,7 +4048,6 @@ export async function deleteAdminOrder(
 // -------------------------------------------------------------
 
 export const PO_STATUSES = ['draft', 'ordered', 'partial', 'received', 'cancelled'];
-export const PO_PAYMENT_STATUSES = ['unpaid', 'partial', 'paid'];
 
 function resolveIsPoAgrinas(source, fallback = false) {
   if (!source || typeof source !== 'object') return Boolean(fallback);
@@ -4707,7 +4393,11 @@ export async function getAdminPurchaseOrders(
   }
 
   if (status && status !== 'all') {
-    query = query.eq('status', status);
+    if (status === 'pending_pos') {
+      query = query.in('status', ['draft', 'ordered', 'partial']);
+    } else {
+      query = query.eq('status', status);
+    }
   }
 
   if (supplierId && supplierId !== 'all') {
@@ -4825,24 +4515,12 @@ export async function createAdminPurchaseOrder(villageId, payload = {}, options 
   const totalAmount = normalizedItems.reduce((sum, it) => sum + it.subtotal, 0);
   const purchaseDate = payload.purchase_date || getJakartaTodayDateString();
   const status = payload.status === 'ordered' ? 'ordered' : 'draft';
-  let dueDate = payload.due_date || null;
-
-  if (!dueDate && payload.supplier_id) {
-    const { data: supRow } = await supabase
-      .from('suppliers')
-      .select('payment_term_days')
-      .eq('id', payload.supplier_id)
-      .maybeSingle();
-    dueDate = computePoDueDate(purchaseDate, supRow?.payment_term_days ?? 0);
-  } else if (!dueDate) {
-    dueDate = purchaseDate;
-  }
 
   const headerPayload = {
     village_id: villageId,
     supplier_id: payload.supplier_id || null,
     purchase_date: purchaseDate,
-    due_date: dueDate,
+    due_date: payload.due_date || null,
     status,
     total_amount: totalAmount,
     note: String(payload.note || '').trim() || null,
@@ -5035,70 +4713,9 @@ export async function deleteAdminPurchaseOrder(poId, options = {}) {
   return { success: true };
 }
 
-export async function receivePurchaseOrder(
-  poId,
-  items = [],
-  { purchaseDate = null, note = null } = {},
-  options = {}
-) {
-  const isDemo = resolveOptionsDemo(options);
-  const { effectiveSuperAdmin, resolvedUserId } = await resolveCategoryActor({
-    actorUserId: options.actorUserId,
-    isSuperAdmin: Boolean(options.isSuperAdmin),
-    useDemo: isDemo,
-  });
-
-  if (effectiveSuperAdmin) {
-    throw new Error('Akses ditolak. Super Admin hanya memiliki akses baca.');
-  }
-  if (!poId) {
-    throw new Error('ID PO wajib diisi.');
-  }
-
-  if (isDemo) {
-    const { receiveDemoPurchaseOrder } = await loadDemoData();
-    const received = receiveDemoPurchaseOrder(poId, items, {
-      purchaseDate,
-      note,
-      isSuperAdmin: effectiveSuperAdmin,
-      villageId: options.villageId || null,
-      actorUserId: resolvedUserId || options.actorUserId || null,
-    });
-    invalidateVillageCatalogCache();
-    invalidateCache();
-    return received;
-  }
-
-  const pItems = (Array.isArray(items) ? items : [])
-    .map((it) => ({
-      ...(it.item_id ? { item_id: it.item_id } : {}),
-      ...(it.product_id ? { product_id: it.product_id } : {}),
-      qty_now: Math.round(Number(it.qty_now ?? it.qty_received ?? it.qty ?? 0)),
-      ...(it.unit_cost !== undefined && it.unit_cost !== null && it.unit_cost !== ''
-        ? { unit_cost: Math.round(Number(it.unit_cost)) }
-        : {}),
-    }))
-    .filter((it) => it.qty_now > 0);
-
-  const { data, error } = await supabase.rpc('receive_purchase_order', {
-    p_po_id: poId,
-    p_items: pItems,
-    p_purchase_date: purchaseDate || null,
-    p_note: note ? String(note).trim() : null,
-  });
-
-  if (error) {
-    throw new Error(error.message || 'Gagal mencatat penerimaan PO.');
-  }
-
-  invalidateVillageCatalogCache();
-  invalidateCache();
-  return normalizePurchaseOrderRow(data);
-}
-
-export async function createDirectPurchase(
+export async function createPoNote(
   villageId,
-  { supplierId = null, purchaseDate = null, items = [], note = null } = {},
+  { supplierId = null, purchaseDate = null, items = [], note = null, approve = false } = {},
   options = {}
 ) {
   const isDemo = resolveOptionsDemo(options);
@@ -5115,11 +4732,33 @@ export async function createDirectPurchase(
     throw new Error('KDKMP belum dipilih.');
   }
 
+  const rawItems = Array.isArray(items) ? items : [];
+  if (rawItems.length === 0) {
+    throw new Error('Daftar item Catatan PO tidak boleh kosong.');
+  }
+
+  const cleanItems = rawItems.map((it) => {
+    const qty = Math.round(Number(it.qty ?? it.qty_ordered ?? 0));
+    if (!it.product_id || !Number.isFinite(qty) || qty <= 0) {
+      throw new Error('Setiap item wajib memilih produk dari katalog dengan jumlah > 0.');
+    }
+    return {
+      product_id: it.product_id,
+      qty,
+    };
+  });
+
   if (isDemo) {
-    const { createDemoDirectPurchase } = await loadDemoData();
-    const created = createDemoDirectPurchase(
+    const { createDemoPoNote } = await loadDemoData();
+    const created = createDemoPoNote(
       villageId,
-      { supplierId, purchaseDate, items, note },
+      {
+        supplierId: supplierId || null,
+        purchaseDate: purchaseDate || getJakartaTodayDateString(),
+        items: cleanItems,
+        note: note ? String(note).trim() : null,
+        approve: Boolean(approve),
+      },
       {
         isSuperAdmin: effectiveSuperAdmin,
         actorUserId: resolvedUserId || options.actorUserId || null,
@@ -5130,460 +4769,25 @@ export async function createDirectPurchase(
     return created;
   }
 
-  const pItems = (Array.isArray(items) ? items : []).map((it) => ({
-    product_id: it.product_id,
-    qty: Math.round(Number(it.qty ?? it.qty_ordered ?? it.qty_received ?? 0)),
-    unit_cost: Math.round(Number(it.unit_cost ?? 0)),
-  }));
-
-  const { data, error } = await supabase.rpc('create_direct_purchase', {
+  const { data, error } = await supabase.rpc('create_po_note', {
     p_village_id: villageId,
     p_supplier_id: supplierId || null,
-    p_purchase_date: purchaseDate || null,
-    p_items: pItems,
-    p_note: note ? String(note).trim() : null,
-  });
-
-  if (error) {
-    throw new Error(error.message || 'Gagal mencatat pembelian langsung.');
-  }
-
-  invalidateVillageCatalogCache();
-  invalidateCache();
-  return normalizePurchaseOrderRow(data);
-}
-
-export async function returnPurchaseOrderItems(poId, items = [], reason = '', options = {}) {
-  const isDemo = resolveOptionsDemo(options);
-  const { effectiveSuperAdmin, resolvedUserId } = await resolveCategoryActor({
-    actorUserId: options.actorUserId,
-    isSuperAdmin: Boolean(options.isSuperAdmin),
-    useDemo: isDemo,
-  });
-
-  if (effectiveSuperAdmin) {
-    throw new Error('Akses ditolak. Super Admin hanya memiliki akses baca.');
-  }
-  if (!poId) {
-    throw new Error('ID PO wajib diisi.');
-  }
-
-  if (isDemo) {
-    const { returnDemoPurchaseOrderItems } = await loadDemoData();
-    const updated = returnDemoPurchaseOrderItems(poId, items, reason, {
-      isSuperAdmin: effectiveSuperAdmin,
-      villageId: options.villageId || null,
-      actorUserId: resolvedUserId || options.actorUserId || null,
-    });
-    invalidateVillageCatalogCache();
-    invalidateCache();
-    return updated;
-  }
-
-  const pItems = (Array.isArray(items) ? items : [])
-    .map((it) => ({
-      ...(it.item_id ? { item_id: it.item_id } : {}),
-      ...(it.product_id ? { product_id: it.product_id } : {}),
-      qty_return: Math.round(Number(it.qty_return ?? it.qty_returned ?? it.qty ?? 0)),
-    }))
-    .filter((it) => it.qty_return > 0);
-
-  const { data, error } = await supabase.rpc('return_purchase_order_items', {
-    p_po_id: poId,
-    p_items: pItems,
-    p_reason: reason ? String(reason).trim() : null,
-  });
-
-  if (error) {
-    throw new Error(error.message || 'Gagal mencatat retur barang ke supplier.');
-  }
-
-  invalidateVillageCatalogCache();
-  invalidateCache();
-  return normalizePurchaseOrderRow(data);
-}
-
-export async function recordPoPayment(poId, amount, note = '', options = {}) {
-  const isDemo = resolveOptionsDemo(options);
-  const { effectiveSuperAdmin } = await resolveCategoryActor({
-    actorUserId: options.actorUserId,
-    isSuperAdmin: Boolean(options.isSuperAdmin),
-    useDemo: isDemo,
-  });
-
-  if (effectiveSuperAdmin) {
-    throw new Error('Akses ditolak. Super Admin hanya memiliki akses baca.');
-  }
-  if (!poId) {
-    throw new Error('ID PO wajib diisi.');
-  }
-
-  if (isDemo) {
-    const { recordDemoPoPayment } = await loadDemoData();
-    const updated = recordDemoPoPayment(poId, amount, note, {
-      isSuperAdmin: effectiveSuperAdmin,
-      villageId: options.villageId || null,
-    });
-    invalidateCache();
-    return updated;
-  }
-
-  const { data, error } = await supabase.rpc('record_po_payment', {
-    p_po_id: poId,
-    p_amount: Math.round(Number(amount) || 0),
-    p_note: note ? String(note).trim() : null,
-  });
-
-  if (error) {
-    throw new Error(error.message || 'Gagal mencatat pembayaran PO.');
-  }
-
-  invalidateCache();
-  return normalizePurchaseOrderRow(data);
-}
-
-// -------------------------------------------------------------
-// F2-06: STOCK OPNAME
-// -------------------------------------------------------------
-
-export const OPNAME_STATUSES = ['draft', 'finalized', 'cancelled'];
-export const OPNAME_SCOPES = ['all', 'category', 'low_stock', 'selected'];
-export const OPNAME_REASONS = [
-  'none',
-  'rusak',
-  'kedaluwarsa',
-  'susut',
-  'hilang',
-  'salah_input',
-  'lainnya',
-];
-
-export const OPNAME_SCOPE_LABELS = {
-  all: 'Semua Produk',
-  category: 'Per Kategori',
-  low_stock: 'Stok Menipis',
-  selected: 'Pilih Manual',
-};
-
-export const OPNAME_REASON_LABELS = {
-  none: 'Pilih alasan...',
-  rusak: 'Rusak',
-  kedaluwarsa: 'Kedaluwarsa',
-  susut: 'Susut / Menguap',
-  hilang: 'Hilang',
-  salah_input: 'Salah Input Awal',
-  lainnya: 'Lainnya',
-};
-
-const OPNAME_LIST_LIVE_SELECT = `
-  id, opname_number, village_id, scope_type, category_id, status,
-  total_items, total_diff_qty, total_diff_value, note,
-  created_by, finalized_by, finalized_at, created_at, updated_at,
-  villages(id, name, business_name),
-  category:categories(id, name)
-`;
-
-const OPNAME_LIVE_SELECT = `
-  *,
-  villages(id, name, business_name),
-  category:categories(id, name),
-  items:stock_opname_items(
-    id, opname_id, product_id, system_qty, physical_qty, diff_qty, unit_cost, diff_value, reason, note,
-    product:products(id, name, unit, barcode, category_id, track_stock, categories(id, name))
-  )
-`;
-
-function normalizeStockOpnameRow(row) {
-  if (!row) return null;
-  const villageObj = row.villages || null;
-  const headerCat = row.category || null;
-  const items = Array.isArray(row.items)
-    ? row.items
-        .map((it) => {
-          const prod = it.product || null;
-          const prodCat = prod?.categories || null;
-          const hasPhysical =
-            it.physical_qty !== null && it.physical_qty !== undefined;
-          return {
-            id: it.id,
-            opname_id: it.opname_id || row.id,
-            product_id: it.product_id,
-            product_name: prod?.name || it.product_name || 'Produk',
-            product_unit: prod?.unit || it.product_unit || 'pcs',
-            product_barcode: prod?.barcode ?? it.product_barcode ?? null,
-            category_id: prod?.category_id ?? it.category_id ?? null,
-            category_name: prodCat?.name ?? it.category_name ?? null,
-            track_stock:
-              prod !== null
-                ? prod.track_stock !== false
-                : it.track_stock !== false,
-            system_qty: Number(it.system_qty ?? 0),
-            physical_qty: hasPhysical ? Number(it.physical_qty) : null,
-            diff_qty: Number(it.diff_qty ?? 0),
-            unit_cost: Number(it.unit_cost ?? 0),
-            diff_value: Number(it.diff_value ?? 0),
-            reason: it.reason || 'none',
-            note: it.note ?? null,
-          };
-        })
-        .sort((a, b) =>
-          (a.product_name || '').localeCompare(b.product_name || '', 'id')
-        )
-    : [];
-
-  return {
-    id: row.id,
-    opname_number: row.opname_number,
-    village_id: row.village_id,
-    kdkmp_name:
-      row.kdkmp_name ??
-      villageObj?.business_name ??
-      (villageObj?.name ? `KDKMP Desa ${villageObj.name}` : 'KDKMP'),
-    scope_type: row.scope_type || 'all',
-    category_id: row.category_id ?? null,
-    category_name: row.category_name ?? headerCat?.name ?? null,
-    status: row.status || 'draft',
-    total_items: Number(row.total_items ?? items.length ?? 0),
-    total_diff_qty: Number(row.total_diff_qty ?? 0),
-    total_diff_value: Number(row.total_diff_value ?? 0),
-    note: row.note ?? null,
-    created_by: row.created_by ?? null,
-    finalized_by: row.finalized_by ?? null,
-    finalized_at: row.finalized_at ?? null,
-    created_at: row.created_at,
-    updated_at: row.updated_at,
-    items,
-  };
-}
-
-export async function getAdminStockOpnames(
-  {
-    villageId = null,
-    status = 'all',
-    scopeType = 'all',
-    search = '',
-    page = 1,
-    pageSize = 20,
-    isSuperAdmin = false,
-  } = {},
-  options = {}
-) {
-  const isDemo = resolveOptionsDemo(options);
-  const safePage = Math.max(1, Number(page) || 1);
-  const safePageSize = Math.max(1, Math.min(100, Number(pageSize) || 20));
-  const { effectiveSuperAdmin } = await resolveCategoryActor({
-    actorUserId: options.actorUserId,
-    isSuperAdmin: Boolean(isSuperAdmin),
-    useDemo: isDemo,
-  });
-
-  if (isDemo) {
-    const { listDemoStockOpnames } = await loadDemoData();
-    const all = listDemoStockOpnames({
-      villageId,
-      isSuperAdmin: effectiveSuperAdmin,
-      status,
-      scopeType,
-      search,
-    });
-    const total = all.length;
-    const totalPages = Math.max(1, Math.ceil(total / safePageSize));
-    const start = (safePage - 1) * safePageSize;
-    return {
-      stockOpnames: all.slice(start, start + safePageSize).map(normalizeStockOpnameRow),
-      total,
-      page: safePage,
-      totalPages,
-    };
-  }
-
-  let query = supabase
-    .from('stock_opnames')
-    .select(OPNAME_LIST_LIVE_SELECT, { count: 'exact' });
-
-  if (!effectiveSuperAdmin && villageId) {
-    query = query.eq('village_id', villageId);
-  } else if (villageId && villageId !== 'all') {
-    query = query.eq('village_id', villageId);
-  }
-
-  if (status && status !== 'all') {
-    query = query.eq('status', status);
-  }
-
-  if (scopeType && scopeType !== 'all') {
-    query = query.eq('scope_type', scopeType);
-  }
-
-  if (search && String(search).trim()) {
-    const term = `%${String(search).trim()}%`;
-    query = query.or(`opname_number.ilike.${term},note.ilike.${term}`);
-  }
-
-  const start = (safePage - 1) * safePageSize;
-  const end = start + safePageSize - 1;
-  query = query.order('created_at', { ascending: false }).range(start, end);
-
-  const { data, count, error } = await query;
-  if (error) {
-    throw new Error(error.message || 'Gagal memuat daftar Stock Opname.');
-  }
-
-  const total = count || 0;
-  return {
-    stockOpnames: (data || []).map(normalizeStockOpnameRow),
-    total,
-    page: safePage,
-    totalPages: Math.max(1, Math.ceil(total / safePageSize)),
-  };
-}
-
-export async function getAdminStockOpnameById(opnameId, options = {}) {
-  const isDemo = resolveOptionsDemo(options);
-  const { effectiveSuperAdmin } = await resolveCategoryActor({
-    actorUserId: options.actorUserId,
-    isSuperAdmin: Boolean(options.isSuperAdmin),
-    useDemo: isDemo,
-  });
-
-  if (!opnameId) return null;
-
-  if (isDemo) {
-    const { getDemoStockOpnameById } = await loadDemoData();
-    const found = getDemoStockOpnameById(opnameId, {
-      isSuperAdmin: effectiveSuperAdmin,
-      villageId: options.villageId || null,
-    });
-    return normalizeStockOpnameRow(found);
-  }
-
-  let query = supabase
-    .from('stock_opnames')
-    .select(OPNAME_LIVE_SELECT)
-    .eq('id', opnameId);
-
-  if (!effectiveSuperAdmin && options.villageId) {
-    query = query.eq('village_id', options.villageId);
-  }
-
-  const { data, error } = await query.maybeSingle();
-  if (error) {
-    throw new Error(error.message || 'Gagal memuat detail sesi stock opname.');
-  }
-  return data ? normalizeStockOpnameRow(data) : null;
-}
-
-export async function createStockOpnameSession(
-  villageId,
-  { scopeType = 'all', categoryId = null, productIds = null, note = null } = {},
-  options = {}
-) {
-  const isDemo = resolveOptionsDemo(options);
-  const { effectiveSuperAdmin, resolvedUserId } = await resolveCategoryActor({
-    actorUserId: options.actorUserId,
-    isSuperAdmin: Boolean(options.isSuperAdmin),
-    useDemo: isDemo,
-  });
-
-  if (effectiveSuperAdmin) {
-    throw new Error('Akses ditolak. Super Admin hanya memiliki akses baca.');
-  }
-  if (!villageId) {
-    throw new Error('KDKMP belum dipilih.');
-  }
-
-  if (isDemo) {
-    const actor = resolvedUserId || options.actorUserId;
-    if (actor) {
-      await assertDemoVillageAccess(villageId, actor);
-    }
-    const { createDemoStockOpnameSession } = await loadDemoData();
-    const created = createDemoStockOpnameSession(
-      { villageId, scopeType, categoryId, productIds, note },
-      {
-        isSuperAdmin: effectiveSuperAdmin,
-        actorUserId: actor || null,
-      }
-    );
-    invalidateCache();
-    return normalizeStockOpnameRow(created);
-  }
-
-  const cleanProductIds =
-    scopeType === 'selected' && Array.isArray(productIds)
-      ? Array.from(new Set(productIds.map((id) => String(id || '').trim()).filter(Boolean)))
-      : null;
-
-  const { data, error } = await supabase.rpc('create_stock_opname_session', {
-    p_village_id: villageId,
-    p_scope_type: String(scopeType || 'all').trim().toLowerCase(),
-    p_category_id: scopeType === 'category' ? categoryId || null : null,
-    p_product_ids: cleanProductIds,
-    p_note: note ? String(note).trim() : null,
-  });
-
-  if (error) {
-    throw new Error(error.message || 'Gagal membuat sesi stock opname.');
-  }
-
-  invalidateCache();
-  return normalizeStockOpnameRow(data);
-}
-
-export async function saveOpnameCounts(opnameId, items = [], options = {}) {
-  const isDemo = resolveOptionsDemo(options);
-  const { effectiveSuperAdmin } = await resolveCategoryActor({
-    actorUserId: options.actorUserId,
-    isSuperAdmin: Boolean(options.isSuperAdmin),
-    useDemo: isDemo,
-  });
-
-  if (effectiveSuperAdmin) {
-    throw new Error('Akses ditolak. Super Admin hanya memiliki akses baca.');
-  }
-  if (!opnameId) {
-    throw new Error('ID sesi stock opname wajib diisi.');
-  }
-
-  const cleanItems = (Array.isArray(items) ? items : []).map((it) => {
-    const hasPhysical =
-      it.physical_qty !== null &&
-      it.physical_qty !== undefined &&
-      it.physical_qty !== '';
-    return {
-      ...(it.item_id ? { item_id: it.item_id } : {}),
-      ...(it.id ? { item_id: it.id } : {}),
-      ...(it.product_id ? { product_id: it.product_id } : {}),
-      physical_qty: hasPhysical ? Math.round(Number(it.physical_qty)) : null,
-      reason: it.reason || 'none',
-      note: it.note !== undefined && it.note !== null ? String(it.note).trim() || null : null,
-    };
-  });
-
-  if (isDemo) {
-    const { saveDemoOpnameCounts } = await loadDemoData();
-    const updated = saveDemoOpnameCounts(opnameId, cleanItems, {
-      isSuperAdmin: effectiveSuperAdmin,
-      villageId: options.villageId || null,
-    });
-    invalidateCache();
-    return normalizeStockOpnameRow(updated);
-  }
-
-  const { data, error } = await supabase.rpc('save_opname_counts', {
-    p_opname_id: opnameId,
+    p_purchase_date: purchaseDate || getJakartaTodayDateString(),
     p_items: cleanItems,
+    p_note: note ? String(note).trim() : null,
+    p_approve: Boolean(approve),
   });
 
   if (error) {
-    throw new Error(error.message || 'Gagal menyimpan hitungan stock opname.');
+    throw new Error(error.message || 'Gagal menyimpan Catatan PO.');
   }
 
+  invalidateVillageCatalogCache();
   invalidateCache();
-  return normalizeStockOpnameRow(data);
+  return normalizePurchaseOrderRow(data);
 }
 
-export async function finalizeStockOpname(opnameId, options = {}) {
+export async function approvePoNote(poId, { note = null } = {}, options = {}) {
   const isDemo = resolveOptionsDemo(options);
   const { effectiveSuperAdmin, resolvedUserId } = await resolveCategoryActor({
     actorUserId: options.actorUserId,
@@ -5594,133 +4798,35 @@ export async function finalizeStockOpname(opnameId, options = {}) {
   if (effectiveSuperAdmin) {
     throw new Error('Akses ditolak. Super Admin hanya memiliki akses baca.');
   }
-  if (!opnameId) {
-    throw new Error('ID sesi stock opname wajib diisi.');
+  if (!poId) {
+    throw new Error('ID Catatan PO wajib diisi.');
   }
 
   if (isDemo) {
-    const { finalizeDemoStockOpname } = await loadDemoData();
-    const finalized = finalizeDemoStockOpname(opnameId, {
+    const { approveDemoPoNote } = await loadDemoData();
+    const approved = approveDemoPoNote(poId, {
+      note: note ? String(note).trim() : null,
       isSuperAdmin: effectiveSuperAdmin,
       villageId: options.villageId || null,
       actorUserId: resolvedUserId || options.actorUserId || null,
     });
     invalidateVillageCatalogCache();
     invalidateCache();
-    return normalizeStockOpnameRow(finalized);
+    return approved;
   }
 
-  const { data, error } = await supabase.rpc('finalize_stock_opname', {
-    p_opname_id: opnameId,
+  const { data, error } = await supabase.rpc('approve_po_note', {
+    p_po_id: poId,
+    p_note: note ? String(note).trim() : null,
   });
 
   if (error) {
-    throw new Error(error.message || 'Gagal menyelesaikan stock opname.');
+    throw new Error(error.message || 'Gagal menyetujui Catatan PO.');
   }
 
   invalidateVillageCatalogCache();
   invalidateCache();
-  return normalizeStockOpnameRow(data);
-}
-
-export async function cancelStockOpnameSession(opnameId, options = {}) {
-  const isDemo = resolveOptionsDemo(options);
-  const { effectiveSuperAdmin } = await resolveCategoryActor({
-    actorUserId: options.actorUserId,
-    isSuperAdmin: Boolean(options.isSuperAdmin),
-    useDemo: isDemo,
-  });
-
-  if (effectiveSuperAdmin) {
-    throw new Error('Akses ditolak. Super Admin hanya memiliki akses baca.');
-  }
-  if (!opnameId) {
-    throw new Error('ID sesi stock opname wajib diisi.');
-  }
-
-  if (isDemo) {
-    const { cancelDemoStockOpnameSession } = await loadDemoData();
-    const cancelled = cancelDemoStockOpnameSession(opnameId, {
-      isSuperAdmin: effectiveSuperAdmin,
-      villageId: options.villageId || null,
-    });
-    invalidateCache();
-    return normalizeStockOpnameRow(cancelled);
-  }
-
-  let query = supabase
-    .from('stock_opnames')
-    .update({ status: 'cancelled' })
-    .eq('id', opnameId);
-
-  if (options.villageId) {
-    query = query.eq('village_id', options.villageId);
-  }
-
-  const { data, error } = await query.select(OPNAME_LIVE_SELECT).single();
-  if (error) {
-    throw new Error(error.message || 'Gagal membatalkan sesi stock opname.');
-  }
-  invalidateCache();
-  return normalizeStockOpnameRow(data);
-}
-
-export async function deleteStockOpnameSession(opnameId, options = {}) {
-  const isDemo = resolveOptionsDemo(options);
-  const { effectiveSuperAdmin } = await resolveCategoryActor({
-    actorUserId: options.actorUserId,
-    isSuperAdmin: Boolean(options.isSuperAdmin),
-    useDemo: isDemo,
-  });
-
-  if (effectiveSuperAdmin) {
-    throw new Error('Akses ditolak. Super Admin hanya memiliki akses baca.');
-  }
-  if (!opnameId) {
-    throw new Error('ID sesi stock opname wajib diisi.');
-  }
-
-  if (isDemo) {
-    const { deleteDemoStockOpnameSession } = await loadDemoData();
-    const res = deleteDemoStockOpnameSession(opnameId, {
-      isSuperAdmin: effectiveSuperAdmin,
-      villageId: options.villageId || null,
-    });
-    invalidateCache();
-    return res;
-  }
-
-  const { error } = await supabase.rpc('delete_stock_opname_session', {
-    p_opname_id: opnameId,
-  });
-
-  if (error) {
-    const errCode = String(error.code || '');
-    const errMsg = String(error.message || '');
-    const isMissingRpc =
-      errCode === 'PGRST202' ||
-      errCode === '42883' ||
-      (/delete_stock_opname_session/i.test(errMsg) &&
-        /not find|does not exist/i.test(errMsg));
-
-    if (isMissingRpc && typeof supabase.from === 'function') {
-      let query = supabase.from('stock_opnames').delete().eq('id', opnameId);
-      if (options.villageId) {
-        query = query.eq('village_id', options.villageId);
-      }
-      const { error: fallbackError } = await query;
-      if (fallbackError) {
-        throw new Error(fallbackError.message || 'Gagal menghapus sesi stock opname.');
-      }
-      invalidateCache();
-      return { success: true };
-    }
-
-    throw new Error(error.message || 'Gagal menghapus sesi stock opname.');
-  }
-
-  invalidateCache();
-  return { success: true };
+  return normalizePurchaseOrderRow(data);
 }
 
 // -------------------------------------------------------------
@@ -5729,10 +4835,7 @@ export async function deleteStockOpnameSession(opnameId, options = {}) {
 
 const VALID_REPORT_SECTIONS = new Set([
   'sales',
-  'profit',
   'inventory',
-  'purchasing',
-  'opname_and_shifts',
 ]);
 
 export async function getOperationalReport(

@@ -9,7 +9,6 @@ import {
   ScanBarcode,
   History,
   Truck,
-  ClipboardCheck,
   Layers,
   ImagePlus,
 } from 'lucide-react';
@@ -792,20 +791,6 @@ function AdminProductsBody({
                   </Button>
                 </a>
                 <a
-                  href="/admin/stock-opname"
-                  onClick={(e) => {
-                    if (navigate) {
-                      e.preventDefault();
-                      navigate('/admin/stock-opname');
-                    }
-                  }}
-                >
-                  <Button type="button" variant="secondary">
-                    <ClipboardCheck className="h-4 w-4" aria-hidden="true" />
-                    Stock Opname
-                  </Button>
-                </a>
-                <a
                   href="/admin/pembelian/tambah"
                   onClick={(e) => {
                     if (navigate) {
@@ -816,7 +801,7 @@ function AdminProductsBody({
                 >
                   <Button type="button" variant="secondary">
                     <Truck className="h-4 w-4" aria-hidden="true" />
-                    Catat Pembelian
+                    Catatan PO
                   </Button>
                 </a>
                 <Button

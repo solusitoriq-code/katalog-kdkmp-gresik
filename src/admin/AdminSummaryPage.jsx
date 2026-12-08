@@ -423,7 +423,6 @@ export function AdminSummaryPage({
     net_sales: 0,
     average_order_value: 0,
   };
-  const salesChannels = salesReport?.by_channel || [];
   const lowStockCount = Number(inventoryReport?.summary?.low_stock_count ?? 0);
 
   return (
@@ -501,15 +500,6 @@ export function AdminSummaryPage({
                 value={salesSummary.order_count}
                 className="text-2xl font-bold text-text md:text-3xl"
               />
-              {salesChannels.length > 0 && (
-                <div className="flex flex-wrap gap-x-3 gap-y-1 text-[11px] text-text-3">
-                  {salesChannels.map((ch) => (
-                    <span key={ch.channel}>
-                      {ch.label}: <Num value={ch.order_count} />
-                    </span>
-                  ))}
-                </div>
-              )}
             </div>
 
             <div className="flex flex-col justify-between gap-2 rounded-xl border border-border bg-surface p-4">
@@ -518,15 +508,6 @@ export function AdminSummaryPage({
                 value={salesSummary.net_sales}
                 className="text-2xl font-bold text-primary-700 md:text-3xl"
               />
-              {salesChannels.length > 0 && (
-                <div className="flex flex-wrap gap-x-3 gap-y-1 text-[11px] text-text-3">
-                  {salesChannels.map((ch) => (
-                    <span key={ch.channel}>
-                      {ch.label}: <Money value={ch.net_sales} />
-                    </span>
-                  ))}
-                </div>
-              )}
             </div>
 
             <div className="flex flex-col justify-between gap-2 rounded-xl border border-border bg-surface p-4">

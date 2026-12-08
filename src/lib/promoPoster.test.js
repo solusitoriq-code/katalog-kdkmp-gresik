@@ -224,11 +224,41 @@ describe('promoPoster engine & helpers', () => {
           const drawnTexts = canvas.ctx.fillText.mock.calls.map((c) => c[0]);
           expect(drawnTexts).toContain('PROMO SPESIAL');
           expect(drawnTexts).toContain('KDKMP Desa Golokan');
+          expect(drawnTexts).toContain('DESA GOLOKAN');
           expect(drawnTexts).toContain('SCAN KATALOG');
           expect(drawnTexts.some((t) => String(t).includes('Rp 72.000'))).toBe(true);
         }
       }
     }
+
+    // Verify footer logo uses cropped KDKMP emblem and legible village text (>= 20px on 1080x1350 feed poster)
+    const logoCheckCanvas = createMockCanvas();
+    const fontSnapshots = [];
+    const origFillText = logoCheckCanvas.ctx.fillText;
+    logoCheckCanvas.ctx.fillText = vi.fn((text, ...rest) => {
+      fontSnapshots.push({ text, font: logoCheckCanvas.ctx.font });
+      return origFillText(text, ...rest);
+    });
+    drawPromoPosterToCanvas(logoCheckCanvas, {
+      village: SAMPLE_VILLAGE,
+      products: [SAMPLE_PRODUCTS[0]],
+      formatId: 'feed',
+      styleId: 'red-spotlight',
+      logoImage: { width: 800, height: 607 },
+      qrImage: { width: 320, height: 320 },
+      palette,
+    });
+    const logoDrawCall = logoCheckCanvas.ctx.drawImage.mock.calls.find(
+      (call) => call.length === 9 && call[0]?.width === 800
+    );
+    expect(logoDrawCall).toBeTruthy();
+    expect(logoDrawCall[8]).toBeGreaterThan(115);
+    const villageTextSnap = fontSnapshots.find(
+      (entry) => entry.text === 'DESA GOLOKAN'
+    );
+    expect(villageTextSnap).toBeTruthy();
+    const villageFontPx = Number(/\b(\d+)px\b/.exec(villageTextSnap.font)?.[1]);
+    expect(villageFontPx).toBeGreaterThanOrEqual(20);
 
     // Ensure product image stage fills directly preceding drawImage(product) use white (palette.surface)
     for (const subset of [[SAMPLE_PRODUCTS[0]], SAMPLE_PRODUCTS.slice(0, 2)]) {
