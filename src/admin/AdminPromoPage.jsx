@@ -36,6 +36,7 @@ import { getAdminProducts, getAdminVillageSettings } from '../lib/api';
 import { buildVillageCatalogUrl } from '../lib/catalogShare';
 import { DEFAULT_COOPERATIVE_LOGO_SRC } from '../lib/cooperativeLogo';
 import { calcDiscountPercent, formatRupiah } from '../lib/format';
+import { formatPurchaseLimitLabel } from '../lib/purchaseLimit';
 import {
   MAX_PROMO_PRODUCTS,
   PROMO_BADGE_PRESETS,
@@ -370,9 +371,11 @@ export function AdminPromoPage({
       .filter((p) => !chosenSet.has(String(p.id)))
       .map((p) => {
         const discount = calcDiscountPercent(p.original_price, p.price);
+        const limitLabel = formatPurchaseLimitLabel(p);
         const parts = [formatRupiah(p.price)];
         if (p.unit) parts.push(`/ ${p.unit}`);
         if (discount > 0) parts.push(`· Hemat ${discount}%`);
+        if (limitLabel) parts.push(`· ${limitLabel}`);
         if (p.stock_status === 'habis') parts.push('· Habis');
         return {
           value: p.id,
@@ -978,6 +981,7 @@ export function AdminPromoPage({
                       product.original_price,
                       product.price
                     );
+                    const limitLabel = formatPurchaseLimitLabel(product);
                     const overrideUrl = localPhotoOverrides[product.id] || '';
                     const isCorsBlocked =
                       !overrideUrl && corsBlockedIds.includes(product.id);
@@ -1025,6 +1029,9 @@ export function AdminPromoPage({
                                 <Badge variant="primary">
                                   -<Num value={discount} />%
                                 </Badge>
+                              )}
+                              {limitLabel && (
+                                <Badge variant="warn">{limitLabel}</Badge>
                               )}
                               {isOverLimit && (
                                 <Badge variant="mute">Lewat batas</Badge>

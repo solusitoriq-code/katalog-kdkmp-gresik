@@ -599,4 +599,171 @@ describe('promoPoster engine & helpers', () => {
       globalThis.createImageBitmap = origCreateBitmap;
     }
   });
+
+  it('displays purchase limit requirements across hero, grid, brochure cards and caption without text collision', () => {
+    const palette = resolvePromoPalette();
+
+    const limitedLpg = {
+      id: 'p-lpg',
+      name: 'Gas Elpiji Subsidi Tabung Melon 3kg',
+      price: 18000,
+      original_price: 20000,
+      unit: 'tabung',
+      category_name: 'Energi',
+      stock_status: 'ready',
+      is_featured: true,
+      purchase_limit_enabled: true,
+      purchase_limit_identity: 'kk',
+      purchase_limit_max_qty: 1,
+      purchase_limit_period: 'weekly',
+    };
+    const limitedSphp = {
+      id: 'p-sphp',
+      name: 'Beras SPHP Bulog Stabilisasi Harga 5kg',
+      price: 57500,
+      original_price: null,
+      unit: 'karung',
+      category_name: 'Sembako',
+      stock_status: 'ready',
+      is_featured: false,
+      purchase_limit_enabled: true,
+      purchase_limit_identity: 'ktp',
+      purchase_limit_max_qty: 2,
+      purchase_limit_period: 'daily',
+    };
+
+    expect(resolvePromoProductInfo(limitedLpg).purchaseLimitLabel).toBe(
+      'Maks. 1 / KK / 7 hari'
+    );
+    expect(resolvePromoProductInfo(limitedSphp).purchaseLimitLabel).toBe(
+      'Maks. 2 / KTP / hari'
+    );
+    expect(resolvePromoProductInfo(SAMPLE_PRODUCTS[2]).purchaseLimitLabel).toBe(
+      ''
+    );
+
+    const caption = buildPromoCaption({
+      village: SAMPLE_VILLAGE,
+      products: [limitedLpg, limitedSphp, SAMPLE_PRODUCTS[2]],
+      headline: 'INFO SUBSIDI',
+    });
+    expect(caption).toContain(
+      '- Gas Elpiji Subsidi Tabung Melon 3kg: Rp 18.000 / tabung (dari Rp 20.000, Hemat 10%) · Syarat: Maks. 1 / KK / 7 hari'
+    );
+    expect(caption).toContain(
+      '- Beras SPHP Bulog Stabilisasi Harga 5kg: Rp 57.500 / karung · Syarat: Maks. 2 / KTP / hari'
+    );
+    expect(caption).toContain(
+      '- Gula Pasir Kristal Putih 1kg: Rp 16.500 / kg\n'
+    );
+
+    // 1. Hero (with & without discount) across all styles and formats
+    for (const style of PROMO_STYLES) {
+      for (const format of PROMO_FORMATS) {
+        for (const heroProd of [limitedLpg, limitedSphp]) {
+          const canvas = createMockCanvas();
+          const expectedLabel =
+            heroProd.id === 'p-lpg'
+              ? 'Maks. 1 / KK / 7 hari'
+              : 'Maks. 2 / KTP / hari';
+          drawPromoPosterToCanvas(canvas, {
+            village: SAMPLE_VILLAGE,
+            products: [heroProd],
+            formatId: format.id,
+            styleId: style.id,
+            subtitle: 'Khusus Warga',
+            palette,
+          });
+          const texts = canvas.ctx.fillText.mock.calls.map((c) => c[0]);
+          expect(texts).toContain(expectedLabel);
+        }
+      }
+    }
+
+    // 2. Collision & bounds checks on tightest 1:1 Kupon Hemat layouts (1 hero, 5 cards, 6 cards, 8 brochure, 12 brochure)
+    const testConfigs = [
+      { mode: 'cards', count: 1 },
+      { mode: 'cards', count: 5 },
+      { mode: 'cards', count: 6 },
+      { mode: 'brochure', count: 8 },
+      { mode: 'brochure', count: 12 },
+    ];
+    const bodySquareCoupon = { x: 72, y: 218, w: 936, h: 606 };
+
+    for (const { mode, count } of testConfigs) {
+      const checkCanvas = createMockCanvas();
+      const textDraws = [];
+      const origFillText = checkCanvas.ctx.fillText;
+      checkCanvas.ctx.fillText = vi.fn((text, x, y) => {
+        const match = /\b(\d+)px\b/.exec(checkCanvas.ctx.font);
+        const fontSize = match ? Number(match[1]) : 20;
+        const baseline = checkCanvas.ctx.textBaseline;
+        const top =
+          baseline === 'middle'
+            ? y - fontSize / 2
+            : baseline === 'bottom'
+              ? y - fontSize
+              : y;
+        const bottom = top + fontSize;
+        textDraws.push({ text: String(text), x, y, top, bottom, fontSize });
+        return origFillText(text, x, y);
+      });
+
+      const items = Array.from({ length: count }, (_, idx) => ({
+        ...(idx % 2 === 0 ? limitedLpg : limitedSphp),
+        id: `lim-${idx + 1}`,
+        name: `${idx % 2 === 0 ? limitedLpg.name : limitedSphp.name} #${idx + 1}`,
+        original_price: idx % 2 === 0 ? 22000 : 65000,
+      }));
+
+      drawPromoPosterToCanvas(checkCanvas, {
+        village: SAMPLE_VILLAGE,
+        products: items,
+        formatId: 'square',
+        styleId: 'price-burst',
+        layoutMode: mode,
+        subtitle: 'Berlaku Minggu Ini',
+        productImages: items.map(() => ({ width: 400, height: 400 })),
+        palette,
+      });
+
+      const rects = computeProductCardRects(
+        bodySquareCoupon,
+        count,
+        'square',
+        mode
+      );
+      for (let i = 0; i < rects.length; i += 1) {
+        const rect = rects[i];
+        const expectedLabel =
+          i % 2 === 0 ? 'Maks. 1 / KK / 7 hari' : 'Maks. 2 / KTP / hari';
+        const inside = textDraws.filter(
+          (d) =>
+            d.x >= rect.x &&
+            d.x <= rect.x + rect.w &&
+            d.y >= rect.y &&
+            d.y <= rect.y + rect.h
+        );
+        expect(inside.some((d) => d.text === expectedLabel)).toBe(true);
+        for (const draw of inside) {
+          expect(draw.top).toBeGreaterThanOrEqual(rect.y);
+          expect(draw.bottom).toBeLessThanOrEqual(rect.y + rect.h);
+        }
+
+        // Verify limit pill text does not vertically collide with adjacent rows in the same column
+        const limitDraw = inside.find((d) => d.text === expectedLabel);
+        expect(limitDraw).toBeTruthy();
+        for (const other of inside) {
+          if (other === limitDraw) continue;
+          const sameRow = Math.abs((other.top + other.bottom) / 2 - (limitDraw.top + limitDraw.bottom) / 2) < 6;
+          if (!sameRow) {
+            const overlapsVertically =
+              limitDraw.top < other.bottom - 0.5 &&
+              limitDraw.bottom > other.top + 0.5;
+            expect(overlapsVertically).toBe(false);
+          }
+        }
+      }
+    }
+  });
 });

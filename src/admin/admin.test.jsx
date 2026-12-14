@@ -6116,6 +6116,54 @@ describe('AdminPromoPage & Poster Promo IG/WA', () => {
     );
     expect(logoOffHtml).toMatch(/aria-checked="false"[^>]*><span>Logo Kopdes<\/span><span>Nonaktif<\/span>/);
   });
+
+  it('displays purchase limit badges for limited products in AdminPromoPage', () => {
+    const productsWithLimits = [
+      {
+        ...promoProducts[0],
+        purchase_limit_enabled: true,
+        purchase_limit_identity: 'kk',
+        purchase_limit_max_qty: 1,
+        purchase_limit_period: 'weekly',
+      },
+      {
+        ...promoProducts[1],
+        purchase_limit_enabled: true,
+        purchase_limit_identity: 'ktp',
+        purchase_limit_max_qty: 2,
+        purchase_limit_period: 'daily',
+      },
+    ];
+
+    const html = renderToStaticMarkup(
+      <MemoryRouter initialEntries={['/admin/promosi']}>
+        <AuthProvider
+          initialState={{
+            isLoading: false,
+            session: {
+              is_demo: true,
+              user: { id: ADMIN_GOLOKAN_ID, email: 'golokan@kdkmp-gresik.id' },
+            },
+            admin: {
+              user_id: ADMIN_GOLOKAN_ID,
+              role: 'village_admin',
+              village_id: GOLOKAN.id,
+            },
+            villages: [GOLOKAN],
+          }}
+        >
+          <AdminPromoPage
+            initialProducts={productsWithLimits}
+            initialVillage={GOLOKAN}
+            initialSelectedIds={['promo-p1', 'promo-p2']}
+          />
+        </AuthProvider>
+      </MemoryRouter>
+    );
+
+    expect(html).toContain('Maks. 1 / KK / 7 hari');
+    expect(html).toContain('Maks. 2 / KTP / hari');
+  });
 });
 
 describe('Pembatasan Pembelian Produk per KDKMP Desa', () => {

@@ -10,6 +10,7 @@ import {
 } from './cooperativeLogo';
 import { calcDiscountPercent, formatRupiah } from './format';
 import { resolveProductImageSources } from './image';
+import { formatPurchaseLimitLabel } from './purchaseLimit';
 
 export const MAX_PROMO_PRODUCTS = 12;
 export const MAX_CARD_PROMO_PRODUCTS = 6;
@@ -123,6 +124,10 @@ export function resolvePromoProductInfo(product) {
     rawOriginal > price ? Math.round(rawOriginal) : 0;
   const discountPercent = calcDiscountPercent(originalPrice, price);
   const savingsAmount = originalPrice > price ? originalPrice - price : 0;
+  const purchaseLimitLabel =
+    product?.purchase_limit_enabled !== undefined
+      ? formatPurchaseLimitLabel(product)
+      : String(product?.purchaseLimitLabel ?? '').trim();
 
   return {
     id: String(product?.id ?? ''),
@@ -137,6 +142,7 @@ export function resolvePromoProductInfo(product) {
     savingsAmount,
     stockStatus: String(product?.stock_status ?? 'ready'),
     isFeatured: Boolean(product?.is_featured),
+    purchaseLimitLabel,
     imageUrl: String(product?.image_url ?? '').trim(),
   };
 }
@@ -200,6 +206,9 @@ export function buildPromoCaption({
       let line = `- ${item.name}: ${formatRupiah(item.price)}${unitPart}`;
       if (item.originalPrice > item.price && item.discountPercent > 0) {
         line += ` (dari ${formatRupiah(item.originalPrice)}, Hemat ${item.discountPercent}%)`;
+      }
+      if (item.purchaseLimitLabel) {
+        line += ` · Syarat: ${item.purchaseLimitLabel}`;
       }
       lines.push(line);
     }
@@ -576,6 +585,33 @@ function fitWrappedText(
   };
 }
 
+function measureBadgePill(
+  ctx,
+  text,
+  {
+    fontSize = 22,
+    minFontSize = 14,
+    weight = 800,
+    padX = 24,
+    maxWidth = 600,
+  } = {}
+) {
+  const label = String(text ?? '').trim();
+  if (!label) return { label: '', fittedSize: fontSize, pillWidth: 0 };
+
+  const textBudget = Math.max(20, maxWidth - padX * 2);
+  const fittedSize = fitTextSize(ctx, label, {
+    weight,
+    startSize: fontSize,
+    minSize: minFontSize,
+    maxWidth: textBudget,
+  });
+  ctx.font = `${weight} ${fittedSize}px ${FONT_STACK}`;
+  const textWidth = Math.min(ctx.measureText(label).width, textBudget);
+  const pillWidth = Math.min(maxWidth, textWidth + padX * 2);
+  return { label, fittedSize, pillWidth };
+}
+
 function drawBadgePill(
   ctx,
   text,
@@ -585,7 +621,9 @@ function drawBadgePill(
     bg,
     color,
     border = null,
+    borderWidth = 2,
     fontSize = 22,
+    minFontSize = 14,
     weight = 800,
     padX = 24,
     height = 46,
@@ -593,19 +631,17 @@ function drawBadgePill(
     align = 'center',
   }
 ) {
-  const label = String(text ?? '').trim();
-  if (!label) return { width: 0, height: 0 };
+  const cleanLabel = String(text ?? '').trim();
+  if (!cleanLabel) return { width: 0, height: 0 };
 
   ctx.save();
-  const fittedSize = fitTextSize(ctx, label, {
+  const { label, fittedSize, pillWidth } = measureBadgePill(ctx, cleanLabel, {
+    fontSize,
+    minFontSize,
     weight,
-    startSize: fontSize,
-    minSize: 14,
-    maxWidth: maxWidth - padX * 2,
+    padX,
+    maxWidth,
   });
-  ctx.font = `${weight} ${fittedSize}px ${FONT_STACK}`;
-  const textWidth = Math.min(ctx.measureText(label).width, maxWidth - padX * 2);
-  const pillWidth = Math.min(maxWidth, textWidth + padX * 2);
 
   let leftX = centerX - pillWidth / 2;
   if (align === 'left') leftX = centerX;
@@ -615,16 +651,48 @@ function drawBadgePill(
   fillRoundedRect(ctx, leftX, topY, pillWidth, height, height / 2, {
     fill: bg,
     stroke: border,
-    lineWidth: border ? 2 : 0,
+    lineWidth: border ? borderWidth : 0,
   });
 
   ctx.fillStyle = color;
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
+  ctx.font = `${weight} ${fittedSize}px ${FONT_STACK}`;
   ctx.fillText(label, leftX + pillWidth / 2, centerY + 1, pillWidth - padX * 1.4);
   ctx.restore();
 
   return { width: pillWidth, height };
+}
+
+function drawPurchaseLimitPill(
+  ctx,
+  label,
+  x,
+  centerY,
+  palette,
+  {
+    fontSize = 14,
+    minFontSize = 10,
+    height = 24,
+    padX = 10,
+    maxWidth = 300,
+    align = 'left',
+  } = {}
+) {
+  if (!label) return { width: 0, height: 0 };
+  return drawBadgePill(ctx, label, x, centerY, {
+    bg: palette.warnSoft,
+    color: palette.warn,
+    border: palette.warn,
+    borderWidth: 1.5,
+    fontSize,
+    minFontSize,
+    weight: 700,
+    padX,
+    height,
+    maxWidth,
+    align,
+  });
 }
 
 function drawContainImage(ctx, img, x, y, w, h, padding = 16) {
@@ -890,7 +958,15 @@ export function computeProductCardRects(
 function drawHeroProduct(ctx, rect, item, image, palette) {
   const { x, y, w, h } = rect;
   const isCompact = h < 740;
-  const stageRatio = isCompact ? 0.47 : 0.53;
+  const hasLimit = Boolean(item.purchaseLimitLabel);
+  const hasSavings = item.savingsAmount > 0;
+  const stageRatio = isCompact
+    ? hasLimit && (hasSavings || item.originalPrice > item.price)
+      ? 0.42
+      : hasLimit
+        ? 0.44
+        : 0.47
+    : 0.53;
   const stageH = Math.round(h * stageRatio);
   const stagePad = 24;
   const stageX = x + stagePad;
@@ -952,7 +1028,7 @@ function drawHeroProduct(ctx, rect, item, image, palette) {
   }
 
   // Details zone
-  const infoY = stageY + stageInnerH + (isCompact ? 16 : 22);
+  const infoY = stageY + stageInnerH + (isCompact ? 14 : 22);
   const infoH = y + h - infoY - 16;
   const centerX = x + w / 2;
   let cursorY = infoY + 4;
@@ -970,13 +1046,13 @@ function drawHeroProduct(ctx, rect, item, image, palette) {
       padX: 20,
       maxWidth: w - 64,
     });
-    cursorY += isCompact ? 44 : 50;
+    cursorY += isCompact ? 42 : 50;
   }
 
   const nameLayout = fitWrappedText(ctx, item.name, {
     weight: 800,
-    startSize: infoH > 350 ? 50 : isCompact ? 40 : 44,
-    minSize: 28,
+    startSize: infoH > 350 ? 50 : isCompact ? (hasLimit ? 38 : 40) : 44,
+    minSize: isCompact ? 26 : 28,
     maxWidth: w - 72,
     maxLines: 2,
   });
@@ -995,7 +1071,7 @@ function drawHeroProduct(ctx, rect, item, image, palette) {
   }
   ctx.restore();
 
-  cursorY += nameLayout.lines.length * lineH + (isCompact ? 14 : 20);
+  cursorY += nameLayout.lines.length * lineH + (isCompact ? 12 : 20);
 
   if (item.originalPrice > item.price) {
     const origText = formatRupiah(item.originalPrice);
@@ -1004,20 +1080,20 @@ function drawHeroProduct(ctx, rect, item, image, palette) {
       color: palette.text3,
       align: 'center',
     });
-    cursorY += isCompact ? 34 : 40;
+    cursorY += isCompact ? 32 : 40;
   }
 
   // Big primary price pill
   const priceText = formatRupiah(item.price);
   const unitLabel = item.unit ? ` / ${item.unit}` : '';
-  const priceSize = infoH > 350 ? 64 : isCompact ? 50 : 56;
+  const priceSize = infoH > 350 ? 64 : isCompact ? (hasLimit ? 46 : 50) : 56;
   ctx.save();
   ctx.font = `800 ${priceSize}px ${FONT_STACK}`;
   const priceWidth = ctx.measureText(priceText).width;
   ctx.font = `700 26px ${FONT_STACK}`;
   const unitWidth = unitLabel ? ctx.measureText(unitLabel).width : 0;
   const pillW = Math.min(w - 64, priceWidth + unitWidth + 68);
-  const pillH = priceSize + (isCompact ? 24 : 30);
+  const pillH = priceSize + (isCompact ? 22 : 30);
   const pillX = centerX - pillW / 2;
   const pillY = cursorY;
 
@@ -1044,17 +1120,115 @@ function drawHeroProduct(ctx, rect, item, image, palette) {
 
   cursorY += pillH + 12;
 
-  if (item.savingsAmount > 0 && cursorY + 34 <= y + h) {
-    drawBadgePill(ctx, `Hemat ${formatRupiah(item.savingsAmount)}`, centerX, cursorY + 18, {
-      bg: palette.okSoft,
-      color: palette.ok,
-      border: palette.ok,
-      fontSize: 20,
-      weight: 800,
-      height: 36,
-      padX: 20,
-      maxWidth: w - 80,
-    });
+  if ((hasSavings || hasLimit) && cursorY + 34 <= y + h) {
+    const savingsText = hasSavings
+      ? `Hemat ${formatRupiah(item.savingsAmount)}`
+      : '';
+    if (hasSavings && hasLimit) {
+      ctx.save();
+      const sW = measureBadgePill(ctx, savingsText, {
+        fontSize: 20,
+        minFontSize: 13,
+        weight: 800,
+        padX: 20,
+        maxWidth: w - 80,
+      }).pillWidth;
+      const lW = measureBadgePill(ctx, item.purchaseLimitLabel, {
+        fontSize: 20,
+        minFontSize: 13,
+        weight: 700,
+        padX: 20,
+        maxWidth: w - 80,
+      }).pillWidth;
+      ctx.restore();
+
+      const badgeGap = 14;
+      if (sW + badgeGap + lW <= w - 64) {
+        const startX = centerX - (sW + badgeGap + lW) / 2;
+        drawBadgePill(ctx, savingsText, startX, cursorY + 18, {
+          bg: palette.okSoft,
+          color: palette.ok,
+          border: palette.ok,
+          fontSize: 20,
+          minFontSize: 13,
+          weight: 800,
+          height: 36,
+          padX: 20,
+          maxWidth: sW + 4,
+          align: 'left',
+        });
+        drawPurchaseLimitPill(
+          ctx,
+          item.purchaseLimitLabel,
+          startX + sW + badgeGap,
+          cursorY + 18,
+          palette,
+          {
+            fontSize: 20,
+            minFontSize: 13,
+            height: 36,
+            padX: 20,
+            maxWidth: lW + 4,
+            align: 'left',
+          }
+        );
+      } else {
+        drawBadgePill(ctx, savingsText, centerX, cursorY + 18, {
+          bg: palette.okSoft,
+          color: palette.ok,
+          border: palette.ok,
+          fontSize: 20,
+          weight: 800,
+          height: 36,
+          padX: 20,
+          maxWidth: w - 80,
+        });
+        if (cursorY + 46 + 34 <= y + h) {
+          drawPurchaseLimitPill(
+            ctx,
+            item.purchaseLimitLabel,
+            centerX,
+            cursorY + 62,
+            palette,
+            {
+              fontSize: 20,
+              minFontSize: 13,
+              height: 36,
+              padX: 20,
+              maxWidth: w - 80,
+              align: 'center',
+            }
+          );
+        }
+      }
+    } else if (hasSavings) {
+      drawBadgePill(ctx, savingsText, centerX, cursorY + 18, {
+        bg: palette.okSoft,
+        color: palette.ok,
+        border: palette.ok,
+        fontSize: 20,
+        weight: 800,
+        height: 36,
+        padX: 20,
+        maxWidth: w - 80,
+      });
+    } else {
+      drawPurchaseLimitPill(
+        ctx,
+        item.purchaseLimitLabel,
+        centerX,
+        cursorY + 18,
+        palette,
+        {
+          fontSize: 20,
+          minFontSize: 13,
+          height: 36,
+          padX: 20,
+          maxWidth: w - 80,
+          align: 'center',
+        }
+      );
+    }
   }
 }
 
@@ -1112,24 +1286,26 @@ function drawGridProductCard(ctx, rect, item, image, palette, styleId) {
 
     const textX = imgX + imgW + 24;
     const textW = x + w - textX - 24;
-    let curY = y + 30;
+    const hasLimit = Boolean(item.purchaseLimitLabel);
+    const isCompactHoriz = h < 310;
+    let curY = y + (isCompactHoriz ? 18 : 30);
 
     if (item.unit || item.categoryName) {
       const tag = [item.categoryName, item.unit].filter(Boolean).join(' · ');
       ctx.save();
-      ctx.font = `700 20px ${FONT_STACK}`;
+      ctx.font = `700 ${isCompactHoriz ? 17 : 20}px ${FONT_STACK}`;
       ctx.fillStyle = palette.text3;
       ctx.textAlign = 'left';
       ctx.textBaseline = 'top';
       ctx.fillText(tag, textX, curY, textW);
       ctx.restore();
-      curY += 30;
+      curY += isCompactHoriz ? 22 : 30;
     }
 
     const nameLayout = fitWrappedText(ctx, item.name, {
       weight: 800,
-      startSize: 34,
-      minSize: 22,
+      startSize: isCompactHoriz ? (hasLimit ? 24 : 28) : 34,
+      minSize: isCompactHoriz ? 18 : 22,
       maxWidth: textW,
       maxLines: 2,
     });
@@ -1138,26 +1314,52 @@ function drawGridProductCard(ctx, rect, item, image, palette, styleId) {
     ctx.textAlign = 'left';
     ctx.textBaseline = 'top';
     ctx.font = `800 ${nameLayout.fontSize}px ${FONT_STACK}`;
-    const lineH = Math.round(nameLayout.fontSize * 1.16);
+    const lineH = Math.round(nameLayout.fontSize * (isCompactHoriz ? 1.13 : 1.16));
     for (let i = 0; i < nameLayout.lines.length; i += 1) {
       ctx.fillText(nameLayout.lines[i], textX, curY + i * lineH, textW);
     }
     ctx.restore();
-    curY += nameLayout.lines.length * lineH + 14;
+    curY += nameLayout.lines.length * lineH + (isCompactHoriz ? 8 : 14);
+
+    if (hasLimit) {
+      const limitH = isCompactHoriz ? 24 : 30;
+      drawPurchaseLimitPill(
+        ctx,
+        item.purchaseLimitLabel,
+        textX,
+        curY + limitH / 2,
+        palette,
+        {
+          fontSize: isCompactHoriz ? 13 : 15,
+          minFontSize: 10,
+          height: limitH,
+          padX: isCompactHoriz ? 10 : 14,
+          maxWidth: textW,
+          align: 'left',
+        }
+      );
+      curY += limitH + (isCompactHoriz ? 8 : 12);
+    }
 
     if (item.originalPrice > item.price) {
-      drawStrikethroughText(ctx, formatRupiah(item.originalPrice), textX, curY + 12, {
-        font: `700 24px ${FONT_STACK}`,
-        color: palette.text3,
-        align: 'left',
-      });
-      curY += 32;
+      drawStrikethroughText(
+        ctx,
+        formatRupiah(item.originalPrice),
+        textX,
+        curY + (isCompactHoriz ? 10 : 12),
+        {
+          font: `700 ${isCompactHoriz ? 20 : 24}px ${FONT_STACK}`,
+          color: palette.text3,
+          align: 'left',
+        }
+      );
+      curY += isCompactHoriz ? 25 : 32;
     }
 
     const priceSize = fitTextSize(ctx, formatRupiah(item.price), {
       weight: 800,
-      startSize: 44,
-      minSize: 26,
+      startSize: isCompactHoriz ? 34 : 44,
+      minSize: isCompactHoriz ? 22 : 26,
       maxWidth: textW,
     });
     ctx.save();
@@ -1173,18 +1375,34 @@ function drawGridProductCard(ctx, rect, item, image, palette, styleId) {
       ctx.fillStyle = palette.text2;
       ctx.textAlign = 'left';
       ctx.textBaseline = 'top';
-      ctx.font = `600 22px ${FONT_STACK}`;
-      ctx.fillText(`per ${item.unit}`, textX, curY + priceSize + 8, textW);
+      ctx.font = `600 ${isCompactHoriz ? 18 : 22}px ${FONT_STACK}`;
+      ctx.fillText(
+        `per ${item.unit}`,
+        textX,
+        curY + priceSize + (isCompactHoriz ? 5 : 8),
+        textW
+      );
       ctx.restore();
     }
     return;
   }
 
   // Vertical card
+  const hasLimit = Boolean(item.purchaseLimitLabel);
   const isCompactCard = h < 360;
   const isTightCard = h < 340;
-  const pad = isTightCard ? 12 : 16;
-  const imgRatio = isTightCard ? 0.42 : isCompactCard ? 0.46 : 0.53;
+  const pad = isTightCard ? (hasLimit ? 10 : 12) : 16;
+  const imgRatio = hasLimit
+    ? isTightCard
+      ? 0.36
+      : isCompactCard
+        ? 0.4
+        : 0.47
+    : isTightCard
+      ? 0.42
+      : isCompactCard
+        ? 0.46
+        : 0.53;
   const imgH = Math.round(h * imgRatio);
   const imgX = x + pad;
   const imgY = y + pad;
@@ -1224,12 +1442,27 @@ function drawGridProductCard(ctx, rect, item, image, palette, styleId) {
 
   const infoW = w - (isTightCard ? 28 : 40);
   const centerX = x + w / 2;
-  const curY = imgY + imgInnerH + (isTightCard ? 10 : 14);
+  const curY = imgY + imgInnerH + (isTightCard ? (hasLimit ? 8 : 10) : 14);
 
   const nameLayout = fitWrappedText(ctx, item.name, {
     weight: 800,
-    startSize: h > 420 ? 30 : isTightCard ? 21 : isCompactCard ? 24 : 26,
-    minSize: isTightCard ? 16 : 18,
+    startSize:
+      h > 420
+        ? hasLimit
+          ? 28
+          : 30
+        : isTightCard
+          ? hasLimit
+            ? 19
+            : 21
+          : isCompactCard
+            ? hasLimit
+              ? 22
+              : 24
+            : hasLimit
+              ? 24
+              : 26,
+    minSize: isTightCard ? 15 : 18,
     maxWidth: infoW,
     maxLines: 2,
   });
@@ -1238,32 +1471,72 @@ function drawGridProductCard(ctx, rect, item, image, palette, styleId) {
   ctx.textAlign = 'center';
   ctx.textBaseline = 'top';
   ctx.font = `800 ${nameLayout.fontSize}px ${FONT_STACK}`;
-  const lineH = Math.round(nameLayout.fontSize * 1.14);
+  const lineH = Math.round(nameLayout.fontSize * (hasLimit && isTightCard ? 1.1 : 1.14));
   for (let i = 0; i < nameLayout.lines.length; i += 1) {
     ctx.fillText(nameLayout.lines[i], centerX, curY + i * lineH, infoW);
   }
   ctx.restore();
 
-  const priceBlockBottom = y + h - (isTightCard ? 12 : 18);
+  const priceBlockBottom = y + h - (isTightCard ? (hasLimit ? 10 : 12) : 18);
   const priceText = formatRupiah(item.price);
   const priceSize = fitTextSize(ctx, priceText, {
     weight: 800,
-    startSize: h > 420 ? 38 : isTightCard ? 28 : isCompactCard ? 32 : 34,
-    minSize: isTightCard ? 20 : 22,
+    startSize:
+      h > 420
+        ? hasLimit
+          ? 36
+          : 38
+        : isTightCard
+          ? hasLimit
+            ? 26
+            : 28
+          : isCompactCard
+            ? 32
+            : 34,
+    minSize: isTightCard ? 18 : 22,
     maxWidth: infoW,
   });
-  const unitGap = item.unit ? (isTightCard ? 20 : 24) : 0;
+  const unitGap = item.unit ? (isTightCard ? (hasLimit ? 18 : 20) : 24) : 0;
   const priceY = priceBlockBottom - priceSize - unitGap;
 
+  let priceBlockTop = priceY;
   if (item.originalPrice > item.price) {
+    const origFontSize = isTightCard ? (hasLimit ? 15 : 16) : isCompactCard ? 18 : 20;
+    const origCenterY = priceY - (isTightCard ? 12 : 14);
     drawStrikethroughText(
       ctx,
       formatRupiah(item.originalPrice),
       centerX,
-      priceY - (isTightCard ? 13 : 14),
+      origCenterY,
       {
-        font: `700 ${isTightCard ? 16 : isCompactCard ? 18 : 20}px ${FONT_STACK}`,
+        font: `700 ${origFontSize}px ${FONT_STACK}`,
         color: palette.text3,
+        align: 'center',
+      }
+    );
+    priceBlockTop = origCenterY - origFontSize / 2 - 2;
+  }
+
+  if (hasLimit) {
+    const nameBottom =
+      curY + (nameLayout.lines.length - 1) * lineH + nameLayout.fontSize;
+    const pillH = isTightCard ? 22 : h > 420 ? 30 : 25;
+    const pillCenterY = Math.min(
+      nameBottom + (isTightCard ? 6 : 10) + pillH / 2,
+      (nameBottom + priceBlockTop) / 2
+    );
+    drawPurchaseLimitPill(
+      ctx,
+      item.purchaseLimitLabel,
+      centerX,
+      pillCenterY,
+      palette,
+      {
+        fontSize: isTightCard ? 12 : h > 420 ? 15 : 13,
+        minFontSize: 10,
+        height: pillH,
+        padX: isTightCard ? 10 : 14,
+        maxWidth: infoW,
         align: 'center',
       }
     );
@@ -1288,6 +1561,7 @@ function drawBrochureProductCard(ctx, rect, item, image, palette, styleId) {
   const { x, y, w, h, variant } = rect;
   const isWide = variant === 'brochure-wide' || w > 700;
   const isUltraCompact = h < 120;
+  const hasLimit = Boolean(item.purchaseLimitLabel);
   const radius = isUltraCompact ? 16 : 20;
 
   fillRoundedRect(ctx, x, y, w, h, radius, {
@@ -1301,7 +1575,15 @@ function drawBrochureProductCard(ctx, rect, item, image, palette, styleId) {
     lineWidth: 2,
   });
 
-  const pad = isUltraCompact ? 9 : h < 150 ? 12 : 16;
+  const pad = isUltraCompact
+    ? hasLimit
+      ? 7
+      : 9
+    : h < 150
+      ? hasLimit
+        ? 10
+        : 12
+      : 16;
   const maxThumbByW = Math.round(w * (isWide ? 0.22 : 0.32));
   const thumbSize = Math.max(48, Math.min(maxThumbByW, Math.round(h - pad * 2)));
   const imgX = x + pad;
@@ -1341,7 +1623,9 @@ function drawBrochureProductCard(ctx, rect, item, image, palette, styleId) {
   const textW = Math.max(80, textRight - textX);
   let topY = y + pad;
 
-  if (!isUltraCompact && (h >= 165 || (isWide && h >= 145))) {
+  const showMetaLine =
+    !isUltraCompact && (hasLimit ? h >= 175 : h >= 165 || (isWide && h >= 145));
+  if (showMetaLine) {
     const metaLabel =
       item.stockStatus === 'pre-order'
         ? 'PRE-ORDER'
@@ -1360,24 +1644,55 @@ function drawBrochureProductCard(ctx, rect, item, image, palette, styleId) {
     }
   }
 
-  const nameLayout = fitWrappedText(ctx, item.name, {
+  let nameLayout = fitWrappedText(ctx, item.name, {
     weight: 800,
-    startSize: isUltraCompact ? 19 : h >= 180 ? 26 : h >= 145 ? 23 : 21,
-    minSize: isUltraCompact ? 15 : 17,
+    startSize: isUltraCompact
+      ? hasLimit
+        ? 17
+        : 19
+      : h >= 180
+        ? hasLimit
+          ? 23
+          : 26
+        : h >= 145
+          ? hasLimit
+            ? 20
+            : 23
+          : hasLimit
+            ? 17
+            : 21,
+    minSize: isUltraCompact ? (hasLimit ? 13 : 15) : hasLimit ? 14 : 17,
     maxWidth: textW,
     maxLines: 2,
   });
+  if (
+    isUltraCompact &&
+    hasLimit &&
+    nameLayout.lines.length >= 2 &&
+    nameLayout.fontSize > 14 &&
+    h < 105
+  ) {
+    nameLayout = fitWrappedText(ctx, item.name, {
+      weight: 800,
+      startSize: 14,
+      minSize: 13,
+      maxWidth: textW,
+      maxLines: 2,
+    });
+  }
 
   ctx.save();
   ctx.fillStyle = palette.text;
   ctx.textAlign = 'left';
   ctx.textBaseline = 'top';
   ctx.font = `800 ${nameLayout.fontSize}px ${FONT_STACK}`;
-  const lineH = Math.round(nameLayout.fontSize * 1.12);
+  const lineH = Math.round(nameLayout.fontSize * (hasLimit ? 1.08 : 1.12));
   for (let i = 0; i < nameLayout.lines.length; i += 1) {
     ctx.fillText(nameLayout.lines[i], textX, topY + i * lineH, textW);
   }
   ctx.restore();
+  const nameBottom =
+    topY + (nameLayout.lines.length - 1) * lineH + nameLayout.fontSize;
 
   const priceText = formatRupiah(item.price);
   const unitText = item.unit ? ` / ${item.unit}` : '';
@@ -1412,11 +1727,35 @@ function drawBrochureProductCard(ctx, rect, item, image, palette, styleId) {
     const availPriceRowW = Math.max(60, textW - (pillW > 0 ? pillW + 8 : 0));
     const priceSize = fitTextSize(ctx, priceText, {
       weight: 800,
-      startSize: 23,
-      minSize: 18,
+      startSize: hasLimit ? 20 : 23,
+      minSize: hasLimit ? 16 : 18,
       maxWidth: availPriceRowW,
     });
     const priceCenterY = rowBottomY - priceSize / 2 - 1;
+    const priceTop = priceCenterY - priceSize / 2;
+
+    if (hasLimit) {
+      const limitPillH = 18;
+      const limitCenterY = Math.min(
+        nameBottom + 3 + limitPillH / 2,
+        (nameBottom + priceTop) / 2
+      );
+      drawPurchaseLimitPill(
+        ctx,
+        item.purchaseLimitLabel,
+        textX,
+        limitCenterY,
+        palette,
+        {
+          fontSize: 11,
+          minFontSize: 9,
+          height: limitPillH,
+          padX: 7,
+          maxWidth: textW,
+          align: 'left',
+        }
+      );
+    }
 
     ctx.save();
     ctx.font = `800 ${priceSize}px ${FONT_STACK}`;
@@ -1455,8 +1794,8 @@ function drawBrochureProductCard(ctx, rect, item, image, palette, styleId) {
   const bottomY = y + h - pad;
   const priceSize = fitTextSize(ctx, priceText, {
     weight: 800,
-    startSize: h >= 180 ? 34 : h >= 145 ? 29 : 25,
-    minSize: 20,
+    startSize: h >= 180 ? (hasLimit ? 31 : 34) : h >= 145 ? (hasLimit ? 26 : 29) : hasLimit ? 22 : 25,
+    minSize: hasLimit ? 18 : 20,
     maxWidth: textW * 0.72,
   });
   const priceTopY = bottomY - priceSize;
@@ -1484,13 +1823,39 @@ function drawBrochureProductCard(ctx, rect, item, image, palette, styleId) {
     pillW = pillRes.width;
   }
 
+  let priceBlockTop = priceTopY;
   if (origText) {
-    const origFontSize = h >= 170 ? 18 : 16;
-    drawStrikethroughText(ctx, origText, textX, priceTopY - 12, {
+    const origFontSize = h >= 170 ? 18 : hasLimit ? 14 : 16;
+    const origCenterY = priceTopY - (h >= 170 ? 12 : hasLimit ? 10 : 12);
+    drawStrikethroughText(ctx, origText, textX, origCenterY, {
       font: `700 ${origFontSize}px ${FONT_STACK}`,
       color: palette.text3,
       align: 'left',
     });
+    priceBlockTop = origCenterY - origFontSize / 2 - 2;
+  }
+
+  if (hasLimit) {
+    const limitPillH = h >= 170 ? 24 : 19;
+    const limitCenterY = Math.min(
+      nameBottom + (h >= 170 ? 6 : 3) + limitPillH / 2,
+      (nameBottom + priceBlockTop) / 2
+    );
+    drawPurchaseLimitPill(
+      ctx,
+      item.purchaseLimitLabel,
+      textX,
+      limitCenterY,
+      palette,
+      {
+        fontSize: h >= 170 ? 13 : 11,
+        minFontSize: 9,
+        height: limitPillH,
+        padX: h >= 170 ? 10 : 8,
+        maxWidth: textW,
+        align: 'left',
+      }
+    );
   }
 
   const availPriceW = Math.max(80, textW - (pillW > 0 ? pillW + 10 : 0));
