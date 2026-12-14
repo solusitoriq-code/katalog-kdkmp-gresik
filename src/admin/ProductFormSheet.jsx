@@ -17,6 +17,11 @@ import { driveImageUrl, isGoogleDriveImageUrl } from '../lib/image';
 import { computeMarginPercent } from '../lib/inventory';
 import { BarcodeScannerModal } from './BarcodeScannerModal';
 import { getInitialUnitState, resolveUnitNames } from './adminProductUtils';
+import {
+  PURCHASE_LIMIT_IDENTITY_OPTIONS,
+  PURCHASE_LIMIT_PERIOD_OPTIONS,
+  normalizePurchaseLimitConfig,
+} from '../lib/purchaseLimit';
 
 const STANDARD_UNITS = PRODUCT_UNITS.filter((u) => u !== 'lainnya');
 
@@ -109,6 +114,19 @@ export function ProductFormSheet({
   );
   const [isFeatured, setIsFeatured] = useState(() =>
     Boolean(initialProduct?.is_featured)
+  );
+  const initialPurchaseLimit = normalizePurchaseLimitConfig(initialProduct);
+  const [purchaseLimitEnabled, setPurchaseLimitEnabled] = useState(
+    () => initialPurchaseLimit.enabled
+  );
+  const [purchaseLimitIdentity, setPurchaseLimitIdentity] = useState(
+    () => initialPurchaseLimit.identity
+  );
+  const [purchaseLimitMaxQtyInput, setPurchaseLimitMaxQtyInput] = useState(() =>
+    formatDigitsInput(initialPurchaseLimit.maxQty)
+  );
+  const [purchaseLimitPeriod, setPurchaseLimitPeriod] = useState(
+    () => initialPurchaseLimit.period
   );
   const [description, setDescription] = useState(
     () => initialProduct?.description ?? ''
@@ -252,6 +270,16 @@ export function ProductFormSheet({
       nextErrors.min_stock = 'Stok minimum minimal 0.';
     }
 
+    const parsedPurchaseLimitMaxQty = purchaseLimitEnabled
+      ? parseFormattedInt(purchaseLimitMaxQtyInput)
+      : 1;
+    if (
+      purchaseLimitEnabled &&
+      (parsedPurchaseLimitMaxQty === null || parsedPurchaseLimitMaxQty < 1)
+    ) {
+      nextErrors.purchase_limit_max_qty = 'Maksimal pembelian minimal 1.';
+    }
+
     const resolvedUnit =
       unitSelect === 'lainnya'
         ? customUnit.trim() || 'lainnya'
@@ -266,12 +294,21 @@ export function ProductFormSheet({
     setIsSubmitting(true);
 
     try {
+      const purchaseLimitFields = {
+        purchase_limit_enabled: purchaseLimitEnabled,
+        purchase_limit_identity: purchaseLimitIdentity,
+        purchase_limit_max_qty: purchaseLimitEnabled
+          ? parsedPurchaseLimitMaxQty ?? 1
+          : 1,
+        purchase_limit_period: purchaseLimitPeriod,
+      };
       const payload = isLockedMaster
         ? {
             stock_status: stockStatus,
             track_stock: trackStock,
             min_stock: parsedMinStock ?? 0,
             is_featured: isFeatured,
+            ...purchaseLimitFields,
           }
         : {
             village_id: villageId,
@@ -286,6 +323,7 @@ export function ProductFormSheet({
             track_stock: trackStock,
             min_stock: parsedMinStock ?? 0,
             is_featured: isFeatured,
+            ...purchaseLimitFields,
             description: description.trim() || null,
             image_url: imageUrl.trim() ? driveImageUrl(imageUrl.trim()) : null,
           };
@@ -685,6 +723,64 @@ export function ProductFormSheet({
                       </div>
                     </div>
                   )}
+              </div>
+            )}
+          </div>
+
+          <div className="space-y-3 rounded-lg border border-border bg-surface px-3.5 py-2.5">
+            <div className="flex items-center justify-between gap-3">
+              <span className="text-sm font-medium text-text">
+                Batasi Pembelian per Pembeli
+              </span>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={purchaseLimitEnabled}
+                aria-label="Batasi Pembelian per Pembeli"
+                onClick={() => setPurchaseLimitEnabled((prev) => !prev)}
+                className={`inline-flex min-h-11 min-w-16 items-center justify-center rounded-lg border px-3 py-1.5 text-xs font-semibold transition-colors cursor-pointer ${purchaseLimitEnabled
+                  ? 'border-primary-700 bg-primary-700 text-white'
+                  : 'border-border bg-surface-3 text-text-2'
+                  }`}
+              >
+                {purchaseLimitEnabled ? 'Aktif' : 'Nonaktif'}
+              </button>
+            </div>
+
+            {purchaseLimitEnabled && (
+              <div className="grid grid-cols-1 gap-3 border-t border-border pt-3 md:grid-cols-3">
+                <Select
+                  label="Basis Identitas"
+                  value={purchaseLimitIdentity}
+                  onChange={(e) => setPurchaseLimitIdentity(e.target.value)}
+                  options={PURCHASE_LIMIT_IDENTITY_OPTIONS}
+                />
+
+                <Input
+                  label="Maksimal Jumlah"
+                  type="text"
+                  inputMode="numeric"
+                  value={purchaseLimitMaxQtyInput}
+                  onChange={(e) => {
+                    setPurchaseLimitMaxQtyInput(formatDigitsInput(e.target.value));
+                    if (errors.purchase_limit_max_qty) {
+                      setErrors((prev) => ({
+                        ...prev,
+                        purchase_limit_max_qty: '',
+                      }));
+                    }
+                  }}
+                  error={errors.purchase_limit_max_qty}
+                  placeholder="1"
+                  className="tabular-nums text-right"
+                />
+
+                <Select
+                  label="Periode Reset"
+                  value={purchaseLimitPeriod}
+                  onChange={(e) => setPurchaseLimitPeriod(e.target.value)}
+                  options={PURCHASE_LIMIT_PERIOD_OPTIONS}
+                />
               </div>
             )}
           </div>

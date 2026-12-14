@@ -1,4 +1,9 @@
 import { getAvailableStockLimit } from '../../lib/inventory';
+import {
+  formatPurchaseLimitLabel,
+  getPurchaseLimitPerOrderMax,
+  normalizePurchaseLimitConfig,
+} from '../../lib/purchaseLimit';
 import { normalize } from '../../lib/search';
 
 export const PRODUCT_STATUS_MAP = {
@@ -51,6 +56,10 @@ export function getProductDisplayState(product, rawQty = 0) {
   const stockKey = resolveStockStatus(product.stock_status);
   const status = PRODUCT_STATUS_MAP[stockKey] || PRODUCT_STATUS_MAP.ready;
   const maxStockLimit = getAvailableStockLimit(product);
+  const purchaseLimit = normalizePurchaseLimitConfig(product);
+  const purchaseLimitLabel = formatPurchaseLimitLabel(product);
+  const purchaseLimitMaxQty = getPurchaseLimitPerOrderMax(product);
+  const maxOrderQty = Math.min(maxStockLimit, purchaseLimitMaxQty);
   const soldOut = stockKey === 'habis' || maxStockLimit <= 0;
 
   const discountPercent = calculateDiscountPercent(price, originalPrice);
@@ -64,6 +73,9 @@ export function getProductDisplayState(product, rawQty = 0) {
     stockKey !== 'pre-order' &&
     Number.isFinite(maxStockLimit);
   const atStockLimit = Number.isFinite(maxStockLimit) && qty >= maxStockLimit;
+  const atPurchaseLimit =
+    Number.isFinite(purchaseLimitMaxQty) && qty >= purchaseLimitMaxQty;
+  const atOrderLimit = Number.isFinite(maxOrderQty) && qty >= maxOrderQty;
 
   return {
     name,
@@ -75,12 +87,18 @@ export function getProductDisplayState(product, rawQty = 0) {
     stockKey,
     status,
     maxStockLimit,
+    purchaseLimit,
+    purchaseLimitLabel,
+    purchaseLimitMaxQty,
+    maxOrderQty,
     soldOut,
     discountPercent,
     hasDiscount,
     qty,
     hasTrackedStock,
     atStockLimit,
+    atPurchaseLimit,
+    atOrderLimit,
   };
 }
 

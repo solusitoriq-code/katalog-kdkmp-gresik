@@ -6,7 +6,7 @@ import {
   useMemo,
   useCallback,
 } from 'react';
-import { getAvailableStockLimit } from '../../lib/inventory';
+import { getMaxOrderableQty } from '../../lib/purchaseLimit';
 import { resolveStockStatus } from '../catalog/productUtils';
 import {
   readCartFromStorage,
@@ -144,7 +144,7 @@ export function CartProvider({ villageId: propVillageId, products, children }) {
     (productOrId) => {
       const target = resolveCatalogProduct(productOrId);
       if (!target) return Infinity;
-      return getAvailableStockLimit(target);
+      return getMaxOrderableQty(target);
     },
     [resolveCatalogProduct]
   );
@@ -167,7 +167,7 @@ export function CartProvider({ villageId: propVillageId, products, children }) {
       if (!targetProduct) return false;
 
       const stockKey = resolveStockStatus(targetProduct.stock_status);
-      const maxLimit = getAvailableStockLimit(targetProduct);
+      const maxLimit = getMaxOrderableQty(targetProduct);
       if (stockKey === 'habis' || maxLimit <= 0) return false;
 
       const pid = String(
@@ -249,7 +249,7 @@ export function CartProvider({ villageId: propVillageId, products, children }) {
       }
 
       const maxLimit = catalogProduct
-        ? getAvailableStockLimit(catalogProduct)
+        ? getMaxOrderableQty(catalogProduct)
         : Infinity;
       if (maxLimit <= 0) return false;
 
@@ -300,7 +300,7 @@ export function CartProvider({ villageId: propVillageId, products, children }) {
 
       const catalogProduct = resolveCatalogProduct(pid);
       const maxLimit = catalogProduct
-        ? getAvailableStockLimit(catalogProduct)
+        ? getMaxOrderableQty(catalogProduct)
         : Infinity;
 
       const parsedQty = Math.floor(Number(nextQty ?? 0));
@@ -363,9 +363,15 @@ export function CartProvider({ villageId: propVillageId, products, children }) {
     [items]
   );
 
+  const catalogProducts = useMemo(
+    () => (Array.isArray(products) ? products : []),
+    [products]
+  );
+
   const value = useMemo(
     () => ({
       villageId: activeVillageId,
+      catalogProducts,
       items,
       totalItems,
       totalPrice,
@@ -383,6 +389,7 @@ export function CartProvider({ villageId: propVillageId, products, children }) {
     }),
     [
       activeVillageId,
+      catalogProducts,
       items,
       totalItems,
       totalPrice,

@@ -13,6 +13,7 @@ import {
   Truck,
   BarChart3,
   ImagePlus,
+  Users,
 } from 'lucide-react';
 import { Badge, Button, Sheet } from '../components/ui';
 import { useAuth } from './AuthContext';
@@ -20,6 +21,7 @@ import { ChangePasswordModal } from './ChangePasswordModal';
 
 const OVERVIEW_ITEM = { to: '/admin', label: 'Ringkasan', mobileLabel: 'Ringkasan', icon: LayoutDashboard, end: true };
 const ORDERS_ITEM = { to: '/admin/transaksi', label: 'Transaksi', mobileLabel: 'Transaksi', icon: ReceiptText, end: false };
+const CUSTOMERS_ITEM = { to: '/admin/pelanggan', label: 'Pelanggan', icon: Users, end: false };
 const PRODUCTS_ITEM = { to: '/admin/produk', label: 'Produk', mobileLabel: 'Produk', icon: Package, end: false };
 const PURCHASES_ITEM = { to: '/admin/pembelian', label: 'Catatan PO', mobileLabel: 'Catatan PO', icon: Truck, end: false };
 const REPORTS_ITEM = { to: '/admin/laporan', label: 'Laporan', mobileLabel: 'Laporan', icon: BarChart3, end: false };
@@ -59,6 +61,7 @@ export function AdminLayout({ children, initialPasswordModalOpen = false }) {
         sidebarItems: [
           OVERVIEW_ITEM,
           ORDERS_ITEM,
+          CUSTOMERS_ITEM,
           PRODUCTS_ITEM,
           PURCHASES_ITEM,
           REPORTS_ITEM,
@@ -73,13 +76,14 @@ export function AdminLayout({ children, initialPasswordModalOpen = false }) {
           PRODUCTS_ITEM,
           CATEGORIES_ITEM,
         ],
-        mobileMoreItems: [PURCHASES_ITEM, REPORTS_ITEM, PROMO_ITEM, SATUAN_NAV_ITEM, WILAYAH_NAV_ITEM],
+        mobileMoreItems: [CUSTOMERS_ITEM, PURCHASES_ITEM, REPORTS_ITEM, PROMO_ITEM, SATUAN_NAV_ITEM, WILAYAH_NAV_ITEM],
       };
     }
     return {
       sidebarItems: [
         OVERVIEW_ITEM,
         ORDERS_ITEM,
+        CUSTOMERS_ITEM,
         PRODUCTS_ITEM,
         PURCHASES_ITEM,
         REPORTS_ITEM,
@@ -94,6 +98,7 @@ export function AdminLayout({ children, initialPasswordModalOpen = false }) {
         REPORTS_ITEM,
       ],
       mobileMoreItems: [
+        CUSTOMERS_ITEM,
         PURCHASES_ITEM,
         PROMO_ITEM,
         CATEGORIES_ITEM,

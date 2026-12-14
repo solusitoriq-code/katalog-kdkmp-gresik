@@ -21,6 +21,7 @@ import {
   CheckoutOrderSummary,
   CheckoutClosedNotice,
   submitCheckoutOrder,
+  submitCheckoutOrderWithLimits,
 } from './index';
 import { revalidateCartItems } from '../cart/cartUtils';
 import { QtyStepper } from '../cart/QtyStepper';
@@ -657,6 +658,122 @@ describe('Checkout & WhatsApp (S07)', () => {
     expect(stepperAtLimitHtml).toMatch(
       /(?=[^>]*aria-label="Tambah produk")(?=[^>]*disabled="")/
     );
+  });
+
+  it('validates NIK & KK conditionally, omits KK from WhatsApp, renders CheckoutSheet NIK/KK inputs, and blocks submit when limit exceeded', async () => {
+    const baseBuyer = {
+      name: 'Ibu Sari',
+      address: 'RT 01 RW 02',
+      deliveryMethod: 'Ambil di Koperasi',
+      paymentMethod: 'COD',
+    };
+
+    expect(
+      validateCheckoutForm(baseBuyer, { requireNik: true, requireKk: false }).errors.nik
+    ).toBeTruthy();
+    expect(
+      validateCheckoutForm(
+        { ...baseBuyer, nik: '3525090101900001' },
+        { requireNik: true, requireKk: true }
+      ).errors.kkNumber
+    ).toBeTruthy();
+    expect(
+      validateCheckoutForm(
+        { ...baseBuyer, nik: '3525090101900001', kkNumber: '3525091001010001' },
+        { requireNik: true, requireKk: true }
+      ).isValid
+    ).toBe(true);
+
+    const waMsgWithNik = buildOrderMessage({
+      village: SAMPLE_VILLAGE,
+      items: [{ name: 'Gas LPG 3 Kg', unit: 'tabung', price: 18000, qty: 1 }],
+      buyer: { ...baseBuyer, nik: '3525090101900001', kkNumber: '3525091001010001' },
+      now: '2026-12-01T10:00:00+07:00',
+    });
+    expect(waMsgWithNik).toContain('3525090101900001');
+    expect(waMsgWithNik).not.toContain('3525091001010001');
+
+    const limitedProducts = [
+      {
+        id: 'p-lpg',
+        name: 'Gas LPG 3 Kg',
+        unit: 'tabung',
+        price: 18000,
+        stock_status: 'ready',
+        purchase_limit_enabled: true,
+        purchase_limit_identity: 'kk',
+        purchase_limit_max_qty: 1,
+        purchase_limit_period: 'weekly',
+      },
+    ];
+    const limitedCartItems = [
+      { productId: 'p-lpg', name: 'Gas LPG 3 Kg', unit: 'tabung', price: 18000, qty: 1 },
+    ];
+
+    const restrictedSheetHtml = renderToStaticMarkup(
+      <CheckoutSheet
+        open
+        onClose={() => {}}
+        village={SAMPLE_VILLAGE}
+        products={limitedProducts}
+        items={limitedCartItems}
+        initialNik="3525090101900001"
+      />
+    );
+    expect(restrictedSheetHtml).toContain('Verifikasi Pembelian Terbatas');
+    expect(restrictedSheetHtml).toContain('NIK (16 digit) *');
+    expect(restrictedSheetHtml).toContain('Maks. 1 / KK / 7 hari');
+
+    const unrestrictedSheetHtml = renderToStaticMarkup(
+      <CheckoutSheet
+        open
+        onClose={() => {}}
+        village={SAMPLE_VILLAGE}
+        products={[
+          { id: 'p-normal', name: 'Kerupuk', unit: 'bks', price: 10000, stock_status: 'ready', purchase_limit_enabled: false },
+        ]}
+        items={[{ productId: 'p-normal', name: 'Kerupuk', unit: 'bks', price: 10000, qty: 1 }]}
+      />
+    );
+    expect(unrestrictedSheetHtml).not.toContain('Verifikasi Pembelian Terbatas');
+    expect(unrestrictedSheetHtml).not.toContain('NIK (16 digit) *');
+
+    const blockedOpenWa = vi.fn();
+    const blockedLogRecorder = vi.fn(async () => ({}));
+    await expect(
+      submitCheckoutOrderWithLimits({
+        village: SAMPLE_VILLAGE,
+        items: limitedCartItems,
+        products: limitedProducts,
+        buyer: { ...baseBuyer, nik: '3525090101900001', kkNumber: '3525091001010001' },
+        now: '2026-12-01T10:00:00+07:00',
+        onSubmitPublicOrder: async () => {
+          throw new Error('Kuota Gas LPG 3 Kg per KK habis sampai 08/12/2026.');
+        },
+        onRecordOrderLog: blockedLogRecorder,
+        onOpenWa: blockedOpenWa,
+      })
+    ).rejects.toThrow(/08\/12\/2026/);
+    expect(blockedOpenWa).not.toHaveBeenCalled();
+    expect(blockedLogRecorder).not.toHaveBeenCalled();
+
+    const allowedOpenWa = vi.fn();
+    const allowedLogRecorder = vi.fn(async () => ({}));
+    const res = await submitCheckoutOrderWithLimits({
+      village: SAMPLE_VILLAGE,
+      items: limitedCartItems,
+      products: limitedProducts,
+      buyer: { ...baseBuyer, nik: '3525090101900001', kkNumber: '3525091001010001' },
+      now: '2026-12-01T10:00:00+07:00',
+      onSubmitPublicOrder: async (payload) => ({ id: 'ord-pub-1', order_number: 'ORD-20261201-001', ...payload }),
+      onRecordOrderLog: allowedLogRecorder,
+      onOpenWa: allowedOpenWa,
+    });
+    expect(res.order.order_number).toBe('ORD-20261201-001');
+    expect(res.message).toContain('3525090101900001');
+    expect(res.message).not.toContain('3525091001010001');
+    expect(allowedLogRecorder).toHaveBeenCalledTimes(1);
+    expect(allowedOpenWa).toHaveBeenCalledTimes(1);
   });
 });
 

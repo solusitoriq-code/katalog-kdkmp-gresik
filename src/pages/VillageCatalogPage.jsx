@@ -577,6 +577,7 @@ export function VillageCatalogPage({
               open={checkoutSheetOpen}
               onClose={() => setCheckoutSheetOpen(false)}
               village={village}
+              products={products}
               now={now}
             />
           </Suspense>

@@ -16,6 +16,7 @@ import { AdminPurchaseOrdersPage } from './AdminPurchaseOrdersPage';
 import { PurchaseOrderFormPage } from './PurchaseOrderFormPage';
 import { AdminReportsPage } from './AdminReportsPage';
 import { AdminPromoPage } from './AdminPromoPage';
+import { AdminCustomersPage } from './AdminCustomersPage';
 
 export default function AdminApp({
   initialAuthState = null,
@@ -30,6 +31,8 @@ export default function AdminApp({
   initialOrderStatus = 'all',
   initialOrderSearch = '',
   initialSelectedOrder = null,
+  initialCustomers = null,
+  initialCustomerPage = 1,
   initialPurchaseOrders = null,
   initialSuppliers = null,
   initialPurchaseOrder = null,
@@ -105,6 +108,15 @@ export default function AdminApp({
               <VillageAdminGuard>
                 <AdminOrderFormPage mode="edit" />
               </VillageAdminGuard>
+            }
+          />
+          <Route
+            path="pelanggan"
+            element={
+              <AdminCustomersPage
+                initialCustomers={initialCustomers}
+                initialPage={initialCustomerPage}
+              />
             }
           />
           <Route

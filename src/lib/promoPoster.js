@@ -11,7 +11,21 @@ import {
 import { calcDiscountPercent, formatRupiah } from './format';
 import { resolveProductImageSources } from './image';
 
-export const MAX_PROMO_PRODUCTS = 4;
+export const MAX_PROMO_PRODUCTS = 12;
+export const MAX_CARD_PROMO_PRODUCTS = 6;
+
+export const PROMO_LAYOUT_MODES = [
+  {
+    id: 'brochure',
+    label: 'Brosur (s.d. 12)',
+    maxProducts: MAX_PROMO_PRODUCTS,
+  },
+  {
+    id: 'cards',
+    label: 'Kartu Besar (s.d. 6)',
+    maxProducts: MAX_CARD_PROMO_PRODUCTS,
+  },
+];
 
 export const PROMO_FORMATS = [
   { id: 'feed', label: 'Feed IG 4:5', width: 1080, height: 1350 },
@@ -44,6 +58,17 @@ export function getPromoFormatSpec(formatId) {
 
 export function getPromoStyleSpec(styleId) {
   return PROMO_STYLES.find((item) => item.id === styleId) || PROMO_STYLES[0];
+}
+
+export function getPromoLayoutModeSpec(layoutMode = 'brochure') {
+  return (
+    PROMO_LAYOUT_MODES.find((item) => item.id === layoutMode) ||
+    PROMO_LAYOUT_MODES[0]
+  );
+}
+
+export function getPromoMaxProducts(layoutMode = 'brochure') {
+  return getPromoLayoutModeSpec(layoutMode).maxProducts;
 }
 
 export function resolvePromoPalette() {
@@ -139,13 +164,15 @@ export function buildPromoPosterFilename({
 export function buildPromoCaption({
   village,
   products = [],
+  layoutMode = 'brochure',
   headline = 'PROMO SPESIAL',
   subtitle = '',
   footerNote = '',
   catalogUrl = '',
   showWhatsapp = true,
 } = {}) {
-  const list = Array.isArray(products) ? products.slice(0, MAX_PROMO_PRODUCTS) : [];
+  const maxProducts = getPromoMaxProducts(layoutMode);
+  const list = Array.isArray(products) ? products.slice(0, maxProducts) : [];
   const coopName =
     String(village?.business_name ?? '').trim() ||
     (formatCooperativeLogoLabel(village)
@@ -245,21 +272,132 @@ async function fetchCorsImageBitmap(url) {
   }
 }
 
+function revokeCacheEntryObjectUrl(entry) {
+  if (entry?.objectUrl && typeof URL?.revokeObjectURL === 'function') {
+    try {
+      URL.revokeObjectURL(entry.objectUrl);
+    } catch {
+      // ignore
+    }
+  }
+}
+
 /**
  * Releases object URLs retained in a poster image cache.
  */
 export function releasePosterImageCache(cache) {
   if (!(cache instanceof Map)) return;
   for (const entry of cache.values()) {
-    if (entry?.objectUrl && typeof URL?.revokeObjectURL === 'function') {
+    revokeCacheEntryObjectUrl(entry);
+  }
+  cache.clear();
+}
+
+/**
+ * Evicts stale local override entries immediately and trims unused cached
+ * images beyond maxEntries, revoking retained object URLs.
+ */
+export function prunePosterImageCache(
+  cache,
+  keepKeys = [],
+  maxEntries = 14
+) {
+  if (!(cache instanceof Map)) return;
+  const keepSet =
+    keepKeys instanceof Set ? keepKeys : new Set(keepKeys || []);
+
+  for (const [key, entry] of cache.entries()) {
+    if (keepSet.has(key)) continue;
+    if (key.startsWith('override:') || cache.size > maxEntries) {
+      revokeCacheEntryObjectUrl(entry);
+      cache.delete(key);
+    }
+  }
+}
+
+/**
+ * Downscales local camera/gallery photos to <= maxSide px before creating an
+ * object URL so mobile browsers do not decode 12-48 MP bitmaps into RAM.
+ */
+export async function downscaleLocalPhotoForPoster(
+  file,
+  { maxSide = 800, quality = 0.88 } = {}
+) {
+  if (!file || typeof URL?.createObjectURL !== 'function') {
+    return '';
+  }
+  if (typeof document === 'undefined') {
+    return URL.createObjectURL(file);
+  }
+
+  let source = null;
+  let fallbackObjectUrl = '';
+  try {
+    let srcW = 0;
+    let srcH = 0;
+    if (typeof createImageBitmap === 'function') {
+      source = await createImageBitmap(file);
+      srcW = source.width;
+      srcH = source.height;
+    } else {
+      fallbackObjectUrl = URL.createObjectURL(file);
+      source = await loadImageElement(fallbackObjectUrl);
+      srcW = source.naturalWidth || source.width;
+      srcH = source.naturalHeight || source.height;
+    }
+
+    const longest = Math.max(srcW, srcH);
+    if (!longest || longest <= maxSide) {
+      if (fallbackObjectUrl) {
+        const keepUrl = fallbackObjectUrl;
+        fallbackObjectUrl = '';
+        return keepUrl;
+      }
+      return URL.createObjectURL(file);
+    }
+
+    const ratio = maxSide / longest;
+    const targetW = Math.max(1, Math.round(srcW * ratio));
+    const targetH = Math.max(1, Math.round(srcH * ratio));
+    const tempCanvas = document.createElement('canvas');
+    tempCanvas.width = targetW;
+    tempCanvas.height = targetH;
+    const ctx = tempCanvas.getContext('2d');
+    if (!ctx || typeof tempCanvas.toBlob !== 'function') {
+      tempCanvas.width = 0;
+      tempCanvas.height = 0;
+      return URL.createObjectURL(file);
+    }
+    ctx.drawImage(source, 0, 0, targetW, targetH);
+
+    const blob = await new Promise((resolve) => {
+      tempCanvas.toBlob((res) => resolve(res), 'image/webp', quality);
+    });
+    tempCanvas.width = 0;
+    tempCanvas.height = 0;
+
+    if (blob) {
+      return URL.createObjectURL(blob);
+    }
+    return URL.createObjectURL(file);
+  } catch {
+    return URL.createObjectURL(file);
+  } finally {
+    if (fallbackObjectUrl && typeof URL?.revokeObjectURL === 'function') {
       try {
-        URL.revokeObjectURL(entry.objectUrl);
+        URL.revokeObjectURL(fallbackObjectUrl);
+      } catch {
+        // ignore
+      }
+    }
+    if (source && typeof source.close === 'function') {
+      try {
+        source.close();
       } catch {
         // ignore
       }
     }
   }
-  cache.clear();
 }
 
 /**
@@ -575,7 +713,12 @@ function drawStrikethroughText(
   ctx.restore();
 }
 
-export function computeProductCardRects(bodyRect, count, formatId) {
+export function computeProductCardRects(
+  bodyRect,
+  count,
+  formatId,
+  layoutMode = 'brochure'
+) {
   const { x, y, w, h } = bodyRect;
   const gap = 24;
 
@@ -619,14 +762,129 @@ export function computeProductCardRects(bodyRect, count, formatId) {
     ];
   }
 
-  const colW = (w - gap) / 2;
-  const rowH = (h - gap) / 2;
-  return [
-    { x, y, w: colW, h: rowH, variant: 'vertical' },
-    { x: x + colW + gap, y, w: colW, h: rowH, variant: 'vertical' },
-    { x, y: y + rowH + gap, w: colW, h: rowH, variant: 'vertical' },
-    { x: x + colW + gap, y: y + rowH + gap, w: colW, h: rowH, variant: 'vertical' },
-  ];
+  if (count === 4) {
+    const colW = (w - gap) / 2;
+    const rowH = (h - gap) / 2;
+    return [
+      { x, y, w: colW, h: rowH, variant: 'vertical' },
+      { x: x + colW + gap, y, w: colW, h: rowH, variant: 'vertical' },
+      { x, y: y + rowH + gap, w: colW, h: rowH, variant: 'vertical' },
+      { x: x + colW + gap, y: y + rowH + gap, w: colW, h: rowH, variant: 'vertical' },
+    ];
+  }
+
+  const useBrochure =
+    layoutMode !== 'cards' || count > MAX_CARD_PROMO_PRODUCTS;
+
+  if (!useBrochure) {
+    const cardGap = 20;
+    if (count === 5) {
+      if (formatId === 'story') {
+        const topH = Math.round((h - cardGap * 2) * 0.34);
+        const botRowH = (h - topH - cardGap * 2) / 2;
+        const colW = (w - cardGap) / 2;
+        return [
+          { x, y, w, h: topH, variant: 'horizontal' },
+          { x, y: y + topH + cardGap, w: colW, h: botRowH, variant: 'vertical' },
+          {
+            x: x + colW + cardGap,
+            y: y + topH + cardGap,
+            w: colW,
+            h: botRowH,
+            variant: 'vertical',
+          },
+          {
+            x,
+            y: y + topH + cardGap + botRowH + cardGap,
+            w: colW,
+            h: botRowH,
+            variant: 'vertical',
+          },
+          {
+            x: x + colW + cardGap,
+            y: y + topH + cardGap + botRowH + cardGap,
+            w: colW,
+            h: botRowH,
+            variant: 'vertical',
+          },
+        ];
+      }
+
+      const topH = Math.round((h - cardGap) * 0.45);
+      const botH = h - topH - cardGap;
+      const col2W = (w - cardGap) / 2;
+      const col3W = (w - cardGap * 2) / 3;
+      const topVariant = col2W > topH * 1.3 ? 'horizontal' : 'vertical';
+      return [
+        { x, y, w: col2W, h: topH, variant: topVariant },
+        { x: x + col2W + cardGap, y, w: col2W, h: topH, variant: topVariant },
+        { x, y: y + topH + cardGap, w: col3W, h: botH, variant: 'vertical' },
+        {
+          x: x + col3W + cardGap,
+          y: y + topH + cardGap,
+          w: col3W,
+          h: botH,
+          variant: 'vertical',
+        },
+        {
+          x: x + (col3W + cardGap) * 2,
+          y: y + topH + cardGap,
+          w: col3W,
+          h: botH,
+          variant: 'vertical',
+        },
+      ];
+    }
+
+    // count === 6
+    const cols = formatId === 'story' ? 2 : 3;
+    const rows = formatId === 'story' ? 3 : 2;
+    const colW = (w - cardGap * (cols - 1)) / cols;
+    const rowH = (h - cardGap * (rows - 1)) / rows;
+    const rects = [];
+    for (let r = 0; r < rows; r += 1) {
+      for (let c = 0; c < cols; c += 1) {
+        rects.push({
+          x: x + c * (colW + cardGap),
+          y: y + r * (rowH + cardGap),
+          w: colW,
+          h: rowH,
+          variant: 'vertical',
+        });
+      }
+    }
+    return rects;
+  }
+
+  // Brochure compact horizontal grid (5..12 products)
+  const safeCount = Math.min(count, MAX_PROMO_PRODUCTS);
+  const rows = Math.ceil(safeCount / 2);
+  const gapX = 16;
+  const gapY = rows >= 5 ? 10 : 14;
+  const rowH = (h - gapY * (rows - 1)) / rows;
+  const colW = (w - gapX) / 2;
+  const rects = [];
+  const hasLeadRow = safeCount % 2 === 1;
+
+  if (hasLeadRow) {
+    rects.push({ x, y, w, h: rowH, variant: 'brochure-wide' });
+  }
+
+  const startRow = hasLeadRow ? 1 : 0;
+  const pairCount = safeCount - (hasLeadRow ? 1 : 0);
+  for (let i = 0; i < pairCount; i += 1) {
+    const row = startRow + Math.floor(i / 2);
+    const col = i % 2;
+    rects.push({
+      x: x + col * (colW + gapX),
+      y: y + row * (rowH + gapY),
+      w: colW,
+      h: rowH,
+      variant: 'brochure',
+    });
+  }
+
+  return rects;
 }
 
 function drawHeroProduct(ctx, rect, item, image, palette) {
@@ -923,19 +1181,21 @@ function drawGridProductCard(ctx, rect, item, image, palette, styleId) {
   }
 
   // Vertical card
-  const pad = 16;
   const isCompactCard = h < 360;
-  const imgH = Math.round(h * (isCompactCard ? 0.46 : 0.53));
+  const isTightCard = h < 340;
+  const pad = isTightCard ? 12 : 16;
+  const imgRatio = isTightCard ? 0.42 : isCompactCard ? 0.46 : 0.53;
+  const imgH = Math.round(h * imgRatio);
   const imgX = x + pad;
   const imgY = y + pad;
   const imgW = w - pad * 2;
   const imgInnerH = imgH - pad;
 
-  fillRoundedRect(ctx, imgX, imgY, imgW, imgInnerH, 18, {
+  fillRoundedRect(ctx, imgX, imgY, imgW, imgInnerH, isTightCard ? 14 : 18, {
     fill: palette.surface,
   });
   if (image) {
-    drawContainImage(ctx, image, imgX, imgY, imgW, imgInnerH, 10);
+    drawContainImage(ctx, image, imgX, imgY, imgW, imgInnerH, isTightCard ? 8 : 10);
   } else {
     drawProductPlaceholder(ctx, imgX, imgY, imgW, imgInnerH, palette);
   }
@@ -944,30 +1204,32 @@ function drawGridProductCard(ctx, rect, item, image, palette, styleId) {
   ctx.strokeStyle = palette.border;
   ctx.lineWidth = 1.5;
   ctx.beginPath();
-  ctx.moveTo(x + 20, imgY + imgInnerH);
-  ctx.lineTo(x + w - 20, imgY + imgInnerH);
+  ctx.moveTo(x + (isTightCard ? 16 : 20), imgY + imgInnerH);
+  ctx.lineTo(x + w - (isTightCard ? 16 : 20), imgY + imgInnerH);
   ctx.stroke();
   ctx.restore();
 
   if (item.discountPercent > 0) {
+    const badgeRadius = w < 340 || isTightCard ? 26 : 32;
+    const badgeOffset = badgeRadius + 2;
     drawDiscountCircleBadge(
       ctx,
       item.discountPercent,
-      imgX + imgW - 34,
-      imgY + 34,
-      32,
+      imgX + imgW - badgeOffset,
+      imgY + badgeOffset,
+      badgeRadius,
       palette
     );
   }
 
-  const infoW = w - 40;
+  const infoW = w - (isTightCard ? 28 : 40);
   const centerX = x + w / 2;
-  const curY = imgY + imgInnerH + 14;
+  const curY = imgY + imgInnerH + (isTightCard ? 10 : 14);
 
   const nameLayout = fitWrappedText(ctx, item.name, {
     weight: 800,
-    startSize: h > 420 ? 30 : isCompactCard ? 24 : 26,
-    minSize: 18,
+    startSize: h > 420 ? 30 : isTightCard ? 21 : isCompactCard ? 24 : 26,
+    minSize: isTightCard ? 16 : 18,
     maxWidth: infoW,
     maxLines: 2,
   });
@@ -982,15 +1244,15 @@ function drawGridProductCard(ctx, rect, item, image, palette, styleId) {
   }
   ctx.restore();
 
-  const priceBlockBottom = y + h - 18;
+  const priceBlockBottom = y + h - (isTightCard ? 12 : 18);
   const priceText = formatRupiah(item.price);
   const priceSize = fitTextSize(ctx, priceText, {
     weight: 800,
-    startSize: h > 420 ? 38 : isCompactCard ? 32 : 34,
-    minSize: 22,
+    startSize: h > 420 ? 38 : isTightCard ? 28 : isCompactCard ? 32 : 34,
+    minSize: isTightCard ? 20 : 22,
     maxWidth: infoW,
   });
-  const unitGap = item.unit ? 24 : 0;
+  const unitGap = item.unit ? (isTightCard ? 20 : 24) : 0;
   const priceY = priceBlockBottom - priceSize - unitGap;
 
   if (item.originalPrice > item.price) {
@@ -998,9 +1260,9 @@ function drawGridProductCard(ctx, rect, item, image, palette, styleId) {
       ctx,
       formatRupiah(item.originalPrice),
       centerX,
-      priceY - 14,
+      priceY - (isTightCard ? 13 : 14),
       {
-        font: `700 ${isCompactCard ? 18 : 20}px ${FONT_STACK}`,
+        font: `700 ${isTightCard ? 16 : isCompactCard ? 18 : 20}px ${FONT_STACK}`,
         color: palette.text3,
         align: 'center',
       }
@@ -1016,10 +1278,306 @@ function drawGridProductCard(ctx, rect, item, image, palette, styleId) {
 
   if (item.unit) {
     ctx.fillStyle = palette.text2;
-    ctx.font = `600 19px ${FONT_STACK}`;
+    ctx.font = `600 ${isTightCard ? 16 : 19}px ${FONT_STACK}`;
     ctx.fillText(`per ${item.unit}`, centerX, priceY + priceSize + 4, infoW);
   }
   ctx.restore();
+}
+
+function drawBrochureProductCard(ctx, rect, item, image, palette, styleId) {
+  const { x, y, w, h, variant } = rect;
+  const isWide = variant === 'brochure-wide' || w > 700;
+  const isUltraCompact = h < 120;
+  const radius = isUltraCompact ? 16 : 20;
+
+  fillRoundedRect(ctx, x, y, w, h, radius, {
+    fill: palette.surface,
+    stroke:
+      styleId === 'red-spotlight'
+        ? palette.surface
+        : styleId === 'price-burst'
+          ? palette.primaryTint
+          : palette.border,
+    lineWidth: 2,
+  });
+
+  const pad = isUltraCompact ? 9 : h < 150 ? 12 : 16;
+  const maxThumbByW = Math.round(w * (isWide ? 0.22 : 0.32));
+  const thumbSize = Math.max(48, Math.min(maxThumbByW, Math.round(h - pad * 2)));
+  const imgX = x + pad;
+  const imgY = y + (h - thumbSize) / 2;
+
+  fillRoundedRect(ctx, imgX, imgY, thumbSize, thumbSize, isUltraCompact ? 12 : 14, {
+    fill: palette.surface,
+    stroke: palette.border,
+    lineWidth: 1,
+  });
+  if (image) {
+    drawContainImage(
+      ctx,
+      image,
+      imgX,
+      imgY,
+      thumbSize,
+      thumbSize,
+      isUltraCompact ? 4 : 8
+    );
+  } else {
+    drawProductPlaceholder(ctx, imgX, imgY, thumbSize, thumbSize, palette);
+  }
+
+  const dividerX = imgX + thumbSize + (isUltraCompact ? 8 : 12);
+  ctx.save();
+  ctx.strokeStyle = palette.border;
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  ctx.moveTo(dividerX, y + pad);
+  ctx.lineTo(dividerX, y + h - pad);
+  ctx.stroke();
+  ctx.restore();
+
+  const textX = dividerX + (isUltraCompact ? 10 : 14);
+  const textRight = x + w - (isUltraCompact ? 12 : 16);
+  const textW = Math.max(80, textRight - textX);
+  let topY = y + pad;
+
+  if (!isUltraCompact && (h >= 165 || (isWide && h >= 145))) {
+    const metaLabel =
+      item.stockStatus === 'pre-order'
+        ? 'PRE-ORDER'
+        : [item.categoryName, item.unit ? `per ${item.unit}` : '']
+            .filter(Boolean)
+            .join(' · ');
+    if (metaLabel) {
+      ctx.save();
+      ctx.font = `700 ${h >= 180 ? 18 : 16}px ${FONT_STACK}`;
+      ctx.fillStyle = item.stockStatus === 'pre-order' ? palette.warn : palette.text3;
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'top';
+      ctx.fillText(metaLabel, textX, topY, textW);
+      ctx.restore();
+      topY += h >= 180 ? 24 : 21;
+    }
+  }
+
+  const nameLayout = fitWrappedText(ctx, item.name, {
+    weight: 800,
+    startSize: isUltraCompact ? 19 : h >= 180 ? 26 : h >= 145 ? 23 : 21,
+    minSize: isUltraCompact ? 15 : 17,
+    maxWidth: textW,
+    maxLines: 2,
+  });
+
+  ctx.save();
+  ctx.fillStyle = palette.text;
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'top';
+  ctx.font = `800 ${nameLayout.fontSize}px ${FONT_STACK}`;
+  const lineH = Math.round(nameLayout.fontSize * 1.12);
+  for (let i = 0; i < nameLayout.lines.length; i += 1) {
+    ctx.fillText(nameLayout.lines[i], textX, topY + i * lineH, textW);
+  }
+  ctx.restore();
+
+  const priceText = formatRupiah(item.price);
+  const unitText = item.unit ? ` / ${item.unit}` : '';
+  const hasDiscount = item.originalPrice > item.price && item.discountPercent > 0;
+  const origText = item.originalPrice > item.price ? formatRupiah(item.originalPrice) : '';
+
+  if (isUltraCompact) {
+    const rowBottomY = y + h - pad;
+    const pillH = 22;
+    let pillW = 0;
+    if (hasDiscount) {
+      const pillRes = drawBadgePill(
+        ctx,
+        `-${item.discountPercent}%`,
+        textRight,
+        rowBottomY - pillH / 2,
+        {
+          bg: palette.primarySoft,
+          color: palette.primary,
+          border: palette.primaryTint,
+          fontSize: 13,
+          weight: 800,
+          padX: 9,
+          height: pillH,
+          maxWidth: 96,
+          align: 'right',
+        }
+      );
+      pillW = pillRes.width;
+    }
+
+    const availPriceRowW = Math.max(60, textW - (pillW > 0 ? pillW + 8 : 0));
+    const priceSize = fitTextSize(ctx, priceText, {
+      weight: 800,
+      startSize: 23,
+      minSize: 18,
+      maxWidth: availPriceRowW,
+    });
+    const priceCenterY = rowBottomY - priceSize / 2 - 1;
+
+    ctx.save();
+    ctx.font = `800 ${priceSize}px ${FONT_STACK}`;
+    ctx.fillStyle = palette.primary;
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(priceText, textX, priceCenterY, availPriceRowW);
+    let cursorX = textX + Math.min(ctx.measureText(priceText).width, availPriceRowW);
+
+    if (unitText) {
+      ctx.font = `600 14px ${FONT_STACK}`;
+      const unitW = ctx.measureText(unitText).width;
+      if (cursorX + 2 + unitW <= textX + availPriceRowW) {
+        ctx.fillStyle = palette.text2;
+        ctx.fillText(unitText, cursorX + 2, priceCenterY + 1);
+        cursorX += 2 + unitW;
+      }
+    }
+
+    if (origText) {
+      ctx.font = `600 14px ${FONT_STACK}`;
+      const origW = ctx.measureText(origText).width;
+      if (cursorX + 8 + origW <= textX + availPriceRowW) {
+        drawStrikethroughText(ctx, origText, cursorX + 8, priceCenterY + 1, {
+          font: `600 14px ${FONT_STACK}`,
+          color: palette.text3,
+          align: 'left',
+        });
+      }
+    }
+    ctx.restore();
+    return;
+  }
+
+  // Spacious brochure row (h >= 120)
+  const bottomY = y + h - pad;
+  const priceSize = fitTextSize(ctx, priceText, {
+    weight: 800,
+    startSize: h >= 180 ? 34 : h >= 145 ? 29 : 25,
+    minSize: 20,
+    maxWidth: textW * 0.72,
+  });
+  const priceTopY = bottomY - priceSize;
+
+  let pillW = 0;
+  if (hasDiscount) {
+    const pillH = h >= 165 ? 30 : 26;
+    const pillRes = drawBadgePill(
+      ctx,
+      isWide ? `HEMAT ${item.discountPercent}%` : `-${item.discountPercent}%`,
+      textRight,
+      bottomY - priceSize / 2,
+      {
+        bg: palette.primarySoft,
+        color: palette.primary,
+        border: palette.primaryTint,
+        fontSize: h >= 165 ? 16 : 14,
+        weight: 800,
+        padX: 12,
+        height: pillH,
+        maxWidth: 150,
+        align: 'right',
+      }
+    );
+    pillW = pillRes.width;
+  }
+
+  if (origText) {
+    const origFontSize = h >= 170 ? 18 : 16;
+    drawStrikethroughText(ctx, origText, textX, priceTopY - 12, {
+      font: `700 ${origFontSize}px ${FONT_STACK}`,
+      color: palette.text3,
+      align: 'left',
+    });
+  }
+
+  const availPriceW = Math.max(80, textW - (pillW > 0 ? pillW + 10 : 0));
+  ctx.save();
+  ctx.fillStyle = palette.primary;
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'top';
+  ctx.font = `800 ${priceSize}px ${FONT_STACK}`;
+  ctx.fillText(priceText, textX, priceTopY, availPriceW);
+  const drawnPriceW = Math.min(ctx.measureText(priceText).width, availPriceW);
+
+  if (unitText) {
+    const unitFontSize = h >= 170 ? 18 : 15;
+    ctx.font = `600 ${unitFontSize}px ${FONT_STACK}`;
+    const unitW = ctx.measureText(unitText).width;
+    if (drawnPriceW + 4 + unitW <= availPriceW) {
+      ctx.fillStyle = palette.text2;
+      ctx.fillText(
+        unitText,
+        textX + drawnPriceW + 4,
+        priceTopY + Math.max(2, priceSize - unitFontSize - 2)
+      );
+    }
+  }
+  ctx.restore();
+}
+
+function drawPosterProductBody(
+  ctx,
+  bodyRect,
+  products,
+  productImages,
+  { formatId, styleId, layoutMode, palette, singleBoxRadius = 0, singleBoxBorder = null }
+) {
+  if (products.length <= 1) {
+    if (singleBoxRadius > 0) {
+      fillRoundedRect(
+        ctx,
+        bodyRect.x,
+        bodyRect.y,
+        bodyRect.w,
+        bodyRect.h,
+        singleBoxRadius,
+        {
+          fill: palette.surface,
+          stroke: singleBoxBorder,
+          lineWidth: singleBoxBorder ? 2 : 0,
+        }
+      );
+    }
+    if (products.length === 1) {
+      drawHeroProduct(ctx, bodyRect, products[0], productImages[0] || null, palette);
+    }
+    return;
+  }
+
+  const rects = computeProductCardRects(
+    bodyRect,
+    products.length,
+    formatId,
+    layoutMode
+  );
+  for (let i = 0; i < rects.length; i += 1) {
+    const cardRect = rects[i];
+    if (
+      cardRect.variant === 'brochure' ||
+      cardRect.variant === 'brochure-wide'
+    ) {
+      drawBrochureProductCard(
+        ctx,
+        cardRect,
+        products[i],
+        productImages[i] || null,
+        palette,
+        styleId
+      );
+    } else {
+      drawGridProductCard(
+        ctx,
+        cardRect,
+        products[i],
+        productImages[i] || null,
+        palette,
+        styleId
+      );
+    }
+  }
 }
 
 function drawFooterBar(
@@ -1152,11 +1710,13 @@ export function drawPromoPosterToCanvas(
     products = [],
     formatId = 'feed',
     styleId = 'red-spotlight',
+    layoutMode = 'brochure',
     headline = 'PROMO SPESIAL',
     subtitle = '',
     footerNote = '',
     showQr = true,
     showWhatsapp = true,
+    showLogo = true,
     catalogUrl = '',
     logoImage = null,
     qrImage = null,
@@ -1174,6 +1734,9 @@ export function drawPromoPosterToCanvas(
 
   const format = getPromoFormatSpec(formatId);
   const style = getPromoStyleSpec(styleId).id;
+  const resolvedLayoutMode = getPromoLayoutModeSpec(layoutMode).id;
+  const maxProducts = getPromoMaxProducts(resolvedLayoutMode);
+  const activeLogoImage = showLogo ? logoImage : null;
   const W = format.width;
   const H = format.height;
 
@@ -1187,7 +1750,7 @@ export function drawPromoPosterToCanvas(
   const innerW = W - marginX * 2;
 
   const safeProducts = (Array.isArray(products) ? products : [])
-    .slice(0, MAX_PROMO_PRODUCTS)
+    .slice(0, maxProducts)
     .map(resolvePromoProductInfo);
 
   const cleanHeadline = String(headline ?? '').trim() || 'PROMO SPESIAL';
@@ -1253,36 +1816,19 @@ export function drawPromoPosterToCanvas(
     const footerTop = H - bottomSafe - 28 - footerH;
     const bodyH = Math.max(240, footerTop - bodyGap - bodyTop);
 
-    if (safeProducts.length <= 1) {
-      fillRoundedRect(ctx, marginX, bodyTop, innerW, bodyH, 32, {
-        fill: palette.surface,
-      });
-      if (safeProducts.length === 1) {
-        drawHeroProduct(
-          ctx,
-          { x: marginX, y: bodyTop, w: innerW, h: bodyH },
-          safeProducts[0],
-          productImages[0] || null,
-          palette
-        );
+    drawPosterProductBody(
+      ctx,
+      { x: marginX, y: bodyTop, w: innerW, h: bodyH },
+      safeProducts,
+      productImages,
+      {
+        formatId: format.id,
+        styleId: style,
+        layoutMode: resolvedLayoutMode,
+        palette,
+        singleBoxRadius: 32,
       }
-    } else {
-      const rects = computeProductCardRects(
-        { x: marginX, y: bodyTop, w: innerW, h: bodyH },
-        safeProducts.length,
-        format.id
-      );
-      for (let i = 0; i < rects.length; i += 1) {
-        drawGridProductCard(
-          ctx,
-          rects[i],
-          safeProducts[i],
-          productImages[i] || null,
-          palette,
-          style
-        );
-      }
-    }
+    );
 
     // Crisp white footer card
     fillRoundedRect(ctx, marginX, footerTop, innerW, footerH, 28, {
@@ -1293,7 +1839,7 @@ export function drawPromoPosterToCanvas(
       { x: marginX, y: footerTop, w: innerW, h: footerH },
       {
         village,
-        logoImage,
+        logoImage: activeLogoImage,
         qrImage,
         showQr,
         showWhatsapp,
@@ -1332,7 +1878,7 @@ export function drawPromoPosterToCanvas(
     });
 
     const headlineText = cleanSubtitle || labelText;
-    const headerRightReserve = logoImage ? 186 : 0;
+    const headerRightReserve = activeLogoImage ? 186 : 0;
     const subSize = fitTextSize(ctx, headlineText, {
       weight: 800,
       startSize: 42,
@@ -1348,7 +1894,7 @@ export function drawPromoPosterToCanvas(
     ctx.restore();
 
     const dividerY = topSafe + headerH - 12;
-    if (logoImage) {
+    if (activeLogoImage) {
       const miniH = Math.min(126, dividerY - headerTop - 8);
       const miniW = Math.round(miniH * 1.22);
       const miniX = W - marginX - miniW;
@@ -1362,7 +1908,7 @@ export function drawPromoPosterToCanvas(
       drawCompactCooperativeLogoToCanvas(
         ctx,
         { x: miniX, y: miniY, w: miniW, h: miniH },
-        logoImage,
+        activeLogoImage,
         village,
         { textColor: palette.text }
       );
@@ -1375,38 +1921,20 @@ export function drawPromoPosterToCanvas(
     const footerTop = H - bottomSafe - footerH;
     const bodyH = Math.max(240, footerTop - bodyGap - bodyTop);
 
-    if (safeProducts.length <= 1) {
-      fillRoundedRect(ctx, marginX, bodyTop, innerW, bodyH, 28, {
-        fill: palette.surface,
-        stroke: palette.border,
-        lineWidth: 2,
-      });
-      if (safeProducts.length === 1) {
-        drawHeroProduct(
-          ctx,
-          { x: marginX, y: bodyTop, w: innerW, h: bodyH },
-          safeProducts[0],
-          productImages[0] || null,
-          palette
-        );
+    drawPosterProductBody(
+      ctx,
+      { x: marginX, y: bodyTop, w: innerW, h: bodyH },
+      safeProducts,
+      productImages,
+      {
+        formatId: format.id,
+        styleId: style,
+        layoutMode: resolvedLayoutMode,
+        palette,
+        singleBoxRadius: 28,
+        singleBoxBorder: palette.border,
       }
-    } else {
-      const rects = computeProductCardRects(
-        { x: marginX, y: bodyTop, w: innerW, h: bodyH },
-        safeProducts.length,
-        format.id
-      );
-      for (let i = 0; i < rects.length; i += 1) {
-        drawGridProductCard(
-          ctx,
-          rects[i],
-          safeProducts[i],
-          productImages[i] || null,
-          palette,
-          style
-        );
-      }
-    }
+    );
 
     // Solid red bottom footer strip
     ctx.fillStyle = palette.primary;
@@ -1420,7 +1948,7 @@ export function drawPromoPosterToCanvas(
       { x: marginX - 16, y: footerTop, w: innerW + 32, h: footerH },
       {
         village,
-        logoImage,
+        logoImage: activeLogoImage,
         qrImage,
         showQr,
         showWhatsapp,
@@ -1502,33 +2030,18 @@ export function drawPromoPosterToCanvas(
   const bodyTop = couponHeaderY + couponHeaderH + 20;
   const bodyH = Math.max(220, stubTop - 24 - bodyTop);
 
-  if (safeProducts.length <= 1) {
-    if (safeProducts.length === 1) {
-      drawHeroProduct(
-        ctx,
-        { x: contentX, y: bodyTop, w: contentW, h: bodyH },
-        safeProducts[0],
-        productImages[0] || null,
-        palette
-      );
+  drawPosterProductBody(
+    ctx,
+    { x: contentX, y: bodyTop, w: contentW, h: bodyH },
+    safeProducts,
+    productImages,
+    {
+      formatId: format.id,
+      styleId: style,
+      layoutMode: resolvedLayoutMode,
+      palette,
     }
-  } else {
-    const rects = computeProductCardRects(
-      { x: contentX, y: bodyTop, w: contentW, h: bodyH },
-      safeProducts.length,
-      format.id
-    );
-    for (let i = 0; i < rects.length; i += 1) {
-      drawGridProductCard(
-        ctx,
-        rects[i],
-        safeProducts[i],
-        productImages[i] || null,
-        palette,
-        style
-      );
-    }
-  }
+  );
 
   // Perforation dashed line + ticket notches
   ctx.save();
@@ -1556,7 +2069,7 @@ export function drawPromoPosterToCanvas(
     { x: contentX - 10, y: stubTop + 6, w: contentW + 20, h: stubH - 6 },
     {
       village,
-      logoImage,
+      logoImage: activeLogoImage,
       qrImage,
       showQr,
       showWhatsapp,
@@ -1579,11 +2092,13 @@ export async function renderPromoPoster(
     products = [],
     formatId = 'feed',
     styleId = 'red-spotlight',
+    layoutMode = 'brochure',
     headline = 'PROMO SPESIAL',
     subtitle = '',
     footerNote = '',
     showQr = true,
     showWhatsapp = true,
+    showLogo = true,
     localPhotoOverrides = {},
     imageCache = null,
   } = {}
@@ -1608,20 +2123,24 @@ export async function renderPromoPoster(
   };
 
   const catalogUrl = buildVillageCatalogUrl(village);
+  const resolvedLayoutMode = getPromoLayoutModeSpec(layoutMode).id;
+  const maxProducts = getPromoMaxProducts(resolvedLayoutMode);
   const selectedProducts = (Array.isArray(products) ? products : []).slice(
     0,
-    MAX_PROMO_PRODUCTS
+    maxProducts
   );
 
   const [logoResult, qrResult, ...productImgResults] = await Promise.all([
-    getCachedOrLoad(`logo:${DEFAULT_COOPERATIVE_LOGO_SRC}`, async () => {
-      try {
-        const img = await loadImageElement(DEFAULT_COOPERATIVE_LOGO_SRC);
-        return { image: img, objectUrl: '', corsError: false };
-      } catch {
-        return { image: null, objectUrl: '', corsError: false };
-      }
-    }),
+    showLogo
+      ? getCachedOrLoad(`logo:${DEFAULT_COOPERATIVE_LOGO_SRC}`, async () => {
+          try {
+            const img = await loadImageElement(DEFAULT_COOPERATIVE_LOGO_SRC);
+            return { image: img, objectUrl: '', corsError: false };
+          } catch {
+            return { image: null, objectUrl: '', corsError: false };
+          }
+        })
+      : Promise.resolve({ image: null, objectUrl: '', corsError: false }),
     showQr && catalogUrl
       ? getCachedOrLoad(`qr:${catalogUrl}`, async () => {
           try {
@@ -1665,11 +2184,13 @@ export async function renderPromoPoster(
     products: selectedProducts,
     formatId,
     styleId,
+    layoutMode: resolvedLayoutMode,
     headline,
     subtitle,
     footerNote,
     showQr,
     showWhatsapp,
+    showLogo,
     catalogUrl,
     logoImage: logoResult?.image || null,
     qrImage: qrResult?.image || null,

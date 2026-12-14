@@ -5,6 +5,13 @@ import {
   getJakartaTodayDateString,
   shiftIsoDate,
 } from './inventory';
+import {
+  evaluatePurchaseLimits,
+  isValidKk,
+  isValidNik,
+  normalizePurchaseLimitConfig,
+  sanitizeDigitId,
+} from './purchaseLimit';
 
 export { SUPER_ADMIN_USER_ID, ORDER_STATUSES };
 
@@ -641,6 +648,7 @@ function toCatalogVillageShape(dirRow) {
 }
 
 function toCatalogProductShape(p, categoryName = p.category_name ?? null) {
+  const limitCfg = normalizePurchaseLimitConfig(p);
   return {
     id: p.id,
     village_id: p.village_id,
@@ -662,6 +670,10 @@ function toCatalogProductShape(p, categoryName = p.category_name ?? null) {
     image_url: p.image_url ?? null,
     is_featured: Boolean(p.is_featured),
     sort_order: Number(p.sort_order ?? 0),
+    purchase_limit_enabled: limitCfg.enabled,
+    purchase_limit_identity: limitCfg.identity,
+    purchase_limit_max_qty: limitCfg.maxQty,
+    purchase_limit_period: limitCfg.period,
     updated_at: p.updated_at || '2026-11-09T00:00:00Z',
   };
 }
@@ -672,6 +684,7 @@ export function syncDemoProductStockStatus(product) {
   const stockQty = Math.max(0, Math.floor(Number(product.stock_qty ?? 0) || 0));
   const minStock = Math.max(0, Math.floor(Number(product.min_stock ?? 5) || 0));
   const costPrice = Math.max(0, Math.round(Number(product.cost_price ?? 0) || 0));
+  const limitCfg = normalizePurchaseLimitConfig(product);
   let stockStatus = product.stock_status || 'ready';
 
   if (trackStock && stockStatus !== 'pre-order') {
@@ -689,6 +702,10 @@ export function syncDemoProductStockStatus(product) {
     cost_price: costPrice,
     track_stock: trackStock,
     stock_status: stockStatus,
+    purchase_limit_enabled: limitCfg.enabled,
+    purchase_limit_identity: limitCfg.identity,
+    purchase_limit_max_qty: limitCfg.maxQty,
+    purchase_limit_period: limitCfg.period,
   };
 }
 
@@ -1075,6 +1092,7 @@ export function resetDemoAdminData() {
   resetDemoStockMovements();
   resetDemoOrderLogs();
   resetDemoOrders();
+  resetDemoCustomers();
   resetDemoSuppliersAndPOs();
 }
 
@@ -1805,13 +1823,20 @@ export function getDemoAdminProductsByVillageId(villageId) {
   const villageName = village ? village.name : null;
   const list = demoProductsByVillage[vid] || [];
   return list
-    .map((p) => ({
-      ...p,
-      master_product_id: p.master_product_id ?? null,
-      category_name: p.category_id ? (catMap.get(p.category_id) ?? null) : null,
-      kdkmp_name: kdkmpName,
-      village_name: villageName,
-    }))
+    .map((p) => {
+      const limitCfg = normalizePurchaseLimitConfig(p);
+      return {
+        ...p,
+        master_product_id: p.master_product_id ?? null,
+        category_name: p.category_id ? (catMap.get(p.category_id) ?? null) : null,
+        kdkmp_name: kdkmpName,
+        village_name: villageName,
+        purchase_limit_enabled: limitCfg.enabled,
+        purchase_limit_identity: limitCfg.identity,
+        purchase_limit_max_qty: limitCfg.maxQty,
+        purchase_limit_period: limitCfg.period,
+      };
+    })
     .sort((a, b) => (a.sort_order ?? 0) - (b.sort_order ?? 0) || a.name.localeCompare(b.name, 'id'));
 }
 
@@ -1826,12 +1851,17 @@ export function getAllDemoAdminProducts() {
     const kdkmpName = v ? (v.business_name || `KDKMP Desa ${v.name}`) : 'KDKMP';
     const villageName = v ? v.name : '';
     for (const p of products) {
+      const limitCfg = normalizePurchaseLimitConfig(p);
       allProducts.push({
         ...p,
         master_product_id: p.master_product_id ?? null,
         category_name: p.category_id ? (catMap.get(p.category_id) ?? p.category_name ?? null) : null,
         kdkmp_name: kdkmpName,
         village_name: villageName,
+        purchase_limit_enabled: limitCfg.enabled,
+        purchase_limit_identity: limitCfg.identity,
+        purchase_limit_max_qty: limitCfg.maxQty,
+        purchase_limit_period: limitCfg.period,
       });
     }
   }
@@ -2071,6 +2101,10 @@ export function adoptDemoMasterProduct({
   track_stock = true,
   stock_status = 'ready',
   is_featured = false,
+  purchase_limit_enabled = false,
+  purchase_limit_identity = 'ktp',
+  purchase_limit_max_qty = 1,
+  purchase_limit_period = 'daily',
   actorUserId = null,
 } = {}) {
   const vid = String(villageId ?? '').trim();
@@ -2112,6 +2146,13 @@ export function adoptDemoMasterProduct({
     .toString(16)
     .padStart(4, '0')}`.slice(-12);
 
+  const limitCfg = normalizePurchaseLimitConfig({
+    purchase_limit_enabled,
+    purchase_limit_identity,
+    purchase_limit_max_qty,
+    purchase_limit_period,
+  });
+
   const created = syncDemoProductStockStatus({
     id: `00000000-0000-4000-8600-${suffix}`,
     village_id: vid,
@@ -2131,6 +2172,10 @@ export function adoptDemoMasterProduct({
     track_stock: parsedTrackStock,
     image_url: master.image_url,
     is_featured: Boolean(is_featured),
+    purchase_limit_enabled: limitCfg.enabled,
+    purchase_limit_identity: limitCfg.identity,
+    purchase_limit_max_qty: limitCfg.maxQty,
+    purchase_limit_period: limitCfg.period,
     sort_order: maxSort + 1,
     updated_at: nowIso,
   });
@@ -3131,7 +3176,9 @@ export function getDemoOrders({
       (o) =>
         o.customer_name.toLowerCase().includes(q) ||
         o.order_number.toLowerCase().includes(q) ||
-        (o.customer_phone && o.customer_phone.includes(q))
+        (o.customer_phone && o.customer_phone.includes(q)) ||
+        (o.customer_nik && o.customer_nik.includes(q)) ||
+        (o.customer_kk && o.customer_kk.includes(q))
     );
   }
 
@@ -3144,6 +3191,8 @@ export function createDemoOrder({
   customerName,
   customerPhone = '',
   customerAddress = '',
+  customerNik = '',
+  customerKk = '',
   deliveryMethod = 'Diantar',
   paymentMethod = 'COD',
   items = [],
@@ -3152,6 +3201,7 @@ export function createDemoOrder({
   note = '',
   status = 'pending',
   orderNumber,
+  createdAt = null,
 }) {
   if (!villageId) {
     throw new Error('ID Koperasi wajib diisi.');
@@ -3159,6 +3209,10 @@ export function createDemoOrder({
   if (!customerName || !String(customerName).trim()) {
     throw new Error('Nama pemesan wajib diisi.');
   }
+
+  const cleanNik = sanitizeDigitId(customerNik, 16);
+  const cleanKk = sanitizeDigitId(customerKk, 16);
+  const resolvedCreatedAt = createdAt ? new Date(createdAt).toISOString() : new Date().toISOString();
 
   const safeItems = Array.isArray(items)
     ? items.map((it) => ({
@@ -3190,6 +3244,8 @@ export function createDemoOrder({
     customer_name: String(customerName).trim(),
     customer_phone: String(customerPhone || '').trim(),
     customer_address: String(customerAddress || '').trim(),
+    customer_nik: isValidNik(cleanNik) ? cleanNik : null,
+    customer_kk: isValidKk(cleanKk) ? cleanKk : null,
     delivery_method: String(deliveryMethod || 'Diantar').trim(),
     payment_method: String(paymentMethod || 'COD').trim(),
     items: safeItems,
@@ -3205,8 +3261,8 @@ export function createDemoOrder({
     stock_deducted: false,
     note: String(note || '').trim(),
     status: ORDER_STATUSES.includes(status) ? status : 'pending',
-    created_at: now.toISOString(),
-    updated_at: now.toISOString(),
+    created_at: resolvedCreatedAt,
+    updated_at: resolvedCreatedAt,
   };
 
   const current = getDemoOrders({ isSuperAdmin: true });
@@ -3477,6 +3533,567 @@ export function resetDemoOrders() {
   writePersistedDemoOrders(null);
   demoOrders = generateInitialDemoOrders();
   return demoOrders;
+}
+
+export const DEMO_CUSTOMERS_KEY = 'kdkmp:demo_customers';
+let demoCustomers = null;
+let demoCustomerSeq = 1;
+
+function ensureDemoCustomers() {
+  if (!demoCustomers) {
+    demoCustomers = readPersistedDemoList(DEMO_CUSTOMERS_KEY) || [];
+  }
+  return demoCustomers;
+}
+
+function writeDemoCustomers(nextList) {
+  demoCustomers = nextList;
+  writePersistedDemoList(DEMO_CUSTOMERS_KEY, nextList);
+}
+
+export function resetDemoCustomers() {
+  writeDemoCustomers(null);
+  demoCustomers = [];
+  demoCustomerSeq = 1;
+}
+
+export function getDemoCustomersByVillage(villageId) {
+  const vid = String(villageId ?? '').trim();
+  return ensureDemoCustomers()
+    .filter((c) => !vid || c.village_id === vid)
+    .map((c) => ({ ...c }));
+}
+
+function enrichDemoCustomer(c) {
+  if (!c) return null;
+  const village = demoVillages.find((v) => v.id === c.village_id);
+  return {
+    ...c,
+    village_name: village?.business_name || village?.name || '',
+  };
+}
+
+export function getDemoAdminCustomers({
+  villageId = null,
+  search = '',
+  kkStatus = 'all',
+  isSuperAdmin = false,
+} = {}) {
+  const vid = String(villageId ?? '').trim();
+  let list = ensureDemoCustomers().map(enrichDemoCustomer);
+
+  if (!isSuperAdmin) {
+    if (!vid) return [];
+    list = list.filter((c) => c.village_id === vid);
+  } else if (vid) {
+    list = list.filter((c) => c.village_id === vid);
+  }
+
+  if (kkStatus === 'with_kk') {
+    list = list.filter((c) => Boolean(c.kk_number));
+  } else if (kkStatus === 'without_kk') {
+    list = list.filter((c) => !c.kk_number);
+  }
+
+  if (search && String(search).trim()) {
+    const q = String(search).trim().toLowerCase();
+    list = list.filter(
+      (c) =>
+        (c.full_name && c.full_name.toLowerCase().includes(q)) ||
+        (c.nik && c.nik.includes(q)) ||
+        (c.kk_number && c.kk_number.includes(q)) ||
+        (c.phone && c.phone.toLowerCase().includes(q)) ||
+        (c.address && c.address.toLowerCase().includes(q))
+    );
+  }
+
+  return list.sort(
+    (a, b) => new Date(b.updated_at || b.created_at) - new Date(a.updated_at || a.created_at)
+  );
+}
+
+export function createDemoCustomer(
+  payload = {},
+  { isSuperAdmin = false, villageId = null } = {}
+) {
+  if (isSuperAdmin) {
+    throw new Error('Akses ditolak. Super Admin hanya memiliki akses baca untuk data pelanggan.');
+  }
+  const vid = String(payload.villageId ?? payload.village_id ?? villageId ?? '').trim();
+  if (!vid) {
+    throw new Error('KDKMP belum dipilih.');
+  }
+
+  const cleanNik = sanitizeDigitId(payload.nik, 16);
+  if (!isValidNik(cleanNik)) {
+    throw new Error('NIK wajib 16 digit angka.');
+  }
+
+  const rawKk = String(payload.kk_number ?? payload.kkNumber ?? '').trim();
+  const cleanKk = sanitizeDigitId(rawKk, 16);
+  if (rawKk && !isValidKk(cleanKk)) {
+    throw new Error('No. KK harus 16 digit angka.');
+  }
+
+  const cleanName = String(payload.full_name ?? payload.fullName ?? '').trim();
+  if (!cleanName) {
+    throw new Error('Nama pelanggan wajib diisi.');
+  }
+
+  const current = ensureDemoCustomers();
+  const duplicate = current.find(
+    (c) => c.village_id === vid && sanitizeDigitId(c.nik, 16) === cleanNik
+  );
+  if (duplicate) {
+    throw new Error('NIK ini sudah terdaftar di KDKMP ini.');
+  }
+
+  const nowIso = new Date().toISOString();
+  demoCustomerSeq += 1;
+  const created = {
+    id: `00000000-0000-4000-8700-${String(demoCustomerSeq).padStart(12, '0')}`,
+    village_id: vid,
+    nik: cleanNik,
+    kk_number: cleanKk || null,
+    full_name: cleanName,
+    phone: String(payload.phone ?? '').trim() || null,
+    address: String(payload.address ?? '').trim() || null,
+    created_at: nowIso,
+    updated_at: nowIso,
+  };
+  writeDemoCustomers([created, ...current]);
+  return enrichDemoCustomer(created);
+}
+
+export function updateDemoCustomer(
+  customerId,
+  patch = {},
+  { isSuperAdmin = false, villageId = null } = {}
+) {
+  if (isSuperAdmin) {
+    throw new Error('Akses ditolak. Super Admin hanya memiliki akses baca untuk data pelanggan.');
+  }
+  const current = ensureDemoCustomers();
+  const idx = current.findIndex((c) => c.id === customerId);
+  if (idx < 0) {
+    throw new Error('Data pelanggan tidak ditemukan.');
+  }
+  const existing = current[idx];
+  if (villageId && existing.village_id !== villageId) {
+    throw new Error('Akses ditolak. Anda hanya dapat mengubah data pelanggan KDKMP Anda sendiri.');
+  }
+
+  const nextNik =
+    patch.nik !== undefined ? sanitizeDigitId(patch.nik, 16) : existing.nik;
+  if (!isValidNik(nextNik)) {
+    throw new Error('NIK wajib 16 digit angka.');
+  }
+
+  const duplicate = current.find(
+    (c) =>
+      c.id !== customerId &&
+      c.village_id === existing.village_id &&
+      sanitizeDigitId(c.nik, 16) === nextNik
+  );
+  if (duplicate) {
+    throw new Error('NIK ini sudah terdaftar di KDKMP ini.');
+  }
+
+  let nextKk = existing.kk_number;
+  if (patch.kk_number !== undefined || patch.kkNumber !== undefined) {
+    const rawKk = String(patch.kk_number ?? patch.kkNumber ?? '').trim();
+    const cleanKk = sanitizeDigitId(rawKk, 16);
+    if (rawKk && !isValidKk(cleanKk)) {
+      throw new Error('No. KK harus 16 digit angka.');
+    }
+    nextKk = cleanKk || null;
+  }
+
+  const nextName =
+    patch.full_name !== undefined || patch.fullName !== undefined
+      ? String(patch.full_name ?? patch.fullName ?? '').trim()
+      : existing.full_name;
+  if (!nextName) {
+    throw new Error('Nama pelanggan wajib diisi.');
+  }
+
+  const nextPhone =
+    patch.phone !== undefined ? String(patch.phone ?? '').trim() || null : existing.phone;
+  const nextAddress =
+    patch.address !== undefined ? String(patch.address ?? '').trim() || null : existing.address;
+
+  const updated = {
+    ...existing,
+    nik: nextNik,
+    kk_number: nextKk,
+    full_name: nextName,
+    phone: nextPhone,
+    address: nextAddress,
+    updated_at: new Date().toISOString(),
+  };
+  writeDemoCustomers(current.map((c, i) => (i === idx ? updated : c)));
+  return enrichDemoCustomer(updated);
+}
+
+export function deleteDemoCustomer(
+  customerId,
+  { isSuperAdmin = false, villageId = null } = {}
+) {
+  if (isSuperAdmin) {
+    throw new Error('Akses ditolak. Super Admin hanya memiliki akses baca untuk data pelanggan.');
+  }
+  const current = ensureDemoCustomers();
+  const existing = current.find((c) => c.id === customerId);
+  if (!existing) {
+    throw new Error('Data pelanggan tidak ditemukan.');
+  }
+  if (villageId && existing.village_id !== villageId) {
+    throw new Error('Akses ditolak. Anda hanya dapat menghapus data pelanggan KDKMP Anda sendiri.');
+  }
+  writeDemoCustomers(current.filter((c) => c.id !== customerId));
+  return { success: true };
+}
+
+function upsertDemoCustomer({
+  villageId,
+  nik,
+  kkNumber = '',
+  fullName = '',
+  phone = '',
+  address = '',
+  allowOverrideKk = false,
+  allowOverrideProfile = false,
+}) {
+  const vid = String(villageId ?? '').trim();
+  const cleanNik = sanitizeDigitId(nik, 16);
+  if (!vid || !isValidNik(cleanNik)) return null;
+
+  const cleanKk = sanitizeDigitId(kkNumber, 16);
+  const validKk = isValidKk(cleanKk) ? cleanKk : null;
+  const cleanName = String(fullName ?? '').trim();
+  const cleanPhone = String(phone ?? '').trim() || null;
+  const cleanAddress = String(address ?? '').trim() || null;
+  const nowIso = new Date().toISOString();
+
+  const current = ensureDemoCustomers();
+  const idx = current.findIndex(
+    (c) => c.village_id === vid && sanitizeDigitId(c.nik, 16) === cleanNik
+  );
+
+  if (idx >= 0) {
+    const prev = current[idx];
+    const nextKk =
+      allowOverrideKk && validKk
+        ? validKk
+        : prev.kk_number || validKk || null;
+    const updated = {
+      ...prev,
+      kk_number: nextKk,
+      full_name: allowOverrideProfile
+        ? cleanName || prev.full_name
+        : prev.full_name || cleanName,
+      phone: allowOverrideProfile ? cleanPhone ?? prev.phone : prev.phone || cleanPhone,
+      address: allowOverrideProfile
+        ? cleanAddress ?? prev.address
+        : prev.address || cleanAddress,
+      updated_at: nowIso,
+    };
+    writeDemoCustomers(current.map((c, i) => (i === idx ? updated : c)));
+    return { ...updated };
+  }
+
+  demoCustomerSeq += 1;
+  const created = {
+    id: `00000000-0000-4000-8700-${String(demoCustomerSeq).padStart(12, '0')}`,
+    village_id: vid,
+    nik: cleanNik,
+    kk_number: validKk,
+    full_name: cleanName,
+    phone: cleanPhone,
+    address: cleanAddress,
+    created_at: nowIso,
+    updated_at: nowIso,
+  };
+  writeDemoCustomers([created, ...current]);
+  return { ...created };
+}
+
+export function checkDemoPublicPurchaseLimit({
+  villageId,
+  nik = '',
+  kkNumber = '',
+  items = [],
+  now = new Date(),
+} = {}) {
+  const vid = String(villageId ?? '').trim();
+  const village = demoVillages.find((v) => v.id === vid);
+  const sub = village ? demoSubdistricts.find((s) => s.id === village.subdistrict_id) : null;
+  if (!village || !village.is_active || !sub || !sub.is_active) {
+    throw new Error('KDKMP tidak aktif atau tidak ditemukan.');
+  }
+
+  return evaluatePurchaseLimits({
+    villageId: vid,
+    nik,
+    kkNumber,
+    items,
+    products: demoProductsByVillage[vid] || [],
+    orders: getDemoOrders({ isSuperAdmin: true }),
+    customers: ensureDemoCustomers(),
+    allowOverrideKk: false,
+    includeCustomer: false,
+    referenceDate: now,
+  });
+}
+
+export function checkDemoAdminPurchaseLimit({
+  villageId,
+  nik = '',
+  kkNumber = '',
+  items = [],
+  excludeOrderId = null,
+  allowOverrideKk = false,
+  now = new Date(),
+} = {}) {
+  const vid = String(villageId ?? '').trim();
+  return evaluatePurchaseLimits({
+    villageId: vid,
+    nik,
+    kkNumber,
+    items,
+    products: demoProductsByVillage[vid] || [],
+    orders: getDemoOrders({ isSuperAdmin: true }),
+    customers: ensureDemoCustomers(),
+    excludeOrderId,
+    allowOverrideKk,
+    includeCustomer: true,
+    referenceDate: now,
+  });
+}
+
+export function submitDemoPublicOrder(payload = {}) {
+  const vid = String(payload.villageId ?? payload.village_id ?? '').trim();
+  const village = demoVillages.find((v) => v.id === vid);
+  const sub = village ? demoSubdistricts.find((s) => s.id === village.subdistrict_id) : null;
+  if (!village || !village.is_active || !sub || !sub.is_active) {
+    throw new Error('KDKMP tidak aktif atau tidak ditemukan.');
+  }
+
+  const cleanName = String(payload.customerName ?? payload.customer_name ?? '').trim();
+  if (!cleanName) {
+    throw new Error('Nama penerima wajib diisi.');
+  }
+
+  const rawItems = Array.isArray(payload.items) ? payload.items : [];
+  if (rawItems.length === 0) {
+    throw new Error('Keranjang belanja masih kosong.');
+  }
+
+  const rawNik = String(payload.customerNik ?? payload.customer_nik ?? '').trim();
+  const rawKk = String(payload.customerKk ?? payload.customer_kk ?? '').trim();
+  const cleanNik = sanitizeDigitId(rawNik, 16);
+  const cleanKk = sanitizeDigitId(rawKk, 16);
+
+  if (rawNik && !isValidNik(cleanNik)) {
+    throw new Error('NIK harus 16 digit angka.');
+  }
+  if (rawKk && !isValidKk(cleanKk)) {
+    throw new Error('No. KK harus 16 digit angka.');
+  }
+
+  const evalRes = evaluatePurchaseLimits({
+    villageId: vid,
+    nik: cleanNik,
+    kkNumber: cleanKk,
+    items: rawItems,
+    products: demoProductsByVillage[vid] || [],
+    orders: getDemoOrders({ isSuperAdmin: true }),
+    customers: ensureDemoCustomers(),
+    allowOverrideKk: false,
+    includeCustomer: true,
+    referenceDate: payload.now || new Date(),
+  });
+
+  if (evalRes.has_limited_items) {
+    if (!isValidNik(cleanNik)) {
+      throw new Error('NIK (16 digit) wajib diisi untuk produk dengan pembatasan pembelian.');
+    }
+    if (!evalRes.allowed) {
+      throw new Error(evalRes.reason || 'Melebihi batas pembelian produk.');
+    }
+  }
+
+  const effectiveKk = evalRes.customer?.kk_number || (isValidKk(cleanKk) ? cleanKk : '');
+  if (isValidNik(cleanNik)) {
+    upsertDemoCustomer({
+      villageId: vid,
+      nik: cleanNik,
+      kkNumber: effectiveKk,
+      fullName: cleanName,
+      phone: payload.customerPhone ?? payload.customer_phone ?? '',
+      address: payload.customerAddress ?? payload.customer_address ?? '',
+      allowOverrideKk: false,
+      allowOverrideProfile: false,
+    });
+  }
+
+  return createDemoOrder({
+    villageId: vid,
+    customerName: cleanName,
+    customerPhone: payload.customerPhone ?? payload.customer_phone ?? '',
+    customerAddress: payload.customerAddress ?? payload.customer_address ?? '',
+    customerNik: cleanNik,
+    customerKk: effectiveKk,
+    deliveryMethod: payload.deliveryMethod ?? payload.delivery_method ?? 'Diantar',
+    paymentMethod: payload.paymentMethod ?? payload.payment_method ?? 'COD',
+    items: rawItems,
+    itemsCount: payload.itemsCount ?? payload.items_count,
+    total: payload.total,
+    note: payload.note ?? '',
+    status: 'pending',
+    createdAt: payload.now || null,
+  });
+}
+
+export function saveDemoAdminOrderWithLimits(
+  payload = {},
+  { isSuperAdmin = false, villageId = null } = {}
+) {
+  if (isSuperAdmin) {
+    throw new Error('Akses ditolak. Super Admin hanya memiliki akses baca untuk transaksi.');
+  }
+  const vid = String(payload.villageId ?? payload.village_id ?? villageId ?? '').trim();
+  if (!vid) {
+    throw new Error('Koperasi desa tidak ditemukan.');
+  }
+  const orderId = payload.orderId || payload.id || null;
+  let existing = null;
+  if (orderId) {
+    existing = getDemoOrderById(orderId, { isSuperAdmin: false, villageId: vid });
+    if (!existing) {
+      throw new Error('Transaksi tidak ditemukan.');
+    }
+    assertDemoOrderMutable(existing, { isSuperAdmin, villageId: vid }, 'mengelola');
+  }
+
+  const cleanName = String(payload.customerName ?? payload.customer_name ?? '').trim();
+  if (!cleanName) {
+    throw new Error('Nama pemesan wajib diisi.');
+  }
+
+  const itemsToCheck =
+    existing && existing.stock_deducted
+      ? existing.items
+      : Array.isArray(payload.items)
+        ? payload.items
+        : [];
+  if (itemsToCheck.length === 0) {
+    throw new Error('Daftar produk tidak boleh kosong.');
+  }
+
+  const rawNik = String(payload.customerNik ?? payload.customer_nik ?? '').trim();
+  const rawKk = String(payload.customerKk ?? payload.customer_kk ?? '').trim();
+  const cleanNik = sanitizeDigitId(rawNik, 16);
+  const cleanKk = sanitizeDigitId(rawKk, 16);
+  const allowOverrideKk = Boolean(payload.allowOverrideKk ?? payload.allow_override_kk);
+
+  if (rawNik && !isValidNik(cleanNik)) {
+    throw new Error('NIK harus 16 digit angka.');
+  }
+  if (rawKk && !isValidKk(cleanKk)) {
+    throw new Error('No. KK harus 16 digit angka.');
+  }
+
+  const evalRes = evaluatePurchaseLimits({
+    villageId: vid,
+    nik: cleanNik,
+    kkNumber: cleanKk,
+    items: itemsToCheck,
+    products: demoProductsByVillage[vid] || [],
+    orders: getDemoOrders({ isSuperAdmin: true }),
+    customers: ensureDemoCustomers(),
+    excludeOrderId: orderId,
+    allowOverrideKk,
+    includeCustomer: true,
+    referenceDate: payload.now || new Date(),
+  });
+
+  if (evalRes.has_limited_items) {
+    if (!isValidNik(cleanNik)) {
+      throw new Error('NIK (16 digit) wajib diisi untuk produk dengan pembatasan pembelian.');
+    }
+    if (!evalRes.allowed) {
+      throw new Error(evalRes.reason || 'Melebihi batas pembelian produk.');
+    }
+  }
+
+  let effectiveKk = evalRes.customer?.kk_number || '';
+  if (allowOverrideKk && isValidKk(cleanKk)) {
+    effectiveKk = cleanKk;
+  } else if (!effectiveKk && isValidKk(cleanKk)) {
+    effectiveKk = cleanKk;
+  }
+
+  if (isValidNik(cleanNik)) {
+    upsertDemoCustomer({
+      villageId: vid,
+      nik: cleanNik,
+      kkNumber: effectiveKk,
+      fullName: cleanName,
+      phone: payload.customerPhone ?? payload.customer_phone ?? '',
+      address: payload.customerAddress ?? payload.customer_address ?? '',
+      allowOverrideKk,
+      allowOverrideProfile: true,
+    });
+  }
+
+  if (orderId) {
+    const patch = {
+      customer_name: cleanName,
+      customer_phone: String(payload.customerPhone ?? payload.customer_phone ?? '').trim(),
+      customer_address: String(payload.customerAddress ?? payload.customer_address ?? '').trim(),
+      customer_nik: isValidNik(cleanNik) ? cleanNik : null,
+      customer_kk: isValidKk(effectiveKk) ? effectiveKk : null,
+      delivery_method: String(payload.deliveryMethod ?? payload.delivery_method ?? 'Diantar').trim(),
+      payment_method: String(payload.paymentMethod ?? payload.payment_method ?? 'COD').trim(),
+      note: String(payload.note ?? '').trim(),
+    };
+    if (!existing.stock_deducted) {
+      const safeItems = itemsToCheck.map((it) => ({
+        product_id: String(it.product_id ?? it.productId ?? it.id ?? '').trim(),
+        name: String(it.name || 'Produk').trim(),
+        qty: Math.max(1, Math.round(Number(it.qty) || 1)),
+        price: Math.max(0, Math.round(Number(it.price) || 0)),
+        unit: String(it.unit || 'pcs').trim(),
+      }));
+      const totalQty = safeItems.reduce((sum, it) => sum + it.qty, 0);
+      patch.items = safeItems;
+      patch.items_count = Math.max(1, Math.round(Number(payload.itemsCount ?? payload.items_count) || totalQty || 1));
+      patch.total =
+        payload.total !== undefined
+          ? Math.max(0, Math.round(Number(payload.total) || 0))
+          : safeItems.reduce((sum, it) => sum + it.qty * it.price, 0);
+      patch.subtotal = patch.total;
+    }
+    return updateDemoOrder(orderId, patch, { isSuperAdmin: false, villageId: vid });
+  }
+
+  return createDemoOrder({
+    villageId: vid,
+    customerName: cleanName,
+    customerPhone: payload.customerPhone ?? payload.customer_phone ?? '',
+    customerAddress: payload.customerAddress ?? payload.customer_address ?? '',
+    customerNik: cleanNik,
+    customerKk: effectiveKk,
+    deliveryMethod: payload.deliveryMethod ?? payload.delivery_method ?? 'Diantar',
+    paymentMethod: payload.paymentMethod ?? payload.payment_method ?? 'COD',
+    items: itemsToCheck,
+    itemsCount: payload.itemsCount ?? payload.items_count,
+    total: payload.total,
+    note: payload.note ?? '',
+    status: 'pending',
+    createdAt: payload.now || null,
+  });
 }
 
 function readPersistedDemoList(storageKey) {

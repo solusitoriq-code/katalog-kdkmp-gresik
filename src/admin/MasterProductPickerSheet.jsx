@@ -28,6 +28,10 @@ import {
   filterAndOrderMasterProducts,
 } from './adminProductUtils';
 import { BarcodeScannerModal } from './BarcodeScannerModal';
+import {
+  PURCHASE_LIMIT_IDENTITY_OPTIONS,
+  PURCHASE_LIMIT_PERIOD_OPTIONS,
+} from '../lib/purchaseLimit';
 
 export function MasterProductPickerSheet({
   open,
@@ -73,6 +77,10 @@ export function MasterProductPickerSheet({
   const [minStockInput, setMinStockInput] = useState('0');
   const [stockStatus, setStockStatus] = useState('habis');
   const [isFeatured, setIsFeatured] = useState(false);
+  const [purchaseLimitEnabled, setPurchaseLimitEnabled] = useState(false);
+  const [purchaseLimitIdentity, setPurchaseLimitIdentity] = useState('ktp');
+  const [purchaseLimitMaxQtyInput, setPurchaseLimitMaxQtyInput] = useState('1');
+  const [purchaseLimitPeriod, setPurchaseLimitPeriod] = useState('daily');
   const [formError, setFormError] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
 
@@ -158,6 +166,10 @@ export function MasterProductPickerSheet({
     setMinStockInput('0');
     setStockStatus('habis');
     setIsFeatured(false);
+    setPurchaseLimitEnabled(false);
+    setPurchaseLimitIdentity('ktp');
+    setPurchaseLimitMaxQtyInput('1');
+    setPurchaseLimitPeriod('daily');
     setFormError('');
   };
 
@@ -180,20 +192,40 @@ export function MasterProductPickerSheet({
       return;
     }
 
+    const parsedPurchaseLimitMaxQty = purchaseLimitEnabled
+      ? parseFormattedInt(purchaseLimitMaxQtyInput)
+      : 1;
+    if (
+      purchaseLimitEnabled &&
+      (parsedPurchaseLimitMaxQty === null || parsedPurchaseLimitMaxQty < 1)
+    ) {
+      setFormError('Maksimal pembelian minimal 1.');
+      return;
+    }
+
     setIsSubmitting(true);
     try {
-      const created = await adoptMasterProduct(
-        {
-          villageId,
-          masterProductId: selectedMaster.id,
-          stock_qty: parsedStockQty ?? 0,
-          min_stock: parsedMinStock ?? 0,
-          track_stock: trackStock,
-          stock_status: stockStatus,
-          is_featured: isFeatured,
-        },
-        { isDemo, actorUserId }
-      );
+      const adoptPayload = {
+        villageId,
+        masterProductId: selectedMaster.id,
+        stock_qty: parsedStockQty ?? 0,
+        min_stock: parsedMinStock ?? 0,
+        track_stock: trackStock,
+        stock_status: stockStatus,
+        is_featured: isFeatured,
+        ...(purchaseLimitEnabled
+          ? {
+              purchase_limit_enabled: true,
+              purchase_limit_identity: purchaseLimitIdentity,
+              purchase_limit_max_qty: parsedPurchaseLimitMaxQty ?? 1,
+              purchase_limit_period: purchaseLimitPeriod,
+            }
+          : {}),
+      };
+      const created = await adoptMasterProduct(adoptPayload, {
+        isDemo,
+        actorUserId,
+      });
       onAdopted?.(created);
       onClose?.();
     } catch (err) {
@@ -398,6 +430,60 @@ export function MasterProductPickerSheet({
                 onChange={(e) => setStockStatus(e.target.value)}
                 options={PRODUCT_STOCK_OPTIONS}
               />
+            </div>
+
+            <div className="space-y-3 rounded-lg border border-border bg-surface px-3.5 py-2.5">
+              <div className="flex items-center justify-between gap-3">
+                <span className="text-sm font-medium text-text">
+                  Batasi Pembelian per Pembeli
+                </span>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={purchaseLimitEnabled}
+                  aria-label="Batasi Pembelian per Pembeli"
+                  onClick={() => setPurchaseLimitEnabled((prev) => !prev)}
+                  className={`inline-flex min-h-11 min-w-16 items-center justify-center rounded-lg border px-3 py-1.5 text-xs font-semibold transition-colors cursor-pointer ${
+                    purchaseLimitEnabled
+                      ? 'border-primary-700 bg-primary-700 text-white'
+                      : 'border-border bg-surface-3 text-text-2'
+                  }`}
+                >
+                  {purchaseLimitEnabled ? 'Aktif' : 'Nonaktif'}
+                </button>
+              </div>
+
+              {purchaseLimitEnabled && (
+                <div className="grid grid-cols-1 gap-3 border-t border-border pt-3 md:grid-cols-3">
+                  <Select
+                    label="Basis Identitas"
+                    value={purchaseLimitIdentity}
+                    onChange={(e) => setPurchaseLimitIdentity(e.target.value)}
+                    options={PURCHASE_LIMIT_IDENTITY_OPTIONS}
+                  />
+
+                  <Input
+                    label="Maksimal Jumlah"
+                    type="text"
+                    inputMode="numeric"
+                    value={purchaseLimitMaxQtyInput}
+                    onChange={(e) =>
+                      setPurchaseLimitMaxQtyInput(
+                        formatDigitsInput(e.target.value)
+                      )
+                    }
+                    placeholder="1"
+                    className="tabular-nums text-right"
+                  />
+
+                  <Select
+                    label="Periode Reset"
+                    value={purchaseLimitPeriod}
+                    onChange={(e) => setPurchaseLimitPeriod(e.target.value)}
+                    options={PURCHASE_LIMIT_PERIOD_OPTIONS}
+                  />
+                </div>
+              )}
             </div>
 
             <div className="flex items-center justify-between rounded-lg border border-border bg-surface px-3.5 py-2.5">

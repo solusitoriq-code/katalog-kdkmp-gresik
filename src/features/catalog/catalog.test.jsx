@@ -384,6 +384,39 @@ describe('Catalog components (S05)', () => {
     expect(catalogLayoutHtml).not.toContain('class="border-b border-border bg-surface sticky top-0');
     expect(catalogLayoutHtml).toContain('href="/admin/login"');
     expect(catalogLayoutHtml).toContain('Masuk');
+
+    // 7. Purchase limit badge & order cap in ProductCard and ProductDetailSheet
+    const limitedLpg = {
+      id: 'p-lpg-3kg',
+      name: 'Gas LPG 3 Kg',
+      price: 18000,
+      unit: 'tabung',
+      stock_status: 'ready',
+      track_stock: true,
+      stock_qty: 10,
+      purchase_limit_enabled: true,
+      purchase_limit_identity: 'kk',
+      purchase_limit_max_qty: 1,
+      purchase_limit_period: 'weekly',
+    };
+    const lpgDisplayState = getProductDisplayState(limitedLpg, 1);
+    expect(lpgDisplayState.purchaseLimitLabel).toBe('Maks. 1 / KK / 7 hari');
+    expect(lpgDisplayState.maxOrderQty).toBe(1);
+    expect(lpgDisplayState.atPurchaseLimit).toBe(true);
+    expect(lpgDisplayState.atOrderLimit).toBe(true);
+
+    const lpgCardHtml = renderToStaticMarkup(
+      <ProductCard product={limitedLpg} qty={1} onSelectProduct={() => {}} />
+    );
+    expect(lpgCardHtml).toContain('Maks. 1 / KK / 7 hari');
+    expect(lpgCardHtml).toMatch(/disabled=""[^>]*aria-label="Tambah Gas LPG 3 Kg"/);
+
+    const lpgDetailHtml = renderToStaticMarkup(
+      <ProductDetailSheet product={limitedLpg} open onClose={() => {}} qty={1} />
+    );
+    expect(lpgDetailHtml).toContain('Batas pembelian:');
+    expect(lpgDetailHtml).toContain('Maks. 1 / KK / 7 hari');
+    expect(lpgDetailHtml).toMatch(/disabled=""[^>]*aria-label="Tambah Gas LPG 3 Kg"/);
   });
 });
 

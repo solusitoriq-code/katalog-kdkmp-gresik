@@ -17,5 +17,8 @@ export {
   CheckoutOrderSummary,
   CheckoutClosedNotice,
 } from './CheckoutSheet';
-export { submitCheckoutOrder } from './checkoutSubmit';
+export {
+  submitCheckoutOrder,
+  submitCheckoutOrderWithLimits,
+} from './checkoutSubmit';
 

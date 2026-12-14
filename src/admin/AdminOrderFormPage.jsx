@@ -30,11 +30,20 @@ import {
   transitionOrderStatus,
   getAdminOrderById,
   getAdminProducts,
+  checkAdminPurchaseLimit,
+  saveAdminOrderWithLimits,
 } from '../lib/api';
 import { useAuth } from './AuthContext';
 import { BarcodeScannerModal } from './BarcodeScannerModal';
 import { normalizeDeliveryOption } from '../features/checkout/checkoutUtils';
 import { computeOrderItemsCount } from './adminOrderUtils';
+import {
+  formatPurchaseLimitLabel,
+  getLimitedItemsInCart,
+  isValidKk,
+  isValidNik,
+  sanitizeDigitId,
+} from '../lib/purchaseLimit';
 
 export function AdminOrderFormPage({
   mode = 'create',
@@ -92,6 +101,15 @@ export function AdminOrderFormPage({
   const [paymentMethod, setPaymentMethod] = useState(() => effectiveInitialOrder?.payment_method || 'COD');
   const [status, setStatus] = useState(() => effectiveInitialOrder?.status || 'pending');
   const [note, setNote] = useState(() => effectiveInitialOrder?.note || '');
+  const [customerNik, setCustomerNik] = useState(() => effectiveInitialOrder?.customer_nik || '');
+  const [customerKk, setCustomerKk] = useState(() => effectiveInitialOrder?.customer_kk || '');
+  const [allowOverrideKk, setAllowOverrideKk] = useState(false);
+  const [limitCheckState, setLimitCheckState] = useState({
+    loading: false,
+    data: null,
+    error: '',
+    checkedKey: '',
+  });
   const isStockLocked = Boolean(isEditing && order?.stock_deducted);
   const [items, setItems] = useState(() => {
     if (effectiveInitialOrder?.items && Array.isArray(effectiveInitialOrder.items)) {
@@ -176,6 +194,9 @@ export function AdminOrderFormPage({
         setPaymentMethod(data.payment_method || 'COD');
         setStatus(data.status || 'pending');
         setNote(data.note || '');
+        setCustomerNik(data.customer_nik || '');
+        setCustomerKk(data.customer_kk || '');
+        setAllowOverrideKk(false);
         setItems(
           Array.isArray(data.items)
             ? data.items.map((it) => ({
@@ -220,6 +241,133 @@ export function AdminOrderFormPage({
       active = false;
     };
   }, [villageId, isDemo, initialProducts, propProducts]);
+
+  const limitedItems = useMemo(
+    () => getLimitedItemsInCart(items, products),
+    [items, products]
+  );
+  const hasLimitedItems = limitedItems.length > 0;
+  const hasKkLimitedItem = limitedItems.some((it) => it.identity === 'kk');
+  const cleanNik = sanitizeDigitId(customerNik, 16);
+  const cleanKk = sanitizeDigitId(customerKk, 16);
+  const nikReady = isValidNik(cleanNik);
+  const kkReady = isValidKk(cleanKk);
+
+  const limitedItemsKey = useMemo(
+    () =>
+      limitedItems
+        .map((it) => `${it.product_id}:${it.qty}`)
+        .sort()
+        .join(','),
+    [limitedItems]
+  );
+
+  const currentCheckKey = useMemo(() => {
+    const effectiveKkArg = kkReady ? cleanKk : '';
+    return `${villageId || ''}|${cleanNik}|${effectiveKkArg}|${limitedItemsKey}|${orderId || ''}|${allowOverrideKk ? '1' : '0'}`;
+  }, [villageId, cleanNik, kkReady, cleanKk, limitedItemsKey, orderId, allowOverrideKk]);
+
+  const activeLimitData =
+    nikReady &&
+    limitCheckState.data &&
+    limitCheckState.checkedKey.startsWith(`${villageId || ''}|${cleanNik}|`)
+      ? limitCheckState.data
+      : null;
+
+  const storedHasKk = Boolean(activeLimitData?.has_kk);
+  const registeredKkNumber = activeLimitData?.customer?.kk_number || '';
+  const showIdentitySection =
+    hasLimitedItems ||
+    Boolean(cleanNik) ||
+    Boolean(effectiveInitialOrder?.customer_nik);
+
+  const showKkInput = Boolean(
+    hasLimitedItems &&
+      hasKkLimitedItem &&
+      nikReady &&
+      activeLimitData &&
+      (!storedHasKk || allowOverrideKk)
+  );
+
+  useEffect(() => {
+    if (isSuperAdmin || !villageId || !nikReady || !hasLimitedItems) {
+      return undefined;
+    }
+
+    if (limitCheckState.checkedKey === currentCheckKey && limitCheckState.data) {
+      return undefined;
+    }
+
+    let active = true;
+    const effectiveKkArg = kkReady ? cleanKk : '';
+
+    Promise.resolve()
+      .then(() => {
+        if (!active) return null;
+        setLimitCheckState((prev) => ({
+          ...prev,
+          loading: true,
+          error: '',
+        }));
+        return checkAdminPurchaseLimit(
+          {
+            villageId,
+            nik: cleanNik,
+            kkNumber: effectiveKkArg,
+            items: limitedItems.map((it) => ({
+              product_id: it.product_id,
+              qty: it.qty,
+            })),
+            excludeOrderId: isEditing ? orderId : null,
+            allowOverrideKk,
+          },
+          { isDemo }
+        );
+      })
+      .then((res) => {
+        if (!active || !res) return;
+        setLimitCheckState({
+          loading: false,
+          data: res,
+          error: '',
+          checkedKey: currentCheckKey,
+        });
+        if (res.customer) {
+          setCustomerName((prev) => (prev.trim() ? prev : res.customer.full_name || prev));
+          setCustomerPhone((prev) => (prev.trim() ? prev : res.customer.phone || prev));
+          setCustomerAddress((prev) => (prev.trim() ? prev : res.customer.address || prev));
+        }
+      })
+      .catch((err) => {
+        if (!active) return;
+        setLimitCheckState({
+          loading: false,
+          data: null,
+          error: err?.message || 'Gagal memeriksa kuota pembelian.',
+          checkedKey: currentCheckKey,
+        });
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [
+    isSuperAdmin,
+    villageId,
+    nikReady,
+    hasLimitedItems,
+    cleanNik,
+    kkReady,
+    cleanKk,
+    limitedItems,
+    currentCheckKey,
+    limitCheckState.checkedKey,
+    limitCheckState.data,
+    isEditing,
+    orderId,
+    allowOverrideKk,
+    isDemo,
+  ]);
 
   // Block Super Admin from accessing this page
   if (isSuperAdmin) {
@@ -366,8 +514,65 @@ export function AdminOrderFormPage({
       return;
     }
 
+    if (hasLimitedItems && !nikReady) {
+      setErrorMessage('NIK pembeli wajib 16 digit untuk produk dengan batas pembelian.');
+      return;
+    }
+
+    if (!hasLimitedItems && cleanNik.length > 0 && !nikReady) {
+      setErrorMessage('NIK pembeli harus 16 digit angka.');
+      return;
+    }
+
     setIsSubmitting(true);
     try {
+      let resolvedCheck = null;
+      if (hasLimitedItems) {
+        resolvedCheck =
+          limitCheckState.checkedKey === currentCheckKey && limitCheckState.data
+            ? limitCheckState.data
+            : await checkAdminPurchaseLimit(
+                {
+                  villageId,
+                  nik: cleanNik,
+                  kkNumber: kkReady ? cleanKk : '',
+                  items: limitedItems.map((it) => ({
+                    product_id: it.product_id,
+                    qty: it.qty,
+                  })),
+                  excludeOrderId: isEditing ? orderId : null,
+                  allowOverrideKk,
+                },
+                { isDemo }
+              );
+
+        setLimitCheckState({
+          loading: false,
+          data: resolvedCheck,
+          error: '',
+          checkedKey: currentCheckKey,
+        });
+
+        const needsKkNow = Boolean(
+          resolvedCheck?.requires_kk && (!resolvedCheck?.has_kk || allowOverrideKk)
+        );
+        if (needsKkNow && !kkReady) {
+          setErrorMessage('No. KK wajib 16 digit angka untuk produk batas per KK.');
+          setIsSubmitting(false);
+          return;
+        }
+
+        if (!resolvedCheck?.allowed) {
+          setErrorMessage(
+            resolvedCheck?.reason || 'Melebihi batas pembelian produk untuk identitas ini.'
+          );
+          setIsSubmitting(false);
+          return;
+        }
+      }
+
+      const effectiveKkToSave = allowOverrideKk || !storedHasKk ? cleanKk : '';
+
       if (onSave) {
         await onSave({
           villageId,
@@ -381,7 +586,47 @@ export function AdminOrderFormPage({
           items,
           itemsCount: computedItemsCount,
           total: computedTotal,
+          ...(cleanNik ? { customerNik: cleanNik } : {}),
+          ...(effectiveKkToSave ? { customerKk: effectiveKkToSave } : {}),
         });
+      } else if (hasLimitedItems || cleanNik) {
+        const saved = await saveAdminOrderWithLimits(
+          {
+            orderId: isEditing ? orderId : null,
+            villageId,
+            customerName: customerName.trim(),
+            customerPhone: customerPhone.trim(),
+            customerAddress: deliveryMethod === 'Diantar' ? customerAddress.trim() : '',
+            deliveryMethod,
+            paymentMethod,
+            note: note.trim(),
+            items: isStockLocked && isEditing ? order?.items || items : items,
+            itemsCount:
+              isStockLocked && isEditing
+                ? order?.items_count || computedItemsCount
+                : computedItemsCount,
+            total:
+              isStockLocked && isEditing
+                ? order?.total ?? computedTotal
+                : computedTotal,
+            customerNik: cleanNik || null,
+            customerKk: effectiveKkToSave || null,
+            allowOverrideKk,
+          },
+          { isDemo, isSuperAdmin: false, villageId }
+        );
+
+        const targetId = saved?.id || orderId;
+        const currentSavedStatus =
+          saved?.status || (isEditing ? order?.status : 'pending') || 'pending';
+        if (targetId && status && status !== currentSavedStatus) {
+          await transitionOrderStatus(targetId, status, {
+            isDemo,
+            isSuperAdmin: false,
+            villageId,
+            actorUserId: auth?.user?.id,
+          });
+        }
       } else if (isEditing && orderId) {
         const patch = {
           customer_name: customerName.trim(),
@@ -892,6 +1137,146 @@ export function AdminOrderFormPage({
               <h2 className="text-xs font-bold uppercase tracking-wider text-text-2 border-b border-border pb-2.5">
                 Data Pemesan & Pengiriman
               </h2>
+
+              {showIdentitySection && (
+                <div className="space-y-3 rounded-lg border border-border bg-surface-3/40 p-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-xs font-bold text-text">
+                      Verifikasi Pembelian Terbatas
+                    </span>
+                    <div className="flex flex-wrap gap-1">
+                      {limitedItems.map((it) => (
+                        <span
+                          key={it.product_id}
+                          className="rounded border border-warn-700/30 bg-warn-50 px-1.5 py-0.5 text-[11px] font-medium text-warn-700"
+                        >
+                          {it.name} · {formatPurchaseLimitLabel(it)}
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <label htmlFor="order-customer-nik" className="text-xs font-semibold text-text">
+                      NIK Pembeli (16 digit)
+                      {hasLimitedItems && <span className="text-primary-700"> *</span>}
+                    </label>
+                    <Input
+                      id="order-customer-nik"
+                      type="text"
+                      inputMode="numeric"
+                      maxLength={16}
+                      value={cleanNik}
+                      onChange={(e) => {
+                        const nextNik = sanitizeDigitId(e.target.value, 16);
+                        setCustomerNik(nextNik);
+                        setAllowOverrideKk(false);
+                      }}
+                      placeholder="16 digit NIK KTP"
+                      className="min-h-11 text-xs md:text-sm tabular-nums"
+                      required={hasLimitedItems}
+                    />
+                  </div>
+
+                  {limitCheckState.loading && (
+                    <div role="status" aria-live="polite" className="text-xs text-text-2">
+                      Memeriksa riwayat & kuota pembelian...
+                    </div>
+                  )}
+
+                  {!limitCheckState.loading && nikReady && storedHasKk && !allowOverrideKk && (
+                    <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-surface px-3 py-2 text-xs">
+                      <span className="text-text-2">
+                        No. KK terdaftar:{' '}
+                        <span className="font-semibold text-text tabular-nums">
+                          {registeredKkNumber || 'Tersimpan'}
+                        </span>
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setAllowOverrideKk(true);
+                          setCustomerKk(registeredKkNumber || '');
+                        }}
+                        className="inline-flex min-h-11 items-center rounded-lg border border-border px-3 text-xs font-semibold text-primary-700 hover:bg-primary-50 cursor-pointer"
+                      >
+                        Ubah No. KK
+                      </button>
+                    </div>
+                  )}
+
+                  {showKkInput && (
+                    <div className="space-y-1.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <label htmlFor="order-customer-kk" className="text-xs font-semibold text-text">
+                          Nomor KK (16 digit) <span className="text-primary-700">*</span>
+                        </label>
+                        {allowOverrideKk && storedHasKk && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setAllowOverrideKk(false);
+                              setCustomerKk('');
+                            }}
+                            className="inline-flex min-h-11 items-center px-2 text-xs font-medium text-text-2 hover:text-text cursor-pointer"
+                          >
+                            Batal Ubah
+                          </button>
+                        )}
+                      </div>
+                      <Input
+                        id="order-customer-kk"
+                        type="text"
+                        inputMode="numeric"
+                        maxLength={16}
+                        value={cleanKk}
+                        onChange={(e) => setCustomerKk(sanitizeDigitId(e.target.value, 16))}
+                        placeholder="16 digit Nomor Kartu Keluarga"
+                        className="min-h-11 text-xs md:text-sm tabular-nums"
+                        required
+                      />
+                    </div>
+                  )}
+
+                  {!limitCheckState.loading && nikReady && limitCheckState.error && (
+                    <div
+                      role="alert"
+                      className="rounded-lg border border-primary-700/30 bg-primary-50 px-3 py-2 text-xs font-medium text-primary-700"
+                    >
+                      {limitCheckState.error}
+                    </div>
+                  )}
+
+                  {!limitCheckState.loading &&
+                    nikReady &&
+                    activeLimitData &&
+                    hasLimitedItems &&
+                    activeLimitData.items?.length > 0 && (
+                      <div
+                        role={activeLimitData.allowed ? 'status' : 'alert'}
+                        className={`space-y-1 rounded-lg border px-3 py-2 text-xs ${
+                          activeLimitData.allowed
+                            ? 'border-ok-700/25 bg-ok-50 text-ok-700'
+                            : 'border-primary-700/30 bg-primary-50 text-primary-700'
+                        }`}
+                      >
+                        {activeLimitData.items.map((itemStatus) => (
+                          <div
+                            key={itemStatus.product_id}
+                            className="flex flex-wrap items-center justify-between gap-2"
+                          >
+                            <span className="font-semibold">{itemStatus.product_name}</span>
+                            <span className="tabular-nums">
+                              {itemStatus.allowed
+                                ? `Sisa kuota ${itemStatus.remaining_qty} (beli ${itemStatus.requested_qty})`
+                                : itemStatus.reason || 'Melebihi batas pembelian'}
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                </div>
+              )}
 
               <div className="space-y-1.5">
                 <label htmlFor="order-customer-name" className="text-xs font-semibold text-text">

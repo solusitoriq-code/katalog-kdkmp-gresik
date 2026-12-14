@@ -106,6 +106,24 @@ describe('UI primitives', () => {
     expect(openHtml).toContain('md:w-[420px]');
     expect(openHtml).toContain('Keranjang');
     expect(openHtml).toContain('Footer');
+
+    const customModalHtml = renderToStaticMarkup(
+      <Sheet
+        open={true}
+        title="Pratinjau Poster"
+        headerExtra={<span>1.080 × 1.350 px</span>}
+        mobileFull
+        bodyClassName="flex flex-col overflow-hidden bg-surface-3 p-2"
+        footerClassName="px-3 py-2.5"
+        footer={<div>Aksi</div>}
+      >
+        Kanvas
+      </Sheet>
+    );
+    expect(customModalHtml).toContain('1.080 × 1.350 px');
+    expect(customModalHtml).toContain('top-0 h-dvh max-h-dvh');
+    expect(customModalHtml).toContain('flex flex-col overflow-hidden bg-surface-3 p-2');
+    expect(customModalHtml).toContain('px-3 py-2.5');
   });
 
   it('renders Skeleton and EmptyState (max 1 line + 1 action)', () => {

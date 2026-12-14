@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback } from 'react';
-import { Link, useNavigate } from 'react-router';
+import { Link, useLocation, useNavigate } from 'react-router';
 import {
   Search,
   Eye,
@@ -193,6 +193,18 @@ export function OrderDetailsSheet({
               <span className="text-text-3">Nama</span>
               <span className="font-semibold text-text text-right">{order.customer_name}</span>
             </div>
+            {order.customer_nik && (
+              <div className="flex justify-between gap-3">
+                <span className="text-text-3">NIK</span>
+                <span className="font-medium text-text text-right tabular-nums">{order.customer_nik}</span>
+              </div>
+            )}
+            {order.customer_kk && (
+              <div className="flex justify-between gap-3">
+                <span className="text-text-3">No. KK</span>
+                <span className="font-medium text-text text-right tabular-nums">{order.customer_kk}</span>
+              </div>
+            )}
             {order.customer_phone && (
               <div className="flex items-center justify-between gap-3">
                 <span className="text-text-3">No. WhatsApp</span>
@@ -391,6 +403,7 @@ export function AdminOrdersPage({
   initialSelectedOrder = null,
 }) {
   const navigate = useNavigate();
+  const location = useLocation();
 
   let auth = null;
   try {
@@ -410,7 +423,11 @@ export function AdminOrdersPage({
   const [orders, setOrders] = useState(() => initialOrders ?? []);
   const [loading, setLoading] = useState(() => initialOrders === null);
   const [statusFilter, setStatusFilter] = useState(initialStatus);
-  const [searchQuery, setSearchQuery] = useState(initialSearch);
+  const [searchQuery, setSearchQuery] = useState(() => {
+    if (initialSearch) return initialSearch;
+    const params = new URLSearchParams(location.search || '');
+    return params.get('search') || '';
+  });
   const [selectedVillageId, setSelectedVillageId] = useState('');
   const [page, setPage] = useState(initialPage);
   const [totalOrders, setTotalOrders] = useState(() => initialOrders?.length ?? 0);
@@ -606,7 +623,7 @@ export function AdminOrdersPage({
               setSearchQuery(e.target.value);
               setPage(1);
             }}
-            placeholder="Cari pemesan atau no. order..."
+            placeholder="Cari pemesan, NIK, No. KK, atau no. order..."
             className="pl-9 min-h-11 text-xs md:text-sm"
             aria-label="Cari transaksi"
           />
@@ -685,6 +702,13 @@ export function AdminOrdersPage({
                       <span className="font-semibold text-text text-sm">{o.customer_name}</span>
                       <DateText value={o.created_at} mode="longDateTime" className="text-text-3 text-[11px]" />
                     </div>
+                    {(o.customer_nik || o.customer_kk) && (
+                      <div className="text-text-3 tabular-nums">
+                        {o.customer_nik ? `NIK ${o.customer_nik}` : ''}
+                        {o.customer_nik && o.customer_kk ? ' · ' : ''}
+                        {o.customer_kk ? `KK ${o.customer_kk}` : ''}
+                      </div>
+                    )}
                     <div className="text-text-2">
                       <span>{o.delivery_method}</span> • <span>{o.payment_method}</span>
                     </div>
@@ -823,7 +847,14 @@ export function AdminOrdersPage({
                         <DateText value={o.created_at} mode="longDateTime" />
                       </td>
                       <td className="py-3 px-3 font-semibold text-text">
-                        {o.customer_name}
+                        <div>{o.customer_name}</div>
+                        {(o.customer_nik || o.customer_kk) && (
+                          <div className="text-[11px] font-normal text-text-3 tabular-nums">
+                            {o.customer_nik ? `NIK ${o.customer_nik}` : ''}
+                            {o.customer_nik && o.customer_kk ? ' · ' : ''}
+                            {o.customer_kk ? `KK ${o.customer_kk}` : ''}
+                          </div>
+                        )}
                       </td>
                       {isSuperAdmin && (
                         <td className="py-3 px-3 text-text-2">

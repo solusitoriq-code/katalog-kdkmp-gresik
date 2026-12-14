@@ -1,4 +1,5 @@
 import { computeDeliveryFee } from '../../lib/inventory';
+import { isValidKk, isValidNik, sanitizeDigitId } from '../../lib/purchaseLimit';
 import { calculateCartTotals } from '../cart/cartUtils';
 
 export const BUYER_STORAGE_KEY = 'kdkmp:buyer';
@@ -107,13 +108,18 @@ export function writeBuyerToStorage(buyer, customStorage) {
   return sanitized;
 }
 
-export function validateCheckoutForm(buyer = {}) {
+export function validateCheckoutForm(
+  buyer = {},
+  { requireNik = false, requireKk = false } = {}
+) {
   const errors = {};
   const trimmedName = String(buyer?.name ?? '').trim();
   const deliveryMethod = normalizeDeliveryOption(
     buyer?.deliveryMethod ?? buyer?.delivery
   );
   const trimmedAddress = String(buyer?.address ?? '').trim();
+  const cleanNik = sanitizeDigitId(buyer?.nik, 16);
+  const cleanKk = sanitizeDigitId(buyer?.kkNumber ?? buyer?.kk, 16);
 
   if (!trimmedName) {
     errors.name = 'Nama penerima wajib diisi.';
@@ -121,6 +127,14 @@ export function validateCheckoutForm(buyer = {}) {
 
   if (deliveryMethod === 'Diantar' && !trimmedAddress) {
     errors.address = 'Alamat / patokan RT-RW wajib diisi.';
+  }
+
+  if (requireNik && !isValidNik(cleanNik)) {
+    errors.nik = 'NIK wajib 16 digit angka.';
+  }
+
+  if (requireKk && !isValidKk(cleanKk)) {
+    errors.kkNumber = 'No. KK wajib 16 digit angka.';
   }
 
   return {

@@ -1,5 +1,6 @@
 import { buildOrderMessage, buildWaUrl } from '../../lib/whatsapp';
-import { recordOrderLog, createOrder } from '../../lib/publicApi';
+import { recordOrderLog, createOrder, submitPublicOrder } from '../../lib/publicApi';
+import { sanitizeDigitId } from '../../lib/purchaseLimit';
 import { calculateCartTotals } from '../cart/cartUtils';
 import {
   computeOrderPricing,
@@ -26,8 +27,10 @@ export function submitCheckoutOrder({
     village,
   });
 
+  const cleanNik = sanitizeDigitId(buyer?.nik, 16);
   const orderBuyer = {
     ...savedPrefs,
+    ...(cleanNik ? { nik: cleanNik } : {}),
     note: String(note ?? '').trim(),
   };
 
@@ -103,6 +106,108 @@ export function submitCheckoutOrder({
     totalPrice: pricing.itemsTotal,
     deliveryFee: pricing.deliveryFee,
     grandTotal: pricing.grandTotal,
+    openResult,
+  };
+}
+
+export async function submitCheckoutOrderWithLimits({
+  village,
+  items = [],
+  buyer,
+  nik = '',
+  kkNumber = '',
+  note = '',
+  now,
+  onRecordOrderLog,
+  onSubmitPublicOrder,
+  onOpenWa,
+} = {}) {
+  const { totalItems, totalPrice } = calculateCartTotals(items);
+  const savedPrefs = writeBuyerToStorage(buyer);
+  const pricing = computeOrderPricing({
+    items,
+    itemsTotal: totalPrice,
+    deliveryMethod: savedPrefs.deliveryMethod,
+    village,
+  });
+
+  const cleanNik = sanitizeDigitId(nik || buyer?.nik, 16);
+  const cleanKk = sanitizeDigitId(kkNumber || buyer?.kkNumber, 16);
+
+  const publicSubmitter = onSubmitPublicOrder || submitPublicOrder;
+  const createdOrder = await publicSubmitter({
+    villageId: village?.id,
+    customerName: savedPrefs.name,
+    customerAddress: savedPrefs.address,
+    customerPhone: buyer?.phone || '',
+    customerNik: cleanNik,
+    customerKk: cleanKk,
+    deliveryMethod: savedPrefs.deliveryMethod,
+    paymentMethod: savedPrefs.paymentMethod,
+    note: note || '',
+    items: items.map((it) => ({
+      product_id: it.productId || it.id,
+      name: it.name || 'Produk',
+      qty: Math.max(1, Math.round(Number(it.qty) || 1)),
+      price: Math.max(0, Math.round(Number(it.price) || 0)),
+      unit: it.unit || 'pcs',
+    })),
+    itemsCount: totalItems,
+    total: pricing.grandTotal,
+    now,
+  });
+
+  const orderBuyer = {
+    ...savedPrefs,
+    ...(cleanNik ? { nik: cleanNik } : {}),
+    note: String(note ?? '').trim(),
+  };
+
+  const message = buildOrderMessage({
+    village,
+    items,
+    buyer: orderBuyer,
+    deliveryFee: pricing.deliveryFee,
+    now: now ?? new Date(),
+  });
+
+  const waUrl = buildWaUrl(village?.whatsapp_number, message);
+
+  // Fire-and-forget order log insert
+  const logRecorder = onRecordOrderLog || recordOrderLog;
+  try {
+    const recordPromise = logRecorder({
+      villageId: village?.id,
+      items: items.map((it) => ({
+        product_id: it.productId || it.id,
+        qty: Math.max(1, Math.round(Number(it.qty) || 1)),
+        price: Math.max(0, Math.round(Number(it.price) || 0)),
+      })),
+      itemsCount: totalItems,
+      total: pricing.grandTotal,
+      deliveryMethod: orderBuyer.deliveryMethod,
+      paymentMethod: orderBuyer.paymentMethod,
+    });
+    if (recordPromise && typeof recordPromise.catch === 'function') {
+      recordPromise.catch(() => {});
+    }
+  } catch {
+    // ignore
+  }
+
+  const opener = onOpenWa || openWhatsAppUrl;
+  const openResult = opener(waUrl);
+
+  return {
+    url: waUrl,
+    message,
+    buyer: orderBuyer,
+    items,
+    totalItems,
+    totalPrice: pricing.itemsTotal,
+    deliveryFee: pricing.deliveryFee,
+    grandTotal: pricing.grandTotal,
+    order: createdOrder,
     openResult,
   };
 }

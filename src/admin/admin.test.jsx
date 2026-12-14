@@ -29,11 +29,14 @@ import {
 import { AdminWilayahPage } from './AdminWilayahPage';
 import { AdminUnitsPage } from './AdminUnitsPage';
 import { AdminOrdersPage, OrderDetailsSheet, OrderFormSheet } from './AdminOrdersPage';
+import { AdminOrderFormPage } from './AdminOrderFormPage';
+import { AdminCustomersPage, CustomerFormSheet } from './AdminCustomersPage';
 import { AdminProductsPage } from './AdminProductsPage';
 import { AdminPurchaseOrdersPage } from './AdminPurchaseOrdersPage';
 import { PurchaseOrderFormPage } from './PurchaseOrderFormPage';
 import { SuppliersSheet } from './SuppliersSheet';
 import { AdminReportsPage } from './AdminReportsPage';
+import { AdminPromoPage } from './AdminPromoPage';
 import { buildOperationalReportCsv } from '../lib/reportCsv';
 import { getJakartaTodayDateString, shiftIsoDate } from '../lib/inventory';
 import { computeOrderItemsCount } from './adminOrderUtils';
@@ -5829,12 +5832,16 @@ describe('AdminPromoPage & Poster Promo IG/WA', () => {
     expect(managerHtml).toContain('Unduh PNG');
     expect(managerHtml).toContain('Unduh JPG');
     expect(managerHtml).toContain('Salin Caption');
+    expect(managerHtml).toContain('Mode tata letak produk');
+    expect(managerHtml).toContain('Brosur (s.d. 12)');
+    expect(managerHtml).toContain('Kartu Besar (s.d. 6)');
     expect(managerHtml).toContain('Feed IG 4:5');
     expect(managerHtml).toContain('Persegi 1:1');
     expect(managerHtml).toContain('Story / WA 9:16');
     expect(managerHtml).toContain('Sorotan Merah');
     expect(managerHtml).toContain('Katalog Bersih');
     expect(managerHtml).toContain('Kupon Hemat');
+    expect(managerHtml).toContain('Logo Kopdes');
     expect(managerHtml).toContain('QR Katalog');
     expect(managerHtml).toContain('Nomor WhatsApp');
     // ?productId=promo-p2 preselects Minyak Goreng 2L (1/4)
@@ -5922,6 +5929,454 @@ describe('AdminPromoPage & Poster Promo IG/WA', () => {
     expect(productsHtml).toContain('href="/admin/promosi"');
     expect(productsHtml).toContain('href="/admin/promosi?productId=promo-p1"');
     expect(productsHtml).toContain('Buat poster Beras Pandan Wangi 5kg');
+  });
+
+  it('supports selectable brochure (up to 12) and large cards (up to 6) modes in AdminPromoPage', () => {
+    const twelveProducts = Array.from({ length: 12 }, (_, idx) => ({
+      id: `bulk-p${idx + 1}`,
+      village_id: GOLOKAN.id,
+      name: `Produk Sembako ${idx + 1}`,
+      price: 10000 + idx * 2500,
+      original_price: idx % 2 === 0 ? 12000 + idx * 2500 : null,
+      unit: 'pcs',
+      category_name: 'Sembako',
+      stock_status: 'ready',
+      is_featured: idx === 0,
+    }));
+    const allIds = twelveProducts.map((p) => p.id);
+
+    const brochureHtml = renderToStaticMarkup(
+      <MemoryRouter initialEntries={['/admin/promosi']}>
+        <AuthProvider
+          initialState={{
+            isLoading: false,
+            session: {
+              is_demo: true,
+              user: { id: ADMIN_GOLOKAN_ID, email: 'golokan@kdkmp-gresik.id' },
+            },
+            admin: {
+              user_id: ADMIN_GOLOKAN_ID,
+              role: 'village_admin',
+              village_id: GOLOKAN.id,
+            },
+            villages: [GOLOKAN],
+          }}
+        >
+          <AdminPromoPage
+            initialProducts={twelveProducts}
+            initialVillage={GOLOKAN}
+            initialLayoutMode="brochure"
+            initialSelectedIds={allIds}
+          />
+        </AuthProvider>
+      </MemoryRouter>
+    );
+
+    expect(brochureHtml).toContain('Maksimal 12 produk per poster');
+    expect(brochureHtml).toContain('Produk Sembako 12');
+    expect(brochureHtml).not.toContain('Lewat batas');
+
+    const cardsHtml = renderToStaticMarkup(
+      <MemoryRouter initialEntries={['/admin/promosi']}>
+        <AuthProvider
+          initialState={{
+            isLoading: false,
+            session: {
+              is_demo: true,
+              user: { id: ADMIN_GOLOKAN_ID, email: 'golokan@kdkmp-gresik.id' },
+            },
+            admin: {
+              user_id: ADMIN_GOLOKAN_ID,
+              role: 'village_admin',
+              village_id: GOLOKAN.id,
+            },
+            villages: [GOLOKAN],
+          }}
+        >
+          <AdminPromoPage
+            initialProducts={twelveProducts}
+            initialVillage={GOLOKAN}
+            initialLayoutMode="cards"
+            initialSelectedIds={allIds.slice(0, 8)}
+          />
+        </AuthProvider>
+      </MemoryRouter>
+    );
+
+    expect(cardsHtml).toContain('Maksimal 6 produk per poster');
+    expect(cardsHtml).toContain('Lewat batas');
+    expect(cardsHtml).toContain('Produk Sembako 8');
+  });
+
+  it('uses mobile floating bar + Sheet modal on < lg without mounting duplicate canvas buffers', () => {
+    const authState = {
+      isLoading: false,
+      session: {
+        is_demo: true,
+        user: { id: ADMIN_GOLOKAN_ID, email: 'golokan@kdkmp-gresik.id' },
+      },
+      admin: {
+        user_id: ADMIN_GOLOKAN_ID,
+        role: 'village_admin',
+        village_id: GOLOKAN.id,
+      },
+      villages: [GOLOKAN],
+    };
+
+    // Mobile (< lg) with preview modal closed: floating bar present, zero canvas mounted
+    const mobileClosedHtml = renderToStaticMarkup(
+      <MemoryRouter initialEntries={['/admin/promosi']}>
+        <AuthProvider initialState={authState}>
+          <AdminPromoPage
+            initialProducts={promoProducts}
+            initialVillage={GOLOKAN}
+            initialIsDesktopLg={false}
+            initialPreviewOpen={false}
+          />
+        </AuthProvider>
+      </MemoryRouter>
+    );
+
+    expect(mobileClosedHtml).toContain('Ringkasan pratinjau poster');
+    expect(mobileClosedHtml).toContain('Lihat Pratinjau');
+    expect(mobileClosedHtml).toContain('bottom-14');
+    expect(mobileClosedHtml).toContain('md:bottom-0 md:left-20 md:px-6 lg:hidden');
+    expect(mobileClosedHtml).not.toContain('<canvas');
+    expect(mobileClosedHtml).not.toContain('role="dialog"');
+
+    // Mobile (< lg) with preview modal open: renders Sheet modal + single canvas + quick format/style controls
+    const mobileOpenHtml = renderToStaticMarkup(
+      <MemoryRouter initialEntries={['/admin/promosi']}>
+        <AuthProvider initialState={authState}>
+          <AdminPromoPage
+            initialProducts={promoProducts}
+            initialVillage={GOLOKAN}
+            initialIsDesktopLg={false}
+            initialPreviewOpen={true}
+          />
+        </AuthProvider>
+      </MemoryRouter>
+    );
+
+    expect(mobileOpenHtml).toContain('role="dialog"');
+    expect(mobileOpenHtml).toContain('Pratinjau Poster');
+    expect(mobileOpenHtml).toContain('Unduh PNG');
+    expect(mobileOpenHtml).toContain('Unduh JPG');
+    expect(mobileOpenHtml).toContain('Salin Caption');
+    expect((mobileOpenHtml.match(/<canvas/g) || []).length).toBe(1);
+
+    const dialogStart = mobileOpenHtml.indexOf('role="dialog"');
+    const modalHtml = mobileOpenHtml.slice(dialogStart);
+    expect(modalHtml).toContain('top-0 h-dvh max-h-dvh');
+    expect(modalHtml).toContain('aria-label="Tutup"');
+    expect(modalHtml).toContain('1.080');
+    expect(modalHtml).toContain('1.350');
+    expect(modalHtml).toContain('absolute inset-0 flex items-center justify-center');
+    expect(modalHtml).toContain('max-h-full w-auto max-w-full');
+    expect(modalHtml).toContain('grid-cols-[1fr_1fr_1.18fr]');
+    expect(modalHtml).not.toContain('Ukuran Gambar');
+    expect(modalHtml).not.toContain('Gaya Desain');
+
+    // Desktop (>= lg): renders exactly 1 inline canvas and no modal dialog
+    const desktopHtml = renderToStaticMarkup(
+      <MemoryRouter initialEntries={['/admin/promosi']}>
+        <AuthProvider initialState={authState}>
+          <AdminPromoPage
+            initialProducts={promoProducts}
+            initialVillage={GOLOKAN}
+            initialIsDesktopLg={true}
+            initialPreviewOpen={false}
+          />
+        </AuthProvider>
+      </MemoryRouter>
+    );
+
+    expect((desktopHtml.match(/<canvas/g) || []).length).toBe(1);
+    expect(desktopHtml).not.toContain('role="dialog"');
+
+    // Logo Kopdes switch renders below Catatan Bawah and toggles between Aktif and Nonaktif
+    const catatanIdx = desktopHtml.indexOf('Catatan Bawah');
+    const logoIdx = desktopHtml.indexOf('Logo Kopdes');
+    const qrIdx = desktopHtml.indexOf('QR Katalog');
+    expect(catatanIdx).toBeGreaterThan(-1);
+    expect(logoIdx).toBeGreaterThan(catatanIdx);
+    expect(qrIdx).toBeGreaterThan(logoIdx);
+    expect(desktopHtml).toMatch(/aria-checked="true"[^>]*><span>Logo Kopdes<\/span><span>Aktif<\/span>/);
+
+    const logoOffHtml = renderToStaticMarkup(
+      <MemoryRouter initialEntries={['/admin/promosi']}>
+        <AuthProvider initialState={authState}>
+          <AdminPromoPage
+            initialProducts={promoProducts}
+            initialVillage={GOLOKAN}
+            initialShowLogo={false}
+          />
+        </AuthProvider>
+      </MemoryRouter>
+    );
+    expect(logoOffHtml).toMatch(/aria-checked="false"[^>]*><span>Logo Kopdes<\/span><span>Nonaktif<\/span>/);
+  });
+});
+
+describe('Pembatasan Pembelian Produk per KDKMP Desa', () => {
+  beforeEach(() => {
+    resetDemoAdminData();
+    resetDemoOrders();
+  });
+
+  it('renders editable purchase limit fields in ProductFormSheet (even on Master-adopted product), MasterProductPickerSheet, and AdminProductsPage badges', () => {
+    const masterAdoptedLpg = {
+      id: 'prod-master-lpg',
+      village_id: GOLOKAN.id,
+      master_product_id: 'master-lpg-3kg',
+      name: 'Gas LPG 3 Kg',
+      price: 18000,
+      unit: 'tabung',
+      stock_status: 'ready',
+      track_stock: true,
+      stock_qty: 20,
+      purchase_limit_enabled: true,
+      purchase_limit_identity: 'kk',
+      purchase_limit_max_qty: 1,
+      purchase_limit_period: 'weekly',
+    };
+
+    const formHtml = renderToStaticMarkup(
+      <ProductFormSheet
+        open={true}
+        onClose={() => {}}
+        initialProduct={masterAdoptedLpg}
+        villageId={GOLOKAN.id}
+        isDemo={true}
+      />
+    );
+    expect(formHtml).toContain('Batasi Pembelian per Pembeli');
+    expect(formHtml).toContain('Basis Identitas');
+    expect(formHtml).toContain('Maksimal Jumlah');
+    expect(formHtml).toContain('Periode Reset');
+    expect(formHtml).toContain('Per KK');
+    expect(formHtml).toContain('Per 7 Hari');
+    expect(formHtml).toMatch(/aria-checked="true"[^>]*aria-label="Batasi Pembelian per Pembeli"/);
+    expect(formHtml).not.toMatch(/<input[^>]*disabled=""[^>]*placeholder="1"/);
+
+    const pickerHtml = renderToStaticMarkup(
+      <MasterProductPickerSheet
+        open={true}
+        onClose={() => {}}
+        villageId={GOLOKAN.id}
+        initialMasterProducts={[{ id: 'm-1', name: 'Beras SPHP 5kg', price: 62500, unit: 'sak' }]}
+        initialSelectedMasterProduct={{ id: 'm-1', name: 'Beras SPHP 5kg', price: 62500, unit: 'sak' }}
+        isDemo={true}
+      />
+    );
+    expect(pickerHtml).toContain('Batasi Pembelian per Pembeli');
+
+    const golokanAuth = {
+      isLoading: false,
+      session: { is_demo: true, user: { id: '00000000-0000-4000-9000-352509200800' } },
+      admin: { user_id: '00000000-0000-4000-9000-352509200800', role: 'village_admin', village_id: GOLOKAN.id },
+      villages: [GOLOKAN],
+    };
+
+    const productsPageHtml = renderToStaticMarkup(
+      <MemoryRouter initialEntries={['/admin/produk']}>
+        <AuthProvider initialState={golokanAuth}>
+          <AdminProductsPage
+            initialProducts={[masterAdoptedLpg]}
+            initialCategories={[]}
+            initialMasterProducts={[]}
+          />
+        </AuthProvider>
+      </MemoryRouter>
+    );
+    expect(productsPageHtml).toContain('Maks. 1 / KK / 7 hari');
+  });
+
+  it('renders NIK/KK verification in AdminOrderFormPage for limited items, hides it for unrestricted items, and shows NIK/KK in OrderDetailsSheet', () => {
+    const lpgProduct = {
+      id: 'prod-lpg-1',
+      name: 'Gas LPG 3 Kg',
+      price: 18000,
+      unit: 'tabung',
+      purchase_limit_enabled: true,
+      purchase_limit_identity: 'kk',
+      purchase_limit_max_qty: 1,
+      purchase_limit_period: 'weekly',
+    };
+    const normalProduct = {
+      id: 'prod-normal-1',
+      name: 'Kerupuk Ikan',
+      price: 12000,
+      unit: 'bks',
+      purchase_limit_enabled: false,
+    };
+
+    const restrictedFormHtml = renderToStaticMarkup(
+      <MemoryRouter>
+        <AdminOrderFormPage
+          mode="create"
+          defaultVillageId={GOLOKAN.id}
+          initialProducts={[lpgProduct]}
+          initialOrder={{
+            village_id: GOLOKAN.id,
+            customer_name: 'Budi',
+            items: [{ product_id: 'prod-lpg-1', name: 'Gas LPG 3 Kg', qty: 1, price: 18000, unit: 'tabung' }],
+          }}
+        />
+      </MemoryRouter>
+    );
+    expect(restrictedFormHtml).toContain('Verifikasi Pembelian Terbatas');
+    expect(restrictedFormHtml).toContain('NIK Pembeli (16 digit)');
+    expect(restrictedFormHtml).toContain('Maks. 1 / KK / 7 hari');
+
+    const unrestrictedFormHtml = renderToStaticMarkup(
+      <MemoryRouter>
+        <AdminOrderFormPage
+          mode="create"
+          defaultVillageId={GOLOKAN.id}
+          initialProducts={[normalProduct]}
+          initialOrder={{
+            village_id: GOLOKAN.id,
+            customer_name: 'Budi',
+            items: [{ product_id: 'prod-normal-1', name: 'Kerupuk Ikan', qty: 1, price: 12000, unit: 'bks' }],
+          }}
+        />
+      </MemoryRouter>
+    );
+    expect(unrestrictedFormHtml).not.toContain('Verifikasi Pembelian Terbatas');
+    expect(unrestrictedFormHtml).not.toContain('NIK Pembeli (16 digit)');
+
+    const detailsHtml = renderToStaticMarkup(
+      <OrderDetailsSheet
+        open={true}
+        onClose={() => {}}
+        order={{
+          id: 'ord-nik-kk',
+          order_number: 'ORD-20261201-777',
+          village_id: GOLOKAN.id,
+          customer_name: 'Pak Joko',
+          customer_nik: '3525090101900001',
+          customer_kk: '3525091001010001',
+          delivery_method: 'Ambil di Koperasi',
+          payment_method: 'COD',
+          items: [{ product_id: 'prod-lpg-1', name: 'Gas LPG 3 Kg', qty: 1, price: 18000, unit: 'tabung' }],
+          items_count: 1,
+          total: 18000,
+          status: 'pending',
+          created_at: '2026-12-01T10:00:00+07:00',
+        }}
+      />
+    );
+    expect(detailsHtml).toContain('NIK');
+    expect(detailsHtml).toContain('3525090101900001');
+    expect(detailsHtml).toContain('No. KK');
+    expect(detailsHtml).toContain('3525091001010001');
+
+    const ordersPageHtml = renderToStaticMarkup(
+      <MemoryRouter>
+        <AdminOrdersPage initialOrders={[]} />
+      </MemoryRouter>
+    );
+    expect(ordersPageHtml).toContain('Cari pemesan, NIK, No. KK, atau no. order...');
+  });
+
+  it('renders AdminCustomersPage (/admin/pelanggan) per KDKMP and Super Admin read-only + CustomerFormSheet + AdminLayout menu', () => {
+    const sampleCustomers = [
+      {
+        id: 'cust-1',
+        village_id: GOLOKAN.id,
+        village_name: 'KDKMP Desa Golokan',
+        nik: '3525090101900001',
+        kk_number: '3525091001010001',
+        full_name: 'Budi Santoso',
+        phone: '081234567890',
+        address: 'RT 01 RW 02',
+        updated_at: '2026-12-01T10:00:00+07:00',
+      },
+      {
+        id: 'cust-2',
+        village_id: GOLOKAN.id,
+        village_name: 'KDKMP Desa Golokan',
+        nik: '3525090202920002',
+        kk_number: null,
+        full_name: 'Siti Aminah',
+        phone: null,
+        address: null,
+        updated_at: '2026-12-02T10:00:00+07:00',
+      },
+    ];
+
+    const managerAuth = {
+      isLoading: false,
+      session: { is_demo: true, user: { id: '00000000-0000-4000-9000-352509200800' } },
+      admin: { user_id: '00000000-0000-4000-9000-352509200800', role: 'village_admin', village_id: GOLOKAN.id },
+      villages: [GOLOKAN],
+    };
+
+    const managerHtml = renderToStaticMarkup(
+      <MemoryRouter initialEntries={['/admin/pelanggan']}>
+        <AuthProvider initialState={managerAuth}>
+          <AdminCustomersPage initialCustomers={sampleCustomers} />
+        </AuthProvider>
+      </MemoryRouter>
+    );
+    expect(managerHtml).toContain('Pelanggan (KTP &amp; KK)');
+    expect(managerHtml).toContain('Tambah Pelanggan');
+    expect(managerHtml).toContain('3525090101900001');
+    expect(managerHtml).toContain('3525091001010001');
+    expect(managerHtml).toContain('KK Tersimpan');
+    expect(managerHtml).toContain('Belum Ada KK');
+    expect(managerHtml).toContain('/admin/transaksi?search=3525090101900001');
+
+    const superAuth = {
+      isLoading: false,
+      session: { is_demo: true, user: { id: SUPER_ADMIN_USER_ID } },
+      admin: { user_id: SUPER_ADMIN_USER_ID, role: 'super_admin', village_id: null },
+      villages: [GOLOKAN, SUKOREJO],
+    };
+    const superHtml = renderToStaticMarkup(
+      <MemoryRouter initialEntries={['/admin/pelanggan']}>
+        <AuthProvider initialState={superAuth}>
+          <AdminCustomersPage initialCustomers={sampleCustomers} />
+        </AuthProvider>
+      </MemoryRouter>
+    );
+    expect(superHtml).toContain('Semua Koperasi');
+    expect(superHtml).toContain('KDKMP Desa Golokan');
+    expect(superHtml).not.toContain('Tambah Pelanggan');
+    expect(superHtml).not.toContain('aria-label="Edit Budi Santoso"');
+
+    const formHtml = renderToStaticMarkup(
+      <CustomerFormSheet
+        open={true}
+        onClose={() => {}}
+        initialCustomer={sampleCustomers[0]}
+        villageId={GOLOKAN.id}
+        isDemo={true}
+      />
+    );
+    expect(formHtml).toContain('Ubah Data Pelanggan');
+    expect(formHtml).toContain('NIK KTP (16 digit) *');
+    expect(formHtml).toContain('Nomor KK (16 digit)');
+    expect(formHtml).toContain('3525090101900001');
+    expect(formHtml).toContain('3525091001010001');
+
+    const routeHtml = renderToStaticMarkup(
+      <MemoryRouter initialEntries={['/admin/pelanggan']}>
+        <Routes>
+          <Route
+            path="/admin/*"
+            element={<AdminApp initialAuthState={managerAuth} initialCustomers={sampleCustomers} />}
+          />
+        </Routes>
+      </MemoryRouter>
+    );
+    expect(routeHtml).toContain('/admin/pelanggan');
+    expect(routeHtml).toContain('Pelanggan');
+    expect(routeHtml).toContain('Budi Santoso');
+    const bottomNavMatch = routeHtml.match(/<nav[^>]*aria-label="Navigasi Bawah Admin"[^>]*>([\s\S]*?)<\/nav>/);
+    const bottomItems = bottomNavMatch?.[1]?.match(/<(?:a|button)\b/g) || [];
+    expect(bottomItems.length).toBeLessThanOrEqual(5);
   });
 });
 

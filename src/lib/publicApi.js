@@ -2,6 +2,7 @@ import { supabase, isDemoMode } from './supabase';
 import { withCache, DEFAULT_TTL_MS, invalidateCache } from './cache';
 import { matchesTextFields } from './search';
 import { ORDER_STATUSES, readDemoSession } from './demoConstants';
+import { isValidKk, isValidNik, sanitizeDigitId } from './purchaseLimit';
 
 let demoDataPromise = null;
 
@@ -316,11 +317,177 @@ export async function createOrder(
       return null;
     }
     invalidateCache();
-    return data;
+  return data;
   } catch (err) {
     console.warn('Gagal menyimpan pesanan:', err?.message || err);
     return null;
   }
+}
+
+export async function checkPublicPurchaseLimit(
+  {
+    villageId,
+    nik = '',
+    kkNumber = '',
+    items = [],
+    now,
+  } = {},
+  options = {}
+) {
+  const vid = String(villageId ?? '').trim();
+  if (!vid) {
+    throw new Error('KDKMP wajib dipilih.');
+  }
+
+  const isDemo =
+    options.isDemo !== undefined
+      ? Boolean(options.isDemo)
+      : isDemoActive(Boolean(options.demo));
+
+  const cleanNik = sanitizeDigitId(nik, 16);
+  const cleanKk = sanitizeDigitId(kkNumber, 16);
+  const safeItems = Array.isArray(items)
+    ? items
+        .map((it) => ({
+          product_id: String(it.product_id ?? it.productId ?? it.id ?? '').trim(),
+          qty: Math.max(1, Math.round(Number(it.qty) || 1)),
+        }))
+        .filter((it) => it.product_id)
+    : [];
+
+  if (isDemo) {
+    const { checkDemoPublicPurchaseLimit } = await loadDemoData();
+    return checkDemoPublicPurchaseLimit({
+      villageId: vid,
+      nik: cleanNik,
+      kkNumber: cleanKk,
+      items: safeItems,
+      now: now || new Date(),
+    });
+  }
+
+  const { data, error } = await supabase.rpc('check_public_purchase_limit', {
+    p_village_id: vid,
+    p_nik: cleanNik || null,
+    p_kk_number: cleanKk || null,
+    p_items: safeItems,
+  });
+
+  if (error) {
+    throw new Error(error.message || 'Gagal memeriksa batas pembelian produk.');
+  }
+
+  return data;
+}
+
+export async function submitPublicOrder(
+  {
+    villageId,
+    customerName,
+    customerPhone = '',
+    customerAddress = '',
+    customerNik = '',
+    customerKk = '',
+    deliveryMethod = 'Diantar',
+    paymentMethod = 'COD',
+    items = [],
+    itemsCount,
+    total,
+    note = '',
+    now,
+  } = {},
+  options = {}
+) {
+  const vid = String(villageId ?? '').trim();
+  if (!vid) {
+    throw new Error('KDKMP wajib dipilih.');
+  }
+
+  const isDemo =
+    options.isDemo !== undefined
+      ? Boolean(options.isDemo)
+      : isDemoActive(Boolean(options.demo));
+
+  const safeItems = Array.isArray(items)
+    ? items.map((it) => ({
+        product_id: String(it.product_id ?? it.productId ?? it.id ?? '').trim(),
+        name: String(it.name || 'Produk').trim(),
+        qty: Math.max(1, Math.round(Number(it.qty) || 1)),
+        price: Math.max(0, Math.round(Number(it.price) || 0)),
+        unit: String(it.unit || 'pcs').trim(),
+      }))
+    : [];
+
+  const safeTotal =
+    total !== undefined
+      ? Math.max(0, Math.round(Number(total) || 0))
+      : safeItems.reduce((sum, it) => sum + it.qty * it.price, 0);
+
+  const totalQty = safeItems.reduce((sum, it) => sum + it.qty, 0);
+  const safeCount = Math.max(1, Math.round(Number(itemsCount) || totalQty || 1));
+  const safeDelivery = String(deliveryMethod || 'Diantar').trim();
+  const safePayment = String(paymentMethod || 'COD').trim();
+  const safeName = String(customerName || '').trim();
+  const safePhone = String(customerPhone || '').trim();
+  const safeAddress = String(customerAddress || '').trim();
+  const safeNote = String(note || '').trim();
+  const rawNik = String(customerNik || '').trim();
+  const rawKk = String(customerKk || '').trim();
+  const cleanNik = sanitizeDigitId(rawNik, 16);
+  const cleanKk = sanitizeDigitId(rawKk, 16);
+
+  if (!safeName) {
+    throw new Error('Nama penerima wajib diisi.');
+  }
+  if (rawNik && !isValidNik(cleanNik)) {
+    throw new Error('NIK harus 16 digit angka.');
+  }
+  if (rawKk && !isValidKk(cleanKk)) {
+    throw new Error('No. KK harus 16 digit angka.');
+  }
+
+  if (isDemo) {
+    const { submitDemoPublicOrder } = await loadDemoData();
+    const created = submitDemoPublicOrder({
+      villageId: vid,
+      customerName: safeName,
+      customerPhone: safePhone,
+      customerAddress: safeAddress,
+      customerNik: cleanNik,
+      customerKk: cleanKk,
+      deliveryMethod: safeDelivery,
+      paymentMethod: safePayment,
+      items: safeItems,
+      itemsCount: safeCount,
+      total: safeTotal,
+      note: safeNote,
+      now,
+    });
+    invalidateCache();
+    return created;
+  }
+
+  const { data, error } = await supabase.rpc('submit_public_order', {
+    p_village_id: vid,
+    p_customer_name: safeName,
+    p_customer_phone: safePhone || null,
+    p_customer_address: safeAddress || null,
+    p_delivery_method: safeDelivery,
+    p_payment_method: safePayment,
+    p_items: safeItems,
+    p_items_count: safeCount,
+    p_total: safeTotal,
+    p_note: safeNote || null,
+    p_customer_nik: cleanNik || null,
+    p_customer_kk: cleanKk || null,
+  });
+
+  if (error) {
+    throw new Error(error.message || 'Gagal menyimpan pesanan.');
+  }
+
+  invalidateCache();
+  return data;
 }
 
 export { invalidateCache, ORDER_STATUSES };

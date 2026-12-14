@@ -35,12 +35,15 @@ export function ProductCard({
     unit,
     status,
     maxStockLimit,
+    purchaseLimitLabel,
     soldOut,
     discountPercent,
     hasDiscount,
     qty,
     hasTrackedStock,
     atStockLimit,
+    atPurchaseLimit,
+    atOrderLimit,
   } = state;
 
   const handleAdd = () => {
@@ -53,7 +56,7 @@ export function ProductCard({
   };
 
   const handleIncrement = () => {
-    if (soldOut || atStockLimit) return;
+    if (soldOut || atOrderLimit) return;
     if (onIncrement) {
       onIncrement(product);
       return;
@@ -170,7 +173,11 @@ export function ProductCard({
         </div>
 
         <div className="mt-auto pt-2.5">
-          {showStockHint && (
+          {!soldOut && purchaseLimitLabel ? (
+            <p className="mb-1.5 text-[11px] font-medium text-warn-700">
+              {purchaseLimitLabel}
+            </p>
+          ) : showStockHint ? (
             <p className="mb-1.5 text-[11px] font-medium text-warn-700">
               {atStockLimit ? (
                 'Maks. stok tersedia'
@@ -180,7 +187,7 @@ export function ProductCard({
                 </>
               )}
             </p>
-          )}
+          ) : null}
 
           {actionSlot ? (
             actionSlot
@@ -189,7 +196,7 @@ export function ProductCard({
               fullWidth
               qty={qty}
               name={name}
-              incrementDisabled={atStockLimit}
+              incrementDisabled={atOrderLimit || atPurchaseLimit}
               onDecrement={handleDecrement}
               onIncrement={handleIncrement}
             />

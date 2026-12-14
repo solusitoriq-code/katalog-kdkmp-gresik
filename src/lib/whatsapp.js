@@ -104,12 +104,16 @@ export function buildOrderMessage({
   );
 
   const buyerName = String(buyer?.name || '-').trim() || '-';
+  const buyerNik = String(buyer?.nik || '').trim();
   const buyerAddress = String(buyer?.address || '').trim();
   const buyerNote = String(buyer?.note ?? buyer?.notes ?? buyer?.catatan ?? '').trim();
   const { isPickup, label: deliveryLabel } = resolveDeliveryInfo(buyer);
   const paymentLabel = resolvePaymentLabel(buyer);
 
   const shippingLines = [`- Nama       : ${buyerName}`];
+  if (buyerNik) {
+    shippingLines.push(`- NIK        : ${buyerNik}`);
+  }
   if (!isPickup && buyerAddress) {
     shippingLines.push(`- Alamat     : ${buyerAddress}`);
   }

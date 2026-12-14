@@ -36,6 +36,7 @@ import {
 } from '../lib/api';
 import { formatDigitsInput, parseFormattedInt } from '../lib/format';
 import { isLowStock } from '../lib/inventory';
+import { formatPurchaseLimitLabel } from '../lib/purchaseLimit';
 import { matchesProduct } from '../lib/search';
 import { useAuth } from './AuthContext';
 import { ProductFormSheet } from './ProductFormSheet';
@@ -1409,6 +1410,11 @@ function AdminProductsBody({
                               {product.master_product_id && (
                                 <Badge variant="mute">Master</Badge>
                               )}
+                              {product.purchase_limit_enabled && (
+                                <Badge variant="warn">
+                                  {formatPurchaseLimitLabel(product)}
+                                </Badge>
+                              )}
                               {product.track_stock && (
                                 <Badge variant={isLowStock(product) ? 'warn' : 'mute'}>
                                   Stok <Num value={product.stock_qty ?? 0} />
@@ -1661,6 +1667,11 @@ function AdminProductsBody({
                               <span>{product.name}</span>
                               {product.master_product_id && (
                                 <Badge variant="mute">Master</Badge>
+                              )}
+                              {product.purchase_limit_enabled && (
+                                <Badge variant="warn">
+                                  {formatPurchaseLimitLabel(product)}
+                                </Badge>
                               )}
                             </div>
                           </td>

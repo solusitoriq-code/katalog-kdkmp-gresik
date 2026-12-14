@@ -1,4 +1,5 @@
 import { getAvailableStockLimit } from '../../lib/inventory';
+import { getMaxOrderableQty } from '../../lib/purchaseLimit';
 import { resolveStockStatus } from '../catalog/productUtils';
 
 export const CART_STORAGE_PREFIX = 'cart:';
@@ -105,14 +106,15 @@ export function revalidateCartItems(cartItems = [], catalogProducts = []) {
 
     const stockKey = resolveStockStatus(catalogProduct.stock_status);
     const stockLimit = getAvailableStockLimit(catalogProduct);
-    if (stockKey === 'habis' || stockLimit <= 0) {
+    const orderLimit = getMaxOrderableQty(catalogProduct);
+    if (stockKey === 'habis' || stockLimit <= 0 || orderLimit <= 0) {
       removedCount += 1;
       continue;
     }
 
     let nextQty = item.qty;
-    if (Number.isFinite(stockLimit) && nextQty > stockLimit) {
-      nextQty = stockLimit;
+    if (Number.isFinite(orderLimit) && nextQty > orderLimit) {
+      nextQty = orderLimit;
       qtyAdjustedCount += 1;
     }
 

@@ -1,13 +1,19 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { formatDisplayWhatsapp } from './catalogShare';
 import {
+  MAX_CARD_PROMO_PRODUCTS,
+  MAX_PROMO_PRODUCTS,
   PROMO_FORMATS,
+  PROMO_LAYOUT_MODES,
   PROMO_STYLES,
   buildPromoCaption,
   buildPromoPosterFilename,
   computeProductCardRects,
+  downscaleLocalPhotoForPoster,
   drawPromoPosterToCanvas,
+  getPromoMaxProducts,
   loadCanvasProductImage,
+  prunePosterImageCache,
   resolvePromoPalette,
   resolvePromoProductInfo,
   wrapCanvasTextLines,
@@ -105,6 +111,35 @@ const SAMPLE_PRODUCTS = [
   },
 ];
 
+function createManyProducts(count = 12) {
+  return Array.from({ length: count }, (_, idx) => {
+    const base = SAMPLE_PRODUCTS[idx % SAMPLE_PRODUCTS.length];
+    return {
+      ...base,
+      id: `p-${idx + 1}`,
+      name: `${base.name} #${idx + 1}`,
+      price: 15000 + idx * 5000,
+      original_price: idx % 2 === 0 ? 20000 + idx * 5000 : null,
+    };
+  });
+}
+
+function assertRectsNonOverlapping(rects, body) {
+  for (let i = 0; i < rects.length; i += 1) {
+    const a = rects[i];
+    expect(a.x).toBeGreaterThanOrEqual(body.x - 0.5);
+    expect(a.x + a.w).toBeLessThanOrEqual(body.x + body.w + 1);
+    expect(a.y).toBeGreaterThanOrEqual(body.y - 0.5);
+    expect(a.y + a.h).toBeLessThanOrEqual(body.y + body.h + 1);
+    for (let j = i + 1; j < rects.length; j += 1) {
+      const b = rects[j];
+      const overlapX = Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x);
+      const overlapY = Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y);
+      expect(overlapX <= 0 || overlapY <= 0).toBe(true);
+    }
+  }
+}
+
 describe('promoPoster engine & helpers', () => {
   afterEach(() => {
     vi.restoreAllMocks();
@@ -161,19 +196,163 @@ describe('promoPoster engine & helpers', () => {
     expect(caption).toContain('WhatsApp: 0812-3456-7890');
   });
 
-  it('computes non-overlapping product card geometry for 1 to 4 products across formats', () => {
-    const body = { x: 44, y: 200, w: 992, h: 780 };
+  it('computes non-overlapping product card geometry for 1-12 brochure and 1-6 cards across formats', () => {
+    expect(MAX_PROMO_PRODUCTS).toBe(12);
+    expect(MAX_CARD_PROMO_PRODUCTS).toBe(6);
+    expect(PROMO_LAYOUT_MODES.map((m) => m.id)).toEqual(['brochure', 'cards']);
+    expect(getPromoMaxProducts('brochure')).toBe(12);
+    expect(getPromoMaxProducts('cards')).toBe(6);
+
+    const bodyByFormat = {
+      square: { x: 72, y: 218, w: 936, h: 606 },
+      feed: { x: 44, y: 186, w: 992, h: 918 },
+      story: { x: 44, y: 312, w: 992, h: 1274 },
+    };
+
     for (const formatId of ['feed', 'square', 'story']) {
-      for (const count of [1, 2, 3, 4]) {
-        const rects = computeProductCardRects(body, count, formatId);
+      const body = bodyByFormat[formatId];
+      for (let count = 1; count <= 12; count += 1) {
+        const rects = computeProductCardRects(body, count, formatId, 'brochure');
         expect(rects).toHaveLength(count);
+        assertRectsNonOverlapping(rects, body);
         for (const r of rects) {
-          expect(r.w).toBeGreaterThan(200);
-          expect(r.h).toBeGreaterThan(180);
-          expect(r.x).toBeGreaterThanOrEqual(body.x);
-          expect(r.x + r.w).toBeLessThanOrEqual(body.x + body.w + 1);
-          expect(r.y).toBeGreaterThanOrEqual(body.y);
-          expect(r.y + r.h).toBeLessThanOrEqual(body.y + body.h + 1);
+          expect(r.w).toBeGreaterThanOrEqual(290);
+          expect(r.h).toBeGreaterThanOrEqual(90);
+        }
+      }
+
+      for (let count = 1; count <= 6; count += 1) {
+        const rects = computeProductCardRects(body, count, formatId, 'cards');
+        expect(rects).toHaveLength(count);
+        assertRectsNonOverlapping(rects, body);
+        for (const r of rects) {
+          expect(r.w).toBeGreaterThanOrEqual(290);
+          expect(r.h).toBeGreaterThanOrEqual(250);
+          expect(['hero', 'horizontal', 'vertical']).toContain(r.variant);
+        }
+      }
+    }
+  });
+
+  it('caps captions and poster rendering based on selected layoutMode (12 brochure vs 6 cards)', () => {
+    const palette = resolvePromoPalette();
+    const twelveProducts = createManyProducts(12);
+
+    const brochureCaption = buildPromoCaption({
+      village: SAMPLE_VILLAGE,
+      products: twelveProducts,
+      layoutMode: 'brochure',
+    });
+    expect(brochureCaption).toContain('#12');
+
+    const cardsCaption = buildPromoCaption({
+      village: SAMPLE_VILLAGE,
+      products: twelveProducts,
+      layoutMode: 'cards',
+    });
+    expect(cardsCaption).toContain('#6');
+    expect(cardsCaption).not.toContain('#7');
+
+    for (const style of PROMO_STYLES) {
+      for (const format of PROMO_FORMATS) {
+        for (const count of [5, 6, 9, 11, 12]) {
+          const canvas = createMockCanvas();
+          const subset = twelveProducts.slice(0, count);
+          drawPromoPosterToCanvas(canvas, {
+            village: SAMPLE_VILLAGE,
+            products: subset,
+            formatId: format.id,
+            styleId: style.id,
+            layoutMode: 'brochure',
+            subtitle: 'Promo Mingguan',
+            productImages: subset.map(() => ({ width: 400, height: 400 })),
+            palette,
+          });
+          const drawnTexts = canvas.ctx.fillText.mock.calls.map((c) => c[0]);
+          expect(
+            drawnTexts.some((t) => String(t).includes(`#${count}`))
+          ).toBe(true);
+        }
+
+        for (const count of [5, 6]) {
+          const canvas = createMockCanvas();
+          drawPromoPosterToCanvas(canvas, {
+            village: SAMPLE_VILLAGE,
+            products: twelveProducts,
+            formatId: format.id,
+            styleId: style.id,
+            layoutMode: 'cards',
+            subtitle: 'Promo Kartu Besar',
+            productImages: twelveProducts.slice(0, count).map(() => ({
+              width: 400,
+              height: 400,
+            })),
+            palette,
+          });
+          const drawnTexts = canvas.ctx.fillText.mock.calls.map((c) => c[0]);
+          expect(drawnTexts.some((t) => String(t).includes('#6'))).toBe(true);
+          expect(drawnTexts.some((t) => String(t).includes('#7'))).toBe(false);
+        }
+      }
+    }
+
+    // Verify zero vertical text collision inside tightest 1:1 Kupon Hemat cards
+    for (const [mode, count] of [
+      ['brochure', 12],
+      ['cards', 6],
+    ]) {
+      const checkCanvas = createMockCanvas();
+      const textDraws = [];
+      const origFillText = checkCanvas.ctx.fillText;
+      checkCanvas.ctx.fillText = vi.fn((text, x, y) => {
+        const match = /\b(\d+)px\b/.exec(checkCanvas.ctx.font);
+        const fontSize = match ? Number(match[1]) : 20;
+        const baseline = checkCanvas.ctx.textBaseline;
+        const top = baseline === 'middle' ? y - fontSize / 2 : y;
+        const bottom = top + fontSize;
+        textDraws.push({ text: String(text), x, y, top, bottom, fontSize });
+        return origFillText(text, x, y);
+      });
+
+      const longProducts = Array.from({ length: count }, (_, idx) => ({
+        id: `long-${idx + 1}`,
+        name: `Beras Pandan Wangi Super Pulen Kemasan Keluarga #${idx + 1}`,
+        price: 72000 + idx * 1000,
+        original_price: 85000 + idx * 1000,
+        unit: 'sak',
+        category_name: 'Sembako',
+        stock_status: 'ready',
+      }));
+
+      drawPromoPosterToCanvas(checkCanvas, {
+        village: SAMPLE_VILLAGE,
+        products: longProducts,
+        formatId: 'square',
+        styleId: 'price-burst',
+        layoutMode: mode,
+        subtitle: 'Berlaku Minggu Ini',
+        productImages: longProducts.map(() => ({ width: 400, height: 400 })),
+        palette,
+      });
+
+      const rects = computeProductCardRects(
+        { x: 72, y: 218, w: 936, h: 606 },
+        count,
+        'square',
+        mode
+      );
+      for (const rect of rects) {
+        const inside = textDraws.filter(
+          (d) =>
+            d.x >= rect.x &&
+            d.x <= rect.x + rect.w &&
+            d.y >= rect.y &&
+            d.y <= rect.y + rect.h
+        );
+        expect(inside.length).toBeGreaterThanOrEqual(2);
+        for (const draw of inside) {
+          expect(draw.top).toBeGreaterThanOrEqual(rect.y);
+          expect(draw.bottom).toBeLessThanOrEqual(rect.y + rect.h);
         }
       }
     }
@@ -260,6 +439,29 @@ describe('promoPoster engine & helpers', () => {
     const villageFontPx = Number(/\b(\d+)px\b/.exec(villageTextSnap.font)?.[1]);
     expect(villageFontPx).toBeGreaterThanOrEqual(20);
 
+    // Verify showLogo: false omits KOPDES emblem & label in both footer and header across styles
+    for (const styleId of ['red-spotlight', 'white-editorial']) {
+      const noLogoCanvas = createMockCanvas();
+      const logoImg = { width: 800, height: 607 };
+      drawPromoPosterToCanvas(noLogoCanvas, {
+        village: SAMPLE_VILLAGE,
+        products: [SAMPLE_PRODUCTS[0]],
+        formatId: 'feed',
+        styleId,
+        showLogo: false,
+        logoImage: logoImg,
+        qrImage: { width: 320, height: 320 },
+        palette,
+      });
+      const logoDraw = noLogoCanvas.ctx.drawImage.mock.calls.find(
+        (call) => call[0] === logoImg
+      );
+      expect(logoDraw).toBeUndefined();
+      const noLogoTexts = noLogoCanvas.ctx.fillText.mock.calls.map((c) => c[0]);
+      expect(noLogoTexts).not.toContain('DESA GOLOKAN');
+      expect(noLogoTexts).toContain('KDKMP Desa Golokan');
+    }
+
     // Ensure product image stage fills directly preceding drawImage(product) use white (palette.surface)
     for (const subset of [[SAMPLE_PRODUCTS[0]], SAMPLE_PRODUCTS.slice(0, 2)]) {
       const checkCanvas = createMockCanvas();
@@ -329,6 +531,72 @@ describe('promoPoster engine & helpers', () => {
       expect(blocked.image).toBeNull();
     } finally {
       globalThis.Image = originalImage;
+    }
+  });
+
+  it('prunes stale image cache entries and downscales large local photos safely', async () => {
+    const revokeSpy = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {});
+    const createSpy = vi
+      .spyOn(URL, 'createObjectURL')
+      .mockImplementation((blob) => `blob:mock/${blob?.size || 0}`);
+
+    const cache = new Map([
+      ['logo:/logo-kdkmp.jpg', { image: {}, objectUrl: '' }],
+      ['override:p1:old', { image: {}, objectUrl: 'blob:override-old' }],
+      ['prod:unused-1', { image: {}, objectUrl: 'blob:unused-1' }],
+      ['prod:active-1', { image: {}, objectUrl: 'blob:active-1' }],
+    ]);
+
+    prunePosterImageCache(
+      cache,
+      ['logo:/logo-kdkmp.jpg', 'prod:active-1'],
+      2
+    );
+
+    expect(cache.has('override:p1:old')).toBe(false);
+    expect(cache.has('prod:unused-1')).toBe(false);
+    expect(cache.has('logo:/logo-kdkmp.jpg')).toBe(true);
+    expect(cache.has('prod:active-1')).toBe(true);
+    expect(revokeSpy).toHaveBeenCalledWith('blob:override-old');
+    expect(revokeSpy).toHaveBeenCalledWith('blob:unused-1');
+
+    // Downscaling path in browser-like environment
+    const origDocument = globalThis.document;
+    const origCreateBitmap = globalThis.createImageBitmap;
+    const closedMock = vi.fn();
+    const resizedCanvas = createMockCanvas();
+    resizedCanvas.toBlob = vi.fn((cb) => cb(new Blob(['webp'], { type: 'image/webp' })));
+
+    globalThis.createImageBitmap = vi.fn(async () => ({
+      width: 4000,
+      height: 3000,
+      close: closedMock,
+    }));
+    globalThis.document = {
+      createElement: vi.fn(() => resizedCanvas),
+    };
+
+    try {
+      const url = await downscaleLocalPhotoForPoster(
+        new Blob(['big-photo'], { type: 'image/jpeg' }),
+        { maxSide: 800 }
+      );
+      expect(url).toMatch(/^blob:mock\//);
+      expect(resizedCanvas.ctx.drawImage).toHaveBeenCalledWith(
+        expect.anything(),
+        0,
+        0,
+        800,
+        600
+      );
+      // Temp canvas backing buffer must be released immediately after blob export
+      expect(resizedCanvas.width).toBe(0);
+      expect(resizedCanvas.height).toBe(0);
+      expect(closedMock).toHaveBeenCalledTimes(1);
+      expect(createSpy).toHaveBeenCalledTimes(1);
+    } finally {
+      globalThis.document = origDocument;
+      globalThis.createImageBitmap = origCreateBitmap;
     }
   });
 });

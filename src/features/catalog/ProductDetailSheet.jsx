@@ -36,7 +36,7 @@ export function ProductDetailSheet({
   };
 
   const handleIncrement = () => {
-    if (!state || state.soldOut || state.atStockLimit) return;
+    if (!state || state.soldOut || state.atOrderLimit) return;
     if (onIncrement) {
       onIncrement(product);
       return;
@@ -66,9 +66,15 @@ export function ProductDetailSheet({
       footer={
         state ? (
           <div className="space-y-2">
-            {!state.soldOut && state.qty > 0 && state.atStockLimit && (
+            {!state.soldOut && state.qty > 0 && state.atOrderLimit && (
               <p className="text-center text-xs font-medium text-warn-700">
-                Maks. stok tersedia (<Num value={state.maxStockLimit} />)
+                {state.atPurchaseLimit && !state.atStockLimit
+                  ? state.purchaseLimitLabel
+                  : (
+                    <>
+                      Maks. stok tersedia (<Num value={state.maxStockLimit} />)
+                    </>
+                    )}
               </p>
             )}
             {!state.soldOut && state.qty > 0 ? (
@@ -76,7 +82,7 @@ export function ProductDetailSheet({
                 fullWidth
                 qty={state.qty}
                 name={state.name}
-                incrementDisabled={state.atStockLimit}
+                incrementDisabled={state.atOrderLimit}
                 onDecrement={handleDecrement}
                 onIncrement={handleIncrement}
               />
@@ -162,6 +168,11 @@ export function ProductDetailSheet({
                   suffix={state.unit ? ` ${state.unit}` : ''}
                   className="font-semibold text-text"
                 />
+              </p>
+            )}
+            {state.purchaseLimitLabel && (
+              <p className="text-xs font-medium text-warn-700">
+                Batas pembelian: {state.purchaseLimitLabel}
               </p>
             )}
           </div>

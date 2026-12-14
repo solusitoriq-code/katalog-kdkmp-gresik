@@ -13,10 +13,20 @@ import {
   getVillageCatalog,
   recordOrderLog,
   createOrder,
+  checkPublicPurchaseLimit,
+  submitPublicOrder,
   invalidateVillageCatalogCache,
   invalidateSubdistrictCache,
   invalidatePublicCache,
 } from './publicApi';
+import {
+  PURCHASE_LIMIT_IDENTITY_OPTIONS,
+  PURCHASE_LIMIT_PERIOD_OPTIONS,
+  isValidKk,
+  isValidNik,
+  normalizePurchaseLimitConfig,
+  sanitizeDigitId,
+} from './purchaseLimit';
 import { isReservedSlug } from '../config/reservedSlugs';
 import { normalizePhone, isValidPhone } from './whatsapp';
 import { getJakartaTodayDateString, shiftIsoDate } from './inventory';
@@ -49,7 +59,11 @@ function resolveOptionsDemo(options = {}) {
   return isDemoActive(Boolean(options.demo));
 }
 
-export { SUPER_ADMIN_USER_ID };
+export {
+  SUPER_ADMIN_USER_ID,
+  PURCHASE_LIMIT_IDENTITY_OPTIONS,
+  PURCHASE_LIMIT_PERIOD_OPTIONS,
+};
 
 export const PRODUCT_UNITS = [
   'kg',
@@ -684,6 +698,7 @@ function normalizeProductRow(row) {
   const villageObj = Array.isArray(row.villages)
     ? row.villages[0]
     : row.villages;
+  const limitCfg = normalizePurchaseLimitConfig(row);
   return {
     id: row.id,
     village_id: row.village_id,
@@ -712,6 +727,10 @@ function normalizeProductRow(row) {
     image_url: row.image_url ?? null,
     is_featured: Boolean(row.is_featured),
     sort_order: Number(row.sort_order ?? 0),
+    purchase_limit_enabled: limitCfg.enabled,
+    purchase_limit_identity: limitCfg.identity,
+    purchase_limit_max_qty: limitCfg.maxQty,
+    purchase_limit_period: limitCfg.period,
     updated_at: row.updated_at || new Date().toISOString(),
   };
 }
@@ -1186,7 +1205,7 @@ export async function getAdminProducts(
   let query = supabase
     .from('products')
     .select(
-      'id, village_id, master_product_id, category_id, name, barcode, description, price, original_price, unit, stock_status, stock_qty, min_stock, cost_price, track_stock, image_url, is_featured, sort_order, updated_at, categories(id, name), villages(id, name, business_name)'
+      'id, village_id, master_product_id, category_id, name, barcode, description, price, original_price, unit, stock_status, stock_qty, min_stock, cost_price, track_stock, image_url, is_featured, sort_order, purchase_limit_enabled, purchase_limit_identity, purchase_limit_max_qty, purchase_limit_period, updated_at, categories(id, name), villages(id, name, business_name)'
     );
 
   if (vid) {
@@ -1501,6 +1520,46 @@ function validateAndSanitizeProductInput(payload, { isPartial = false } = {}) {
     out.image_url = rawImg ? driveImageUrl(rawImg) : null;
   }
 
+  if (payload.purchase_limit_enabled !== undefined) {
+    out.purchase_limit_enabled = Boolean(payload.purchase_limit_enabled);
+  } else if (!isPartial) {
+    out.purchase_limit_enabled = false;
+  }
+
+  if (payload.purchase_limit_identity !== undefined) {
+    const idType = String(payload.purchase_limit_identity ?? 'ktp')
+      .trim()
+      .toLowerCase();
+    if (!['ktp', 'kk'].includes(idType)) {
+      throw new Error('Jenis identitas pembatasan tidak valid.');
+    }
+    out.purchase_limit_identity = idType;
+  } else if (!isPartial) {
+    out.purchase_limit_identity = 'ktp';
+  }
+
+  if (payload.purchase_limit_max_qty !== undefined) {
+    const maxQtyNum = Number(payload.purchase_limit_max_qty);
+    if (!Number.isFinite(maxQtyNum) || !Number.isInteger(maxQtyNum) || maxQtyNum < 1) {
+      throw new Error('Maksimal pembelian harus berupa bilangan bulat minimal 1.');
+    }
+    out.purchase_limit_max_qty = maxQtyNum;
+  } else if (!isPartial) {
+    out.purchase_limit_max_qty = 1;
+  }
+
+  if (payload.purchase_limit_period !== undefined) {
+    const periodType = String(payload.purchase_limit_period ?? 'daily')
+      .trim()
+      .toLowerCase();
+    if (!['daily', 'weekly'].includes(periodType)) {
+      throw new Error('Periode pembatasan tidak valid.');
+    }
+    out.purchase_limit_period = periodType;
+  } else if (!isPartial) {
+    out.purchase_limit_period = 'daily';
+  }
+
   return out;
 }
 
@@ -1566,6 +1625,10 @@ export async function createAdminProduct(
       track_stock: sanitized.track_stock,
       image_url: sanitized.image_url,
       is_featured: sanitized.is_featured,
+      purchase_limit_enabled: sanitized.purchase_limit_enabled,
+      purchase_limit_identity: sanitized.purchase_limit_identity,
+      purchase_limit_max_qty: sanitized.purchase_limit_max_qty,
+      purchase_limit_period: sanitized.purchase_limit_period,
       sort_order: maxSort + 1,
       updated_at: new Date().toISOString(),
     });
@@ -1590,6 +1653,10 @@ export async function createAdminProduct(
     track_stock: sanitized.track_stock,
     image_url: sanitized.image_url,
     is_featured: sanitized.is_featured,
+    purchase_limit_enabled: sanitized.purchase_limit_enabled,
+    purchase_limit_identity: sanitized.purchase_limit_identity,
+    purchase_limit_max_qty: sanitized.purchase_limit_max_qty,
+    purchase_limit_period: sanitized.purchase_limit_period,
   };
   if (sanitized.barcode !== undefined) {
     insertPayload.barcode = sanitized.barcode;
@@ -1599,7 +1666,7 @@ export async function createAdminProduct(
     .from('products')
     .insert(insertPayload)
     .select(
-      'id, village_id, master_product_id, category_id, name, barcode, description, price, original_price, unit, stock_status, stock_qty, min_stock, cost_price, track_stock, image_url, is_featured, sort_order, updated_at, categories(id, name), villages(id, name, business_name)'
+      'id, village_id, master_product_id, category_id, name, barcode, description, price, original_price, unit, stock_status, stock_qty, min_stock, cost_price, track_stock, image_url, is_featured, sort_order, purchase_limit_enabled, purchase_limit_identity, purchase_limit_max_qty, purchase_limit_period, updated_at, categories(id, name), villages(id, name, business_name)'
     )
     .single();
 
@@ -1774,7 +1841,7 @@ export async function updateAdminProduct(
 
   const { data, error } = await query
     .select(
-      'id, village_id, master_product_id, category_id, name, barcode, description, price, original_price, unit, stock_status, stock_qty, min_stock, cost_price, track_stock, image_url, is_featured, sort_order, updated_at, categories(id, name), villages(id, name, business_name)'
+      'id, village_id, master_product_id, category_id, name, barcode, description, price, original_price, unit, stock_status, stock_qty, min_stock, cost_price, track_stock, image_url, is_featured, sort_order, purchase_limit_enabled, purchase_limit_identity, purchase_limit_max_qty, purchase_limit_period, updated_at, categories(id, name), villages(id, name, business_name)'
     )
     .single();
 
@@ -2542,6 +2609,25 @@ export async function adoptMasterProduct(
     throw new Error('Status stok tidak valid.');
   }
   const isFeatured = Boolean(payload.is_featured);
+  const hasLimitPayload = payload.purchase_limit_enabled !== undefined;
+  const limitEnabled = Boolean(payload.purchase_limit_enabled);
+  const limitIdentity = String(payload.purchase_limit_identity ?? 'ktp').trim().toLowerCase();
+  if (!['ktp', 'kk'].includes(limitIdentity)) {
+    throw new Error('Jenis identitas pembatasan tidak valid.');
+  }
+  const rawLimitMax =
+    payload.purchase_limit_max_qty === '' ||
+    payload.purchase_limit_max_qty === null ||
+    payload.purchase_limit_max_qty === undefined
+      ? 1
+      : Number(payload.purchase_limit_max_qty);
+  if (!Number.isFinite(rawLimitMax) || !Number.isInteger(rawLimitMax) || rawLimitMax < 1) {
+    throw new Error('Maksimal pembelian harus berupa bilangan bulat minimal 1.');
+  }
+  const limitPeriod = String(payload.purchase_limit_period ?? 'daily').trim().toLowerCase();
+  if (!['daily', 'weekly'].includes(limitPeriod)) {
+    throw new Error('Periode pembatasan tidak valid.');
+  }
 
   if (isDemoActive(demo || isDemo)) {
     await assertDemoProductMutationAccess(vid, actorUserId);
@@ -2554,6 +2640,14 @@ export async function adoptMasterProduct(
       track_stock: trackStock,
       stock_status: stockStatus,
       is_featured: isFeatured,
+      ...(hasLimitPayload
+        ? {
+            purchase_limit_enabled: limitEnabled,
+            purchase_limit_identity: limitIdentity,
+            purchase_limit_max_qty: rawLimitMax,
+            purchase_limit_period: limitPeriod,
+          }
+        : {}),
       actorUserId,
     });
     invalidateCache('master_products:');
@@ -2561,7 +2655,7 @@ export async function adoptMasterProduct(
     return adopted;
   }
 
-  const { data, error } = await supabase.rpc('adopt_master_product', {
+  const rpcParams = {
     p_village_id: vid,
     p_master_product_id: mid,
     p_stock_qty: rawStockQty,
@@ -2569,7 +2663,15 @@ export async function adoptMasterProduct(
     p_track_stock: trackStock,
     p_stock_status: stockStatus,
     p_is_featured: isFeatured,
-  });
+  };
+  if (hasLimitPayload) {
+    rpcParams.p_purchase_limit_enabled = limitEnabled;
+    rpcParams.p_purchase_limit_identity = limitIdentity;
+    rpcParams.p_purchase_limit_max_qty = rawLimitMax;
+    rpcParams.p_purchase_limit_period = limitPeriod;
+  }
+
+  const { data, error } = await supabase.rpc('adopt_master_product', rpcParams);
 
   if (error) {
     if (error.code === '23505') {
@@ -3823,7 +3925,7 @@ export async function getAdminOrders(
 
   if (search && String(search).trim()) {
     const term = `%${String(search).trim()}%`;
-    query = query.or(`customer_name.ilike.${term},order_number.ilike.${term},customer_phone.ilike.${term}`);
+    query = query.or(`customer_name.ilike.${term},order_number.ilike.${term},customer_phone.ilike.${term},customer_nik.ilike.${term},customer_kk.ilike.${term}`);
   }
 
   const start = (safePage - 1) * safePageSize;
@@ -4041,6 +4143,168 @@ export async function deleteAdminOrder(
 
   invalidateCache();
   return { success: true };
+}
+
+export async function checkAdminPurchaseLimit(
+  {
+    villageId,
+    nik = '',
+    kkNumber = '',
+    items = [],
+    excludeOrderId = null,
+    allowOverrideKk = false,
+    now,
+  } = {},
+  options = {}
+) {
+  const isDemo = resolveOptionsDemo(options);
+  const vid = String(villageId ?? options.villageId ?? '').trim();
+  if (!vid) {
+    throw new Error('KDKMP belum dipilih.');
+  }
+
+  const cleanNik = sanitizeDigitId(nik, 16);
+  const cleanKk = sanitizeDigitId(kkNumber, 16);
+  const safeItems = Array.isArray(items)
+    ? items
+        .map((it) => ({
+          product_id: String(it.product_id ?? it.productId ?? it.id ?? '').trim(),
+          qty: Math.max(1, Math.round(Number(it.qty) || 1)),
+        }))
+        .filter((it) => it.product_id)
+    : [];
+
+  if (isDemo) {
+    await assertDemoVillageAccess(vid, options.actorUserId);
+    const { checkDemoAdminPurchaseLimit } = await loadDemoData();
+    return checkDemoAdminPurchaseLimit({
+      villageId: vid,
+      nik: cleanNik,
+      kkNumber: cleanKk,
+      items: safeItems,
+      excludeOrderId,
+      allowOverrideKk: Boolean(allowOverrideKk),
+      now: now || new Date(),
+    });
+  }
+
+  const { data, error } = await supabase.rpc('check_admin_purchase_limit', {
+    p_village_id: vid,
+    p_nik: cleanNik || null,
+    p_kk_number: cleanKk || null,
+    p_items: safeItems,
+    p_exclude_order_id: excludeOrderId || null,
+    p_allow_override_kk: Boolean(allowOverrideKk),
+  });
+
+  if (error) {
+    throw new Error(error.message || 'Gagal memeriksa batas pembelian pembeli.');
+  }
+
+  return data;
+}
+
+export async function saveAdminOrderWithLimits(
+  payload = {},
+  options = {}
+) {
+  const isDemo = resolveOptionsDemo(options);
+  const { effectiveSuperAdmin: isSuperAdmin } = await resolveCategoryActor({
+    actorUserId: options.actorUserId,
+    isSuperAdmin: Boolean(options.isSuperAdmin),
+    useDemo: isDemo,
+  });
+
+  if (isSuperAdmin) {
+    throw new Error('Akses ditolak. Super Admin hanya memiliki akses baca untuk transaksi.');
+  }
+
+  const vid = String(payload.villageId ?? payload.village_id ?? options.villageId ?? '').trim();
+  if (!vid) {
+    throw new Error('Koperasi desa tidak ditemukan.');
+  }
+
+  const orderId = payload.orderId || payload.id || null;
+  const cleanName = String(payload.customerName ?? payload.customer_name ?? '').trim();
+  if (!cleanName) {
+    throw new Error('Nama pemesan wajib diisi.');
+  }
+
+  const rawNik = String(payload.customerNik ?? payload.customer_nik ?? '').trim();
+  const rawKk = String(payload.customerKk ?? payload.customer_kk ?? '').trim();
+  const cleanNik = sanitizeDigitId(rawNik, 16);
+  const cleanKk = sanitizeDigitId(rawKk, 16);
+  if (rawNik && !isValidNik(cleanNik)) {
+    throw new Error('NIK harus 16 digit angka.');
+  }
+  if (rawKk && !isValidKk(cleanKk)) {
+    throw new Error('No. KK harus 16 digit angka.');
+  }
+
+  const safeItems = Array.isArray(payload.items)
+    ? payload.items.map((it) => ({
+        product_id: String(it.product_id ?? it.productId ?? it.id ?? '').trim(),
+        name: String(it.name || 'Produk').trim(),
+        qty: Math.max(1, Math.round(Number(it.qty) || 1)),
+        price: Math.max(0, Math.round(Number(it.price) || 0)),
+        unit: String(it.unit || 'pcs').trim(),
+      }))
+    : [];
+
+  const totalQty = safeItems.reduce((sum, it) => sum + it.qty, 0);
+  const safeCount = Math.max(
+    1,
+    Math.round(Number(payload.itemsCount ?? payload.items_count) || totalQty || 1)
+  );
+  const safeTotal =
+    payload.total !== undefined
+      ? Math.max(0, Math.round(Number(payload.total) || 0))
+      : safeItems.reduce((sum, it) => sum + it.qty * it.price, 0);
+
+  if (isDemo) {
+    await assertDemoVillageAccess(vid, options.actorUserId);
+    const { saveDemoAdminOrderWithLimits } = await loadDemoData();
+    const saved = saveDemoAdminOrderWithLimits(
+      {
+        ...payload,
+        villageId: vid,
+        orderId,
+        customerName: cleanName,
+        customerNik: cleanNik,
+        customerKk: cleanKk,
+        items: safeItems,
+        itemsCount: safeCount,
+        total: safeTotal,
+      },
+      { isSuperAdmin: false, villageId: vid }
+    );
+    invalidateCache();
+    return saved;
+  }
+
+  const { data, error } = await supabase.rpc('save_admin_order_with_limits', {
+    p_village_id: vid,
+    p_order_id: orderId,
+    p_customer_name: cleanName,
+    p_customer_phone: String(payload.customerPhone ?? payload.customer_phone ?? '').trim() || null,
+    p_customer_address: String(payload.customerAddress ?? payload.customer_address ?? '').trim() || null,
+    p_delivery_method: String(payload.deliveryMethod ?? payload.delivery_method ?? 'Diantar').trim(),
+    p_payment_method: String(payload.paymentMethod ?? payload.payment_method ?? 'COD').trim(),
+    p_items: safeItems,
+    p_items_count: safeCount,
+    p_total: safeTotal,
+    p_note: String(payload.note ?? '').trim() || null,
+    p_customer_nik: cleanNik || null,
+    p_customer_kk: cleanKk || null,
+    p_allow_override_kk: Boolean(payload.allowOverrideKk ?? payload.allow_override_kk),
+  });
+
+  if (error) {
+    throw new Error(error.message || 'Gagal menyimpan transaksi.');
+  }
+
+  invalidateCache();
+  return Array.isArray(data) ? data[0] : data;
 }
 
 // -------------------------------------------------------------
@@ -4906,6 +5170,318 @@ export async function getOperationalReport(
   return data;
 }
 
+// -------------------------------------------------------------
+// DAFTAR PELANGGAN (KTP & KK) PER KDKMP
+// -------------------------------------------------------------
+
+function normalizeCustomerRow(row) {
+  if (!row) return null;
+  return {
+    ...row,
+    village_name: row.villages?.business_name || row.villages?.name || row.village_name || '',
+  };
+}
+
+export async function getAdminCustomers(
+  {
+    villageId = null,
+    search = '',
+    kkStatus = 'all',
+    page = 1,
+    pageSize = 20,
+    isSuperAdmin = false,
+  } = {},
+  options = {}
+) {
+  const isDemo = resolveOptionsDemo(options);
+  const safePage = Math.max(1, Number(page) || 1);
+  const safePageSize = Math.max(1, Math.min(100, Number(pageSize) || 20));
+  const rawVillage = villageId ? String(villageId).trim() : '';
+  const targetVillage = rawVillage && rawVillage !== 'all' ? rawVillage : null;
+
+  const { effectiveSuperAdmin } = await resolveCategoryActor({
+    actorUserId: options.actorUserId,
+    isSuperAdmin: Boolean(isSuperAdmin || options.isSuperAdmin),
+    useDemo: isDemo,
+  });
+
+  if (isDemo) {
+    if (!effectiveSuperAdmin) {
+      if (!targetVillage) {
+        return { customers: [], total: 0, page: safePage, totalPages: 1 };
+      }
+      await assertDemoVillageAccess(targetVillage, options.actorUserId);
+    }
+
+    const { getDemoAdminCustomers } = await loadDemoData();
+    const all = getDemoAdminCustomers({
+      villageId: targetVillage,
+      search,
+      kkStatus,
+      isSuperAdmin: effectiveSuperAdmin,
+    });
+    const total = all.length;
+    const totalPages = Math.max(1, Math.ceil(total / safePageSize));
+    const start = (safePage - 1) * safePageSize;
+    return {
+      customers: all.slice(start, start + safePageSize),
+      total,
+      page: safePage,
+      totalPages,
+    };
+  }
+
+  let query = supabase
+    .from('village_customers')
+    .select('*, villages(id, name, business_name)', { count: 'exact' });
+
+  if (!effectiveSuperAdmin || targetVillage) {
+    if (!targetVillage && !effectiveSuperAdmin) {
+      return { customers: [], total: 0, page: safePage, totalPages: 1 };
+    }
+    if (targetVillage) {
+      query = query.eq('village_id', targetVillage);
+    }
+  }
+
+  if (kkStatus === 'with_kk') {
+    query = query.not('kk_number', 'is', null);
+  } else if (kkStatus === 'without_kk') {
+    query = query.is('kk_number', null);
+  }
+
+  if (search && String(search).trim()) {
+    const term = `%${String(search).trim()}%`;
+    query = query.or(
+      `full_name.ilike.${term},nik.ilike.${term},kk_number.ilike.${term},phone.ilike.${term},address.ilike.${term}`
+    );
+  }
+
+  const start = (safePage - 1) * safePageSize;
+  const end = start + safePageSize - 1;
+  query = query.order('updated_at', { ascending: false }).range(start, end);
+
+  const { data, count, error } = await query;
+  if (error) {
+    throw new Error(error.message || 'Gagal memuat daftar pelanggan.');
+  }
+
+  const total = count || 0;
+  return {
+    customers: (data || []).map(normalizeCustomerRow),
+    total,
+    page: safePage,
+    totalPages: Math.max(1, Math.ceil(total / safePageSize)),
+  };
+}
+
+export async function createAdminCustomer(payload = {}, options = {}) {
+  const isDemo = resolveOptionsDemo(options);
+  const { effectiveSuperAdmin } = await resolveCategoryActor({
+    actorUserId: options.actorUserId,
+    isSuperAdmin: Boolean(options.isSuperAdmin),
+    useDemo: isDemo,
+  });
+
+  if (effectiveSuperAdmin) {
+    throw new Error('Akses ditolak. Super Admin hanya memiliki akses baca untuk data pelanggan.');
+  }
+
+  const vid = String(payload.villageId ?? payload.village_id ?? options.villageId ?? '').trim();
+  if (!vid) {
+    throw new Error('KDKMP belum dipilih.');
+  }
+
+  const cleanNik = sanitizeDigitId(payload.nik, 16);
+  if (!isValidNik(cleanNik)) {
+    throw new Error('NIK wajib 16 digit angka.');
+  }
+
+  const rawKk = String(payload.kk_number ?? payload.kkNumber ?? '').trim();
+  const cleanKk = sanitizeDigitId(rawKk, 16);
+  if (rawKk && !isValidKk(cleanKk)) {
+    throw new Error('No. KK harus 16 digit angka.');
+  }
+
+  const cleanName = String(payload.full_name ?? payload.fullName ?? '').trim();
+  if (!cleanName) {
+    throw new Error('Nama pelanggan wajib diisi.');
+  }
+
+  if (isDemo) {
+    await assertDemoVillageAccess(vid, options.actorUserId);
+    const { createDemoCustomer } = await loadDemoData();
+    const created = createDemoCustomer(
+      {
+        villageId: vid,
+        nik: cleanNik,
+        kk_number: cleanKk || null,
+        full_name: cleanName,
+        phone: payload.phone,
+        address: payload.address,
+      },
+      { isSuperAdmin: false, villageId: vid }
+    );
+    invalidateCache();
+    return created;
+  }
+
+  const { data, error } = await supabase
+    .from('village_customers')
+    .insert({
+      village_id: vid,
+      nik: cleanNik,
+      kk_number: cleanKk || null,
+      full_name: cleanName,
+      phone: String(payload.phone ?? '').trim() || null,
+      address: String(payload.address ?? '').trim() || null,
+    })
+    .select('*, villages(id, name, business_name)')
+    .single();
+
+  if (error) {
+    if (error.code === '23505') {
+      throw new Error('NIK ini sudah terdaftar di KDKMP ini.');
+    }
+    throw new Error(error.message || 'Gagal menyimpan data pelanggan.');
+  }
+
+  invalidateCache();
+  return normalizeCustomerRow(data);
+}
+
+export async function updateAdminCustomer(customerId, patch = {}, options = {}) {
+  const isDemo = resolveOptionsDemo(options);
+  const { effectiveSuperAdmin } = await resolveCategoryActor({
+    actorUserId: options.actorUserId,
+    isSuperAdmin: Boolean(options.isSuperAdmin),
+    useDemo: isDemo,
+  });
+
+  if (effectiveSuperAdmin) {
+    throw new Error('Akses ditolak. Super Admin hanya memiliki akses baca untuk data pelanggan.');
+  }
+  if (!customerId) {
+    throw new Error('ID pelanggan tidak valid.');
+  }
+
+  const vid = options.villageId ? String(options.villageId).trim() : null;
+
+  if (isDemo) {
+    if (vid) {
+      await assertDemoVillageAccess(vid, options.actorUserId);
+    }
+    const { updateDemoCustomer } = await loadDemoData();
+    const updated = updateDemoCustomer(customerId, patch, {
+      isSuperAdmin: false,
+      villageId: vid,
+    });
+    invalidateCache();
+    return updated;
+  }
+
+  const dbPatch = {};
+  if (patch.nik !== undefined) {
+    const cleanNik = sanitizeDigitId(patch.nik, 16);
+    if (!isValidNik(cleanNik)) {
+      throw new Error('NIK wajib 16 digit angka.');
+    }
+    dbPatch.nik = cleanNik;
+  }
+  if (patch.kk_number !== undefined || patch.kkNumber !== undefined) {
+    const rawKk = String(patch.kk_number ?? patch.kkNumber ?? '').trim();
+    const cleanKk = sanitizeDigitId(rawKk, 16);
+    if (rawKk && !isValidKk(cleanKk)) {
+      throw new Error('No. KK harus 16 digit angka.');
+    }
+    dbPatch.kk_number = cleanKk || null;
+  }
+  if (patch.full_name !== undefined || patch.fullName !== undefined) {
+    const cleanName = String(patch.full_name ?? patch.fullName ?? '').trim();
+    if (!cleanName) {
+      throw new Error('Nama pelanggan wajib diisi.');
+    }
+    dbPatch.full_name = cleanName;
+  }
+  if (patch.phone !== undefined) {
+    dbPatch.phone = String(patch.phone ?? '').trim() || null;
+  }
+  if (patch.address !== undefined) {
+    dbPatch.address = String(patch.address ?? '').trim() || null;
+  }
+
+  let query = supabase
+    .from('village_customers')
+    .update(dbPatch)
+    .eq('id', customerId);
+
+  if (vid) {
+    query = query.eq('village_id', vid);
+  }
+
+  const { data, error } = await query
+    .select('*, villages(id, name, business_name)')
+    .single();
+
+  if (error) {
+    if (error.code === '23505') {
+      throw new Error('NIK ini sudah terdaftar di KDKMP ini.');
+    }
+    throw new Error(error.message || 'Gagal memperbarui data pelanggan.');
+  }
+
+  invalidateCache();
+  return normalizeCustomerRow(data);
+}
+
+export async function deleteAdminCustomer(customerId, options = {}) {
+  const isDemo = resolveOptionsDemo(options);
+  const { effectiveSuperAdmin } = await resolveCategoryActor({
+    actorUserId: options.actorUserId,
+    isSuperAdmin: Boolean(options.isSuperAdmin),
+    useDemo: isDemo,
+  });
+
+  if (effectiveSuperAdmin) {
+    throw new Error('Akses ditolak. Super Admin hanya memiliki akses baca untuk data pelanggan.');
+  }
+  if (!customerId) {
+    throw new Error('ID pelanggan tidak valid.');
+  }
+
+  const vid = options.villageId ? String(options.villageId).trim() : null;
+
+  if (isDemo) {
+    if (vid) {
+      await assertDemoVillageAccess(vid, options.actorUserId);
+    }
+    const { deleteDemoCustomer } = await loadDemoData();
+    const res = deleteDemoCustomer(customerId, {
+      isSuperAdmin: false,
+      villageId: vid,
+    });
+    invalidateCache();
+    return res;
+  }
+
+  let query = supabase
+    .from('village_customers')
+    .delete()
+    .eq('id', customerId);
+
+  if (vid) {
+    query = query.eq('village_id', vid);
+  }
+
+  const { error } = await query;
+  if (error) {
+    throw new Error(error.message || 'Gagal menghapus data pelanggan.');
+  }
+
+  invalidateCache();
+  return { success: true };
+}
+
 export {
   invalidateCache,
   isDemoActive,
@@ -4914,6 +5490,8 @@ export {
   getVillageCatalog,
   recordOrderLog,
   createOrder,
+  checkPublicPurchaseLimit,
+  submitPublicOrder,
   invalidateVillageCatalogCache,
   invalidateSubdistrictCache,
   invalidatePublicCache,

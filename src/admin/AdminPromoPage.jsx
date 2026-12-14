@@ -12,6 +12,7 @@ import {
   Check,
   Copy,
   Download,
+  Eye,
   ImagePlus,
   RotateCcw,
   Sparkles,
@@ -27,21 +28,27 @@ import {
   Num,
   SearchableSelect,
   Select,
+  Sheet,
   Skeleton,
 } from '../components/ui';
 import { ProductImage } from '../components/ProductImage';
 import { getAdminProducts, getAdminVillageSettings } from '../lib/api';
 import { buildVillageCatalogUrl } from '../lib/catalogShare';
+import { DEFAULT_COOPERATIVE_LOGO_SRC } from '../lib/cooperativeLogo';
 import { calcDiscountPercent, formatRupiah } from '../lib/format';
 import {
   MAX_PROMO_PRODUCTS,
   PROMO_BADGE_PRESETS,
   PROMO_FORMATS,
+  PROMO_LAYOUT_MODES,
   PROMO_STYLES,
   buildPromoCaption,
   buildPromoPosterFilename,
+  downscaleLocalPhotoForPoster,
   downloadCanvasAsImage,
   getPromoFormatSpec,
+  getPromoMaxProducts,
+  prunePosterImageCache,
   releasePosterImageCache,
   renderPromoPoster,
 } from '../lib/promoPoster';
@@ -80,6 +87,11 @@ export function AdminPromoPage({
   initialProducts = null,
   initialVillage = null,
   initialPreselectedProductId = '',
+  initialLayoutMode = 'brochure',
+  initialSelectedIds = null,
+  initialIsDesktopLg = null,
+  initialPreviewOpen = false,
+  initialShowLogo = true,
 }) {
   const {
     activeVillageId,
@@ -112,15 +124,19 @@ export function AdminPromoPage({
 
   const [selectionState, setSelectionState] = useState(() => ({
     scopeKey: `${activeVillageId || ''}:${urlProductId}`,
-    ids: initialProducts
-      ? pickInitialProducts(initialProducts, urlProductId)
-      : null,
+    ids: Array.isArray(initialSelectedIds)
+      ? initialSelectedIds
+      : initialProducts
+        ? pickInitialProducts(initialProducts, urlProductId)
+        : null,
   }));
   const [formatId, setFormatId] = useState('feed');
   const [styleId, setStyleId] = useState('red-spotlight');
+  const [layoutMode, setLayoutMode] = useState(initialLayoutMode);
   const [headline, setHeadline] = useState('PROMO SPESIAL');
   const [subtitle, setSubtitle] = useState('');
   const [footerNote, setFooterNote] = useState('');
+  const [showLogo, setShowLogo] = useState(() => Boolean(initialShowLogo));
   const [showQr, setShowQr] = useState(true);
   const [showWhatsapp, setShowWhatsapp] = useState(true);
 
@@ -131,10 +147,61 @@ export function AdminPromoPage({
   const [actionError, setActionError] = useState('');
   const [copiedCaption, setCopiedCaption] = useState(false);
 
+  const [isDesktopLg, setIsDesktopLg] = useState(() => {
+    if (typeof initialIsDesktopLg === 'boolean') return initialIsDesktopLg;
+    if (
+      typeof window !== 'undefined' &&
+      typeof window.matchMedia === 'function'
+    ) {
+      return window.matchMedia('(min-width: 1024px)').matches;
+    }
+    return true;
+  });
+  const [isPreviewOpen, setIsPreviewOpen] = useState(() =>
+    Boolean(initialPreviewOpen)
+  );
+  const [canvasNode, setCanvasNode] = useState(null);
+
   const canvasRef = useRef(null);
+  const lastRenderedCanvasRef = useRef(null);
   const imageCacheRef = useRef(new Map());
   const localObjectUrlsRef = useRef(new Set());
+  const localPhotoEpochRef = useRef({});
+  const isMountedRef = useRef(true);
   const renderEpochRef = useRef(0);
+
+  const setCanvasElement = useCallback((node) => {
+    const prev = canvasRef.current;
+    if (prev && prev !== node) {
+      prev.width = 0;
+      prev.height = 0;
+    }
+    canvasRef.current = node;
+    setCanvasNode(node);
+  }, []);
+
+  useEffect(() => {
+    if (
+      typeof initialIsDesktopLg === 'boolean' ||
+      typeof window === 'undefined' ||
+      typeof window.matchMedia !== 'function'
+    ) {
+      return undefined;
+    }
+    const mql = window.matchMedia('(min-width: 1024px)');
+    const handleChange = (event) => {
+      setIsDesktopLg(event.matches);
+      if (event.matches) {
+        setIsPreviewOpen(false);
+      }
+    };
+    if (typeof mql.addEventListener === 'function') {
+      mql.addEventListener('change', handleChange);
+      return () => mql.removeEventListener('change', handleChange);
+    }
+    mql.addListener?.(handleChange);
+    return () => mql.removeListener?.(handleChange);
+  }, [initialIsDesktopLg]);
 
   const resolvedVillage = useMemo(() => {
     if (villageDetail && villageDetail.id === activeVillageId) {
@@ -223,11 +290,17 @@ export function AdminPromoPage({
       productsState.villageId !== activeVillageId &&
       !loadError);
 
-  // Cleanup cached blobs & local file object URLs on unmount
+  // Cleanup cached blobs, local object URLs, and canvas buffer on unmount
   useEffect(() => {
+    isMountedRef.current = true;
     const cache = imageCacheRef.current;
     const localUrls = localObjectUrlsRef.current;
     return () => {
+      isMountedRef.current = false;
+      if (canvasRef.current) {
+        canvasRef.current.width = 0;
+        canvasRef.current.height = 0;
+      }
       releasePosterImageCache(cache);
       for (const u of localUrls) {
         if (typeof URL?.revokeObjectURL === 'function') {
@@ -273,13 +346,23 @@ export function AdminPromoPage({
     [scopeKey, products, urlProductId]
   );
 
-  const selectedProducts = useMemo(() => {
+  const maxProducts = useMemo(
+    () => getPromoMaxProducts(layoutMode),
+    [layoutMode]
+  );
+
+  const allSelectedProducts = useMemo(() => {
     const byId = new Map(products.map((p) => [String(p.id), p]));
     return selectedIds
       .map((id) => byId.get(String(id)))
       .filter(Boolean)
       .slice(0, MAX_PROMO_PRODUCTS);
   }, [products, selectedIds]);
+
+  const selectedProducts = useMemo(
+    () => allSelectedProducts.slice(0, maxProducts),
+    [allSelectedProducts, maxProducts]
+  );
 
   const pickerOptions = useMemo(() => {
     const chosenSet = new Set(selectedIds.map(String));
@@ -305,25 +388,50 @@ export function AdminPromoPage({
     [resolvedVillage]
   );
 
-  // Render canvas whenever poster options change (debounced slightly for smooth typing)
+  // Keep imageCache bounded to active products + logo + QR to prevent RAM bloat
   useEffect(() => {
-    const canvas = canvasRef.current;
-    if (!canvas || selectedProducts.length === 0) return undefined;
+    const keepKeys = showLogo ? [`logo:${DEFAULT_COOPERATIVE_LOGO_SRC}`] : [];
+    if (showQr && catalogUrl) {
+      keepKeys.push(`qr:${catalogUrl}`);
+    }
+    for (const product of allSelectedProducts) {
+      const override = localPhotoOverrides[product.id] || '';
+      const rawUrl = String(product?.image_url ?? '').trim();
+      if (override) {
+        keepKeys.push(`override:${product.id}:${override}`);
+      } else if (rawUrl) {
+        keepKeys.push(`prod:${rawUrl}`);
+      }
+    }
+    prunePosterImageCache(imageCacheRef.current, keepKeys, 14);
+  }, [allSelectedProducts, localPhotoOverrides, catalogUrl, showQr, showLogo]);
+
+  // Render canvas only when mounted (desktop inline or mobile preview modal open)
+  useEffect(() => {
+    if (!canvasNode || selectedProducts.length === 0) {
+      lastRenderedCanvasRef.current = null;
+      return undefined;
+    }
 
     let active = true;
     const currentEpoch = ++renderEpochRef.current;
+    const delayMs = lastRenderedCanvasRef.current === canvasNode ? 60 : 0;
+    lastRenderedCanvasRef.current = canvasNode;
+
     const timer = setTimeout(() => {
       setIsRendering(true);
-      renderPromoPoster(canvas, {
+      renderPromoPoster(canvasNode, {
         village: resolvedVillage,
         products: selectedProducts,
         formatId,
         styleId,
+        layoutMode,
         headline,
         subtitle,
         footerNote,
         showQr: showQr && Boolean(catalogUrl),
         showWhatsapp,
+        showLogo,
         localPhotoOverrides,
         imageCache: imageCacheRef.current,
       })
@@ -337,22 +445,25 @@ export function AdminPromoPage({
             setIsRendering(false);
           }
         });
-    }, 60);
+    }, delayMs);
 
     return () => {
       active = false;
       clearTimeout(timer);
     };
   }, [
+    canvasNode,
     resolvedVillage,
     selectedProducts,
     formatId,
     styleId,
+    layoutMode,
     headline,
     subtitle,
     footerNote,
     showQr,
     showWhatsapp,
+    showLogo,
     catalogUrl,
     localPhotoOverrides,
   ]);
@@ -361,7 +472,10 @@ export function AdminPromoPage({
     const nextId = e?.target?.value;
     if (!nextId) return;
     updateSelectedIds((prev) => {
-      if (prev.includes(nextId) || prev.length >= MAX_PROMO_PRODUCTS) {
+      if (
+        prev.some((id) => String(id) === String(nextId)) ||
+        prev.length >= maxProducts
+      ) {
         return prev;
       }
       return [...prev, nextId];
@@ -369,20 +483,41 @@ export function AdminPromoPage({
     setActionError('');
   };
 
+  const handleClearLocalPhoto = (productId) => {
+    localPhotoEpochRef.current[productId] =
+      (localPhotoEpochRef.current[productId] || 0) + 1;
+    setLocalPhotoOverrides((prev) => {
+      const prevUrl = prev[productId];
+      if (!prevUrl) return prev;
+      if (localObjectUrlsRef.current.has(prevUrl)) {
+        try {
+          URL.revokeObjectURL(prevUrl);
+        } catch {
+          // ignore
+        }
+        localObjectUrlsRef.current.delete(prevUrl);
+      }
+      const next = { ...prev };
+      delete next[productId];
+      return next;
+    });
+  };
+
   const handleRemoveProduct = (productId) => {
-    updateSelectedIds((prev) => prev.filter((id) => id !== productId));
+    handleClearLocalPhoto(productId);
+    updateSelectedIds((prev) =>
+      prev.filter((id) => String(id) !== String(productId))
+    );
   };
 
   const handleMoveProduct = (index, direction) => {
-    updateSelectedIds((prev) => {
-      const target = index + direction;
-      if (target < 0 || target >= prev.length) return prev;
-      const copy = [...prev];
-      const temp = copy[index];
-      copy[index] = copy[target];
-      copy[target] = temp;
-      return copy;
-    });
+    const target = index + direction;
+    if (target < 0 || target >= allSelectedProducts.length) return;
+    const reordered = allSelectedProducts.map((p) => p.id);
+    const temp = reordered[index];
+    reordered[index] = reordered[target];
+    reordered[target] = temp;
+    updateSelectedIds(reordered);
   };
 
   const handleQuickFill = (mode) => {
@@ -398,7 +533,7 @@ export function AdminPromoPage({
       picked = pool.filter((p) => p.is_featured);
       if (picked.length === 0) picked = pool;
     }
-    updateSelectedIds(picked.slice(0, MAX_PROMO_PRODUCTS).map((p) => p.id));
+    updateSelectedIds(picked.slice(0, maxProducts).map((p) => p.id));
     if (mode === 'discount') {
       setHeadline('HARGA HEMAT');
     } else {
@@ -406,9 +541,31 @@ export function AdminPromoPage({
     }
   };
 
-  const handlePickLocalPhoto = (productId, file) => {
+  const handlePickLocalPhoto = async (productId, file) => {
     if (!file || typeof URL?.createObjectURL !== 'function') return;
-    const objectUrl = URL.createObjectURL(file);
+    const nextEpoch = (localPhotoEpochRef.current[productId] || 0) + 1;
+    localPhotoEpochRef.current[productId] = nextEpoch;
+
+    const objectUrl = await downscaleLocalPhotoForPoster(file, {
+      maxSide: 800,
+      quality: 0.88,
+    });
+    if (!objectUrl) return;
+
+    if (
+      !isMountedRef.current ||
+      localPhotoEpochRef.current[productId] !== nextEpoch
+    ) {
+      if (typeof URL?.revokeObjectURL === 'function') {
+        try {
+          URL.revokeObjectURL(objectUrl);
+        } catch {
+          // ignore
+        }
+      }
+      return;
+    }
+
     localObjectUrlsRef.current.add(objectUrl);
 
     setLocalPhotoOverrides((prev) => {
@@ -425,23 +582,6 @@ export function AdminPromoPage({
     });
   };
 
-  const handleClearLocalPhoto = (productId) => {
-    setLocalPhotoOverrides((prev) => {
-      const prevUrl = prev[productId];
-      if (prevUrl && localObjectUrlsRef.current.has(prevUrl)) {
-        try {
-          URL.revokeObjectURL(prevUrl);
-        } catch {
-          // ignore
-        }
-        localObjectUrlsRef.current.delete(prevUrl);
-      }
-      const next = { ...prev };
-      delete next[productId];
-      return next;
-    });
-  };
-
   const handleDownload = async (ext) => {
     if (selectedProducts.length === 0 || !canvasRef.current) return;
     setActionError('');
@@ -452,11 +592,13 @@ export function AdminPromoPage({
         products: selectedProducts,
         formatId,
         styleId,
+        layoutMode,
         headline,
         subtitle,
         footerNote,
         showQr: showQr && Boolean(catalogUrl),
         showWhatsapp,
+        showLogo,
         localPhotoOverrides,
         imageCache: imageCacheRef.current,
       });
@@ -482,6 +624,7 @@ export function AdminPromoPage({
     const caption = buildPromoCaption({
       village: resolvedVillage,
       products: selectedProducts,
+      layoutMode,
       headline,
       subtitle,
       footerNote,
@@ -513,8 +656,207 @@ export function AdminPromoPage({
     selectedProducts.some((p) => p.id === id)
   );
 
+  const renderFormatStyleSelectors = () => (
+    <>
+      <div className="space-y-2">
+        <h2 className="text-sm font-bold text-text">Ukuran Gambar</h2>
+        <div
+          role="group"
+          aria-label="Ukuran Gambar"
+          className="grid grid-cols-3 gap-2"
+        >
+          {PROMO_FORMATS.map((fmt) => {
+            const active = formatId === fmt.id;
+            return (
+              <button
+                key={fmt.id}
+                type="button"
+                aria-pressed={active}
+                onClick={() => setFormatId(fmt.id)}
+                className={`min-h-11 rounded-lg border px-2 py-2 text-xs font-semibold transition-colors cursor-pointer ${
+                  active
+                    ? 'border-primary-700 bg-primary-700 text-white'
+                    : 'border-border bg-surface text-text hover:bg-surface-3'
+                }`}
+              >
+                {fmt.label}
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      <div className="space-y-2">
+        <h2 className="text-sm font-bold text-text">Gaya Desain</h2>
+        <div className="grid grid-cols-3 gap-2">
+          {PROMO_STYLES.map((st) => {
+            const active = styleId === st.id;
+            return (
+              <button
+                key={st.id}
+                type="button"
+                aria-pressed={active}
+                onClick={() => setStyleId(st.id)}
+                className={`min-h-11 rounded-lg border px-2 py-2 text-xs font-semibold transition-colors cursor-pointer ${
+                  active
+                    ? 'border-primary-700 bg-primary-50 text-primary-700'
+                    : 'border-border bg-surface text-text hover:bg-surface-3'
+                }`}
+              >
+                {st.label}
+              </button>
+            );
+          })}
+        </div>
+      </div>
+    </>
+  );
+
+  const renderPreviewNotices = () => (
+    <>
+      {hasCorsNotice && (
+        <p
+          role="status"
+          className="shrink-0 rounded-lg border border-border bg-warn-50 px-3 py-2 text-xs font-medium text-warn-700"
+        >
+          Sebagian foto produk eksternal diblokir oleh CORS browser. Gunakan tombol Foto Lokal pada produk terkait agar gambar tampil penuh saat diunduh.
+        </p>
+      )}
+
+      {actionError && (
+        <p
+          role="alert"
+          className="shrink-0 rounded-lg border border-primary-700 bg-primary-50 px-3 py-2 text-xs font-medium text-primary-700"
+        >
+          {actionError}
+        </p>
+      )}
+    </>
+  );
+
+  const renderDesktopActionButtons = () => (
+    <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+      <Button
+        type="button"
+        variant="primary"
+        disabled={selectedProducts.length === 0 || isDownloading}
+        onClick={() => handleDownload('png')}
+        className="w-full"
+      >
+        <Download className="h-4 w-4" aria-hidden="true" />
+        {isDownloading ? 'Menyiapkan...' : 'Unduh PNG'}
+      </Button>
+      <Button
+        type="button"
+        variant="secondary"
+        disabled={selectedProducts.length === 0 || isDownloading}
+        onClick={() => handleDownload('jpg')}
+        className="w-full"
+      >
+        <Download className="h-4 w-4" aria-hidden="true" />
+        Unduh JPG
+      </Button>
+      <Button
+        type="button"
+        variant="secondary"
+        disabled={selectedProducts.length === 0}
+        onClick={handleCopyCaption}
+        className="w-full"
+      >
+        {copiedCaption ? (
+          <>
+            <Check className="h-4 w-4 text-ok-700" aria-hidden="true" />
+            Tersalin
+          </>
+        ) : (
+          <>
+            <Copy className="h-4 w-4" aria-hidden="true" />
+            Salin Caption
+          </>
+        )}
+      </Button>
+    </div>
+  );
+
+  const renderModalFooter = () => (
+    <div className="grid grid-cols-[1fr_1fr_1.18fr] gap-1.5">
+      <button
+        type="button"
+        disabled={selectedProducts.length === 0 || isDownloading}
+        onClick={() => handleDownload('png')}
+        className="inline-flex min-h-11 items-center justify-center gap-1 rounded-lg bg-primary-700 px-1.5 py-2 text-[11px] font-semibold text-white transition-colors hover:bg-primary-800 focus-visible:ring-2 focus-visible:ring-primary-600 focus-visible:ring-offset-1 outline-none disabled:pointer-events-none disabled:opacity-50 cursor-pointer sm:gap-1.5 sm:px-2.5 sm:text-xs"
+      >
+        <Download className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+        <span className="truncate">
+          {isDownloading ? 'Menyiapkan...' : 'Unduh PNG'}
+        </span>
+      </button>
+      <button
+        type="button"
+        disabled={selectedProducts.length === 0 || isDownloading}
+        onClick={() => handleDownload('jpg')}
+        className="inline-flex min-h-11 items-center justify-center gap-1 rounded-lg border border-border bg-surface px-1.5 py-2 text-[11px] font-semibold text-text transition-colors hover:bg-surface-3 focus-visible:ring-2 focus-visible:ring-primary-600 focus-visible:ring-offset-1 outline-none disabled:pointer-events-none disabled:opacity-50 cursor-pointer sm:gap-1.5 sm:px-2.5 sm:text-xs"
+      >
+        <Download className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+        <span className="truncate">Unduh JPG</span>
+      </button>
+      <button
+        type="button"
+        disabled={selectedProducts.length === 0}
+        onClick={handleCopyCaption}
+        className="inline-flex min-h-11 items-center justify-center gap-1 rounded-lg border border-border bg-surface px-1.5 py-2 text-[11px] font-semibold text-text transition-colors hover:bg-surface-3 focus-visible:ring-2 focus-visible:ring-primary-600 focus-visible:ring-offset-1 outline-none disabled:pointer-events-none disabled:opacity-50 cursor-pointer sm:gap-1.5 sm:px-2.5 sm:text-xs"
+      >
+        {copiedCaption ? (
+          <>
+            <Check className="h-3.5 w-3.5 shrink-0 text-ok-700" aria-hidden="true" />
+            <span className="truncate">Tersalin</span>
+          </>
+        ) : (
+          <>
+            <Copy className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+            <span className="truncate">Salin Caption</span>
+          </>
+        )}
+      </button>
+    </div>
+  );
+
+  const renderDesktopPreview = () => (
+    <>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex items-center gap-2">
+          <h2 className="text-sm font-bold text-text">Pratinjau Poster</h2>
+          {isRendering && <Badge variant="mute">Memuat…</Badge>}
+        </div>
+        <span className="text-xs font-medium tabular-nums text-text-2">
+          <Num value={formatSpec.width} /> × <Num value={formatSpec.height} /> px
+        </span>
+      </div>
+
+      {selectedProducts.length === 0 ? (
+        <EmptyState message="Pilih minimal 1 produk untuk melihat pratinjau poster." />
+      ) : (
+        <div className="flex items-center justify-center rounded-lg bg-surface-3 py-1">
+          <canvas
+            ref={setCanvasElement}
+            width={formatSpec.width}
+            height={formatSpec.height}
+            aria-label="Pratinjau Poster Promo"
+            style={{
+              aspectRatio: `${formatSpec.width} / ${formatSpec.height}`,
+            }}
+            className="max-h-[560px] w-auto max-w-full rounded-lg border border-border bg-white shadow-sm"
+          />
+        </div>
+      )}
+
+      {renderPreviewNotices()}
+      {renderDesktopActionButtons()}
+    </>
+  );
+
   return (
-    <div className="space-y-4">
+    <div className="space-y-4 pb-24 lg:pb-0">
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <h1 className="text-xl font-bold text-text md:text-2xl">
           Poster Promo
@@ -552,106 +894,14 @@ export function AdminPromoPage({
         <EmptyState message="Belum ada produk untuk dibuat poster promo." />
       ) : (
         <div className="grid grid-cols-1 gap-6 lg:grid-cols-12 lg:items-start">
-          {/* Preview & Download (first on mobile for instant check, sticky right on desktop) */}
-          <section className="order-first space-y-3 rounded-xl border border-border bg-surface-3 p-3 sm:p-4 lg:order-last lg:col-span-7 lg:sticky lg:top-20">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
-                <h2 className="text-sm font-bold text-text">Pratinjau Poster</h2>
-                {isRendering && (
-                  <Badge variant="mute">Memuat…</Badge>
-                )}
-              </div>
-              <span className="text-xs font-medium tabular-nums text-text-2">
-                <Num value={formatSpec.width} /> × <Num value={formatSpec.height} /> px
-              </span>
-            </div>
-
-            {selectedProducts.length === 0 ? (
-              <EmptyState message="Pilih minimal 1 produk untuk melihat pratinjau poster." />
-            ) : (
-              <div className="flex items-center justify-center rounded-lg bg-surface-3 py-1">
-                <canvas
-                  ref={canvasRef}
-                  width={formatSpec.width}
-                  height={formatSpec.height}
-                  aria-label="Pratinjau Poster Promo"
-                  style={{
-                    aspectRatio: `${formatSpec.width} / ${formatSpec.height}`,
-                  }}
-                  className="max-h-[380px] w-auto max-w-full rounded-lg border border-border bg-white shadow-sm sm:max-h-[460px] lg:max-h-[560px]"
-                />
-              </div>
-            )}
-
-            {hasCorsNotice && (
-              <p
-                role="status"
-                className="rounded-lg border border-border bg-warn-50 px-3 py-2 text-xs font-medium text-warn-700"
-              >
-                Sebagian foto produk eksternal diblokir oleh CORS browser. Gunakan tombol Foto Lokal pada produk terkait agar gambar tampil penuh saat diunduh.
-              </p>
-            )}
-
-            {actionError && (
-              <p
-                role="alert"
-                className="rounded-lg border border-primary-700 bg-primary-50 px-3 py-2 text-xs font-medium text-primary-700"
-              >
-                {actionError}
-              </p>
-            )}
-
-            <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
-              <Button
-                type="button"
-                variant="primary"
-                disabled={selectedProducts.length === 0 || isDownloading}
-                onClick={() => handleDownload('png')}
-                className="w-full"
-              >
-                <Download className="h-4 w-4" aria-hidden="true" />
-                {isDownloading ? 'Menyiapkan...' : 'Unduh PNG'}
-              </Button>
-              <Button
-                type="button"
-                variant="secondary"
-                disabled={selectedProducts.length === 0 || isDownloading}
-                onClick={() => handleDownload('jpg')}
-                className="w-full"
-              >
-                <Download className="h-4 w-4" aria-hidden="true" />
-                Unduh JPG
-              </Button>
-              <Button
-                type="button"
-                variant="secondary"
-                disabled={selectedProducts.length === 0}
-                onClick={handleCopyCaption}
-                className="w-full"
-              >
-                {copiedCaption ? (
-                  <>
-                    <Check className="h-4 w-4 text-ok-700" aria-hidden="true" />
-                    Tersalin
-                  </>
-                ) : (
-                  <>
-                    <Copy className="h-4 w-4" aria-hidden="true" />
-                    Salin Caption
-                  </>
-                )}
-              </Button>
-            </div>
-          </section>
-
           {/* Controls */}
-          <div className="order-last space-y-4 lg:order-first lg:col-span-5">
+          <div className="space-y-4 lg:col-span-5">
             {/* Product Picker Card */}
             <section className="space-y-3 rounded-xl border border-border bg-surface p-4">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <h2 className="text-sm font-bold text-text">
                   Produk (<Num value={selectedProducts.length} />/
-                  <Num value={MAX_PROMO_PRODUCTS} />)
+                  <Num value={maxProducts} />)
                 </h2>
                 <div className="flex flex-wrap items-center gap-1.5">
                   <Button
@@ -675,23 +925,55 @@ export function AdminPromoPage({
                 </div>
               </div>
 
+              <div
+                role="group"
+                aria-label="Mode tata letak produk"
+                className="grid grid-cols-2 gap-2"
+              >
+                {PROMO_LAYOUT_MODES.map((mode) => {
+                  const active = layoutMode === mode.id;
+                  return (
+                    <button
+                      key={mode.id}
+                      type="button"
+                      aria-pressed={active}
+                      onClick={() => setLayoutMode(mode.id)}
+                      className={`min-h-11 rounded-lg border px-2.5 py-2 text-xs font-semibold transition-colors cursor-pointer ${
+                        active
+                          ? 'border-primary-700 bg-primary-50 text-primary-700'
+                          : 'border-border bg-surface text-text hover:bg-surface-3'
+                      }`}
+                    >
+                      {mode.label}
+                    </button>
+                  );
+                })}
+              </div>
+
               <SearchableSelect
                 aria-label="Tambah produk ke poster"
                 value=""
                 onChange={handleAddProduct}
-                disabled={selectedProducts.length >= MAX_PROMO_PRODUCTS}
+                disabled={allSelectedProducts.length >= maxProducts}
                 options={pickerOptions}
                 placeholder={
-                  selectedProducts.length >= MAX_PROMO_PRODUCTS
-                    ? 'Maksimal 4 produk per poster'
+                  allSelectedProducts.length >= maxProducts
+                    ? `Maksimal ${maxProducts} produk per poster`
                     : 'Tambah produk ke poster...'
                 }
                 searchPlaceholder="Cari nama produk..."
               />
 
-              {selectedProducts.length > 0 && (
-                <div className="space-y-2">
-                  {selectedProducts.map((product, index) => {
+              {allSelectedProducts.length > 0 && (
+                <div
+                  className={`space-y-2 ${
+                    allSelectedProducts.length > 4
+                      ? 'lg:max-h-[460px] lg:overflow-y-auto lg:pr-1'
+                      : ''
+                  }`}
+                >
+                  {allSelectedProducts.map((product, index) => {
+                    const isOverLimit = index >= maxProducts;
                     const discount = calcDiscountPercent(
                       product.original_price,
                       product.price
@@ -703,7 +985,11 @@ export function AdminPromoPage({
                     return (
                       <div
                         key={product.id}
-                        className="flex flex-col gap-2 rounded-lg border border-border bg-surface-3/40 p-2.5"
+                        className={`flex flex-col gap-2 rounded-lg border p-2.5 ${
+                          isOverLimit
+                            ? 'border-border bg-surface-3/20 opacity-65'
+                            : 'border-border bg-surface-3/40'
+                        }`}
                       >
                         <div className="flex items-center gap-2.5">
                           <div className="h-12 w-12 shrink-0 overflow-hidden rounded-lg border border-border bg-white p-1">
@@ -740,11 +1026,14 @@ export function AdminPromoPage({
                                   -<Num value={discount} />%
                                 </Badge>
                               )}
+                              {isOverLimit && (
+                                <Badge variant="mute">Lewat batas</Badge>
+                              )}
                             </div>
                           </div>
 
                           <div className="flex shrink-0 items-center gap-1">
-                            {selectedProducts.length > 1 && (
+                            {allSelectedProducts.length > 1 && (
                               <>
                                 <button
                                   type="button"
@@ -757,7 +1046,7 @@ export function AdminPromoPage({
                                 </button>
                                 <button
                                   type="button"
-                                  disabled={index === selectedProducts.length - 1}
+                                  disabled={index === allSelectedProducts.length - 1}
                                   onClick={() => handleMoveProduct(index, 1)}
                                   aria-label={`Turunkan ${product.name}`}
                                   className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-lg border border-border bg-surface text-text-2 hover:bg-surface-3 disabled:opacity-40 cursor-pointer md:min-h-9 md:min-w-9"
@@ -828,53 +1117,7 @@ export function AdminPromoPage({
 
             {/* Format & Visual Style Card */}
             <section className="space-y-4 rounded-xl border border-border bg-surface p-4">
-              <div className="space-y-2">
-                <h2 className="text-sm font-bold text-text">Ukuran Gambar</h2>
-                <div className="grid grid-cols-3 gap-2">
-                  {PROMO_FORMATS.map((fmt) => {
-                    const active = formatId === fmt.id;
-                    return (
-                      <button
-                        key={fmt.id}
-                        type="button"
-                        aria-pressed={active}
-                        onClick={() => setFormatId(fmt.id)}
-                        className={`min-h-11 rounded-lg border px-2 py-2 text-xs font-semibold transition-colors cursor-pointer ${
-                          active
-                            ? 'border-primary-700 bg-primary-700 text-white'
-                            : 'border-border bg-surface text-text hover:bg-surface-3'
-                        }`}
-                      >
-                        {fmt.label}
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-
-              <div className="space-y-2">
-                <h2 className="text-sm font-bold text-text">Gaya Desain</h2>
-                <div className="grid grid-cols-3 gap-2">
-                  {PROMO_STYLES.map((st) => {
-                    const active = styleId === st.id;
-                    return (
-                      <button
-                        key={st.id}
-                        type="button"
-                        aria-pressed={active}
-                        onClick={() => setStyleId(st.id)}
-                        className={`min-h-11 rounded-lg border px-2 py-2 text-xs font-semibold transition-colors cursor-pointer ${
-                          active
-                            ? 'border-primary-700 bg-primary-50 text-primary-700'
-                            : 'border-border bg-surface text-text hover:bg-surface-3'
-                        }`}
-                      >
-                        {st.label}
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
+              {renderFormatStyleSelectors()}
             </section>
 
             {/* Texts & Footer Toggles Card */}
@@ -930,6 +1173,21 @@ export function AdminPromoPage({
                 <button
                   type="button"
                   role="switch"
+                  aria-checked={showLogo}
+                  onClick={() => setShowLogo((prev) => !prev)}
+                  className={`flex min-h-11 items-center justify-between rounded-lg border px-3 py-2 text-xs font-semibold transition-colors cursor-pointer sm:col-span-2 ${
+                    showLogo
+                      ? 'border-primary-700 bg-primary-50 text-primary-700'
+                      : 'border-border bg-surface-3 text-text-2'
+                  }`}
+                >
+                  <span>Logo Kopdes</span>
+                  <span>{showLogo ? 'Aktif' : 'Nonaktif'}</span>
+                </button>
+
+                <button
+                  type="button"
+                  role="switch"
                   aria-checked={Boolean(showQr && catalogUrl)}
                   disabled={!catalogUrl}
                   onClick={() => setShowQr((prev) => !prev)}
@@ -965,8 +1223,93 @@ export function AdminPromoPage({
               </div>
             </section>
           </div>
+
+          {/* Desktop sticky preview (single canvas mounted only on >= lg) */}
+          {isDesktopLg && (
+            <section className="hidden space-y-3 rounded-xl border border-border bg-surface-3 p-4 lg:sticky lg:top-20 lg:col-span-7 lg:block">
+              {renderDesktopPreview()}
+            </section>
+          )}
         </div>
       )}
+
+      {products.length > 0 && (
+        <div
+          role="region"
+          aria-label="Ringkasan pratinjau poster"
+          className="fixed inset-x-0 bottom-14 z-20 border-t border-border bg-surface px-4 py-2.5 shadow-lg md:bottom-0 md:left-20 md:px-6 lg:hidden"
+        >
+          <div className="mx-auto flex max-w-6xl items-center justify-between gap-3">
+            <div className="min-w-0 flex-1 truncate text-xs font-semibold text-text sm:text-sm">
+              {selectedProducts.length === 0 ? (
+                <span className="text-text-2">Pilih minimal 1 produk</span>
+              ) : (
+                <>
+                  <Num
+                    value={selectedProducts.length}
+                    className="font-bold text-primary-700"
+                  />{' '}
+                  produk · {formatSpec.label}
+                </>
+              )}
+            </div>
+            <Button
+              type="button"
+              variant="primary"
+              size="md"
+              disabled={selectedProducts.length === 0}
+              onClick={() => setIsPreviewOpen(true)}
+              className="shrink-0"
+            >
+              <Eye className="h-4 w-4" aria-hidden="true" />
+              <span>Lihat Pratinjau</span>
+            </Button>
+          </div>
+        </div>
+      )}
+
+      <Sheet
+        open={!isDesktopLg && isPreviewOpen}
+        onClose={() => setIsPreviewOpen(false)}
+        title="Pratinjau Poster"
+        headerExtra={
+          isRendering ? (
+            <Badge variant="mute">Memuat…</Badge>
+          ) : (
+            <span className="shrink-0 text-xs font-medium tabular-nums text-text-2">
+              <Num value={formatSpec.width} /> × <Num value={formatSpec.height} /> px
+            </span>
+          )
+        }
+        mobileFull
+        bodyClassName="flex flex-col overflow-hidden bg-surface-3 p-2 md:p-3"
+        footerClassName="px-3 py-2.5 pb-[max(0.625rem,env(safe-area-inset-bottom))] md:px-4"
+        footer={renderModalFooter()}
+      >
+        <div className="flex min-h-0 w-full flex-1 flex-col gap-2">
+          {selectedProducts.length === 0 ? (
+            <div className="flex flex-1 items-center justify-center">
+              <EmptyState message="Pilih minimal 1 produk untuk melihat pratinjau poster." />
+            </div>
+          ) : (
+            <div className="relative min-h-0 w-full flex-1">
+              <div className="absolute inset-0 flex items-center justify-center">
+                <canvas
+                  ref={setCanvasElement}
+                  width={formatSpec.width}
+                  height={formatSpec.height}
+                  aria-label="Pratinjau Poster Promo"
+                  style={{
+                    aspectRatio: `${formatSpec.width} / ${formatSpec.height}`,
+                  }}
+                  className="h-auto max-h-full w-auto max-w-full rounded-lg border border-border bg-white shadow-sm"
+                />
+              </div>
+            </div>
+          )}
+          {renderPreviewNotices()}
+        </div>
+      </Sheet>
     </div>
   );
 }

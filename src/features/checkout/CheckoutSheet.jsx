@@ -1,6 +1,7 @@
-import { useState, useId } from 'react';
+import { useState, useId, useEffect, useMemo } from 'react';
 import { MessageCircle } from 'lucide-react';
 import {
+  Badge,
   Button,
   DateText,
   Input,
@@ -8,6 +9,14 @@ import {
   Num,
   Sheet,
 } from '../../components/ui';
+import { checkPublicPurchaseLimit } from '../../lib/publicApi';
+import {
+  formatPurchaseLimitLabel,
+  getLimitedItemsInCart,
+  isValidKk,
+  isValidNik,
+  sanitizeDigitId,
+} from '../../lib/purchaseLimit';
 import { getStoreStatus } from '../../lib/storeHours';
 import { useOptionalCart } from '../cart/CartContext';
 import { calculateCartTotals } from '../cart/cartUtils';
@@ -21,7 +30,10 @@ import {
   validateCheckoutForm,
   writeBuyerToStorage,
 } from './checkoutUtils';
-import { submitCheckoutOrder } from './checkoutSubmit';
+import {
+  submitCheckoutOrder,
+  submitCheckoutOrderWithLimits,
+} from './checkoutSubmit';
 
 export function CheckoutOrderSummary({
   items = [],
@@ -101,9 +113,8 @@ export function CheckoutOrderSummary({
           </span>
           <Money
             value={pricing.deliveryFee}
-            className={`ml-auto shrink-0 text-right font-semibold ${
-              isWaivedFree ? 'text-ok-700' : 'text-text'
-            }`}
+            className={`ml-auto shrink-0 text-right font-semibold ${isWaivedFree ? 'text-ok-700' : 'text-text'
+              }`}
           />
         </div>
 
@@ -164,14 +175,20 @@ export function CheckoutSheet({
   onClose,
   village,
   items: propItems,
+  products: propProducts,
   now,
   onClearCart,
   onOpenWa,
   onSubmitOrder,
   onRecordOrderLog,
   onCreateOrder,
+  onCheckPurchaseLimit,
+  onSubmitPublicOrder,
   initialBuyer,
   initialNote = '',
+  initialNik = '',
+  initialKk = '',
+  initialLimitCheck = null,
   initialErrors,
   initialConfirmClear = false,
 }) {
@@ -180,7 +197,23 @@ export function CheckoutSheet({
   const deliveryLabelId = useId();
   const paymentLabelId = useId();
 
-  const items = propItems ?? cart?.items ?? [];
+  const items = useMemo(
+    () => propItems ?? cart?.items ?? [],
+    [propItems, cart?.items]
+  );
+  const catalogProducts = useMemo(
+    () => propProducts ?? cart?.catalogProducts ?? [],
+    [propProducts, cart?.catalogProducts]
+  );
+
+  const limitedItems = useMemo(
+    () => getLimitedItemsInCart(items, catalogProducts),
+    [items, catalogProducts]
+  );
+  const hasLimitedItems = limitedItems.length > 0;
+  const hasKkLimitedItem = limitedItems.some(
+    (it) => it.purchase_limit_identity === 'kk'
+  );
 
   const [buyer, setBuyer] = useState(() => {
     if (initialBuyer) {
@@ -198,11 +231,128 @@ export function CheckoutSheet({
     return readBuyerFromStorage();
   });
 
+  const [nik, setNik] = useState(() => sanitizeDigitId(initialNik, 16));
+  const [kkNumber, setKkNumber] = useState(() => sanitizeDigitId(initialKk, 16));
+  const [limitCheckState, setLimitCheckState] = useState(() => ({
+    loading: false,
+    data: initialLimitCheck,
+    error: '',
+    checkedKey: '',
+  }));
   const [note, setNote] = useState(initialNote);
   const [errors, setErrors] = useState(() => initialErrors ?? {});
+  const [submitError, setSubmitError] = useState('');
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [lastWaUrl, setLastWaUrl] = useState('');
   const [confirmClearOpen, setConfirmClearOpen] = useState(initialConfirmClear);
 
   const isPickup = buyer.deliveryMethod === 'Ambil di Koperasi';
+
+  const cleanNik = sanitizeDigitId(nik, 16);
+  const cleanKk = sanitizeDigitId(kkNumber, 16);
+  const nikReady = isValidNik(cleanNik);
+  const kkReady = isValidKk(cleanKk);
+
+  const limitedItemsKey = useMemo(
+    () =>
+      limitedItems
+        .map((it) => `${it.product_id}:${it.qty}`)
+        .sort()
+        .join(','),
+    [limitedItems]
+  );
+
+  const activeCheckData =
+    nikReady && limitCheckState.data ? limitCheckState.data : null;
+
+  const showKkInput = Boolean(
+    hasLimitedItems &&
+    hasKkLimitedItem &&
+    nikReady &&
+    activeCheckData &&
+    activeCheckData.requires_kk &&
+    !activeCheckData.has_kk
+  );
+
+  const requireKkForValidation = Boolean(
+    hasLimitedItems &&
+    hasKkLimitedItem &&
+    nikReady &&
+    activeCheckData &&
+    activeCheckData.requires_kk &&
+    !activeCheckData.has_kk
+  );
+
+  useEffect(() => {
+    if (!open || !hasLimitedItems || !village?.id || !nikReady) {
+      return undefined;
+    }
+
+    const effectiveKkArg = kkReady ? cleanKk : '';
+    const requestKey = `${village.id}|${cleanNik}|${effectiveKkArg}|${limitedItemsKey}`;
+    if (limitCheckState.checkedKey === requestKey && limitCheckState.data) {
+      return undefined;
+    }
+
+    let active = true;
+    const checker = onCheckPurchaseLimit || checkPublicPurchaseLimit;
+
+    Promise.resolve()
+      .then(() => {
+        if (!active) return null;
+        setLimitCheckState((prev) => ({
+          ...prev,
+          loading: true,
+          error: '',
+        }));
+        return checker({
+          villageId: village.id,
+          nik: cleanNik,
+          kkNumber: effectiveKkArg,
+          items: limitedItems.map((it) => ({
+            product_id: it.product_id,
+            qty: it.qty,
+          })),
+          now,
+        });
+      })
+      .then((res) => {
+        if (!active || !res) return;
+        setLimitCheckState({
+          loading: false,
+          data: res,
+          error: '',
+          checkedKey: requestKey,
+        });
+      })
+      .catch((err) => {
+        if (!active) return;
+        setLimitCheckState({
+          loading: false,
+          data: null,
+          error: err?.message || 'Gagal memeriksa kuota pembelian.',
+          checkedKey: requestKey,
+        });
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [
+    open,
+    hasLimitedItems,
+    village?.id,
+    nikReady,
+    cleanNik,
+    kkReady,
+    cleanKk,
+    limitedItemsKey,
+    limitedItems,
+    limitCheckState.checkedKey,
+    limitCheckState.data,
+    onCheckPurchaseLimit,
+    now,
+  ]);
 
   const handleFieldChange = (field, rawVal) => {
     const value =
@@ -236,21 +386,96 @@ export function CheckoutSheet({
 
   const handleCloseSheet = () => {
     setConfirmClearOpen(false);
+    setSubmitError('');
+    setLastWaUrl('');
     setErrors({});
     onClose?.();
   };
 
-  const handleSubmit = (e) => {
-    e?.preventDefault?.();
-    if (items.length === 0) return;
+  const handleNikChange = (rawVal) => {
+    const digits = sanitizeDigitId(rawVal, 16);
+    setNik(digits);
+    setSubmitError('');
+    setLimitCheckState({
+      loading: false,
+      data: null,
+      error: '',
+      checkedKey: '',
+    });
+    setErrors((prev) => {
+      if (!prev?.nik && !prev?.kkNumber) return prev;
+      const next = { ...prev };
+      delete next.nik;
+      delete next.kkNumber;
+      return next;
+    });
+  };
 
-    const validation = validateCheckoutForm(buyer);
+  const handleKkChange = (rawVal) => {
+    const digits = sanitizeDigitId(rawVal, 16);
+    setKkNumber(digits);
+    setSubmitError('');
+    setErrors((prev) => {
+      if (!prev?.kkNumber) return prev;
+      const next = { ...prev };
+      delete next.kkNumber;
+      return next;
+    });
+  };
+
+  const handleSubmit = async (e) => {
+    e?.preventDefault?.();
+    if (items.length === 0 || isSubmitting) return;
+
+    setSubmitError('');
+
+    const validation = validateCheckoutForm(
+      { ...buyer, nik: cleanNik, kkNumber: cleanKk },
+      {
+        requireNik: hasLimitedItems,
+        requireKk: requireKkForValidation,
+      }
+    );
     if (!validation.isValid) {
       setErrors(validation.errors);
       return;
     }
 
+    if (hasLimitedItems && activeCheckData && !activeCheckData.allowed) {
+      setSubmitError(
+        activeCheckData.reason || 'Melebihi batas pembelian produk.'
+      );
+      return;
+    }
+
     setErrors({});
+
+    if (hasLimitedItems) {
+      setIsSubmitting(true);
+      try {
+        const result = await submitCheckoutOrderWithLimits({
+          village,
+          items,
+          buyer: { ...buyer, nik: cleanNik, kkNumber: cleanKk },
+          nik: cleanNik,
+          kkNumber: cleanKk,
+          note,
+          now,
+          onRecordOrderLog,
+          onSubmitPublicOrder,
+          onOpenWa,
+        });
+        setLastWaUrl(result.url || '');
+        onSubmitOrder?.(result);
+        setConfirmClearOpen(true);
+      } catch (err) {
+        setSubmitError(err?.message || 'Gagal memproses pesanan.');
+      } finally {
+        setIsSubmitting(false);
+      }
+      return;
+    }
+
     const result = submitCheckoutOrder({
       village,
       items,
@@ -262,6 +487,7 @@ export function CheckoutSheet({
       onOpenWa,
     });
 
+    setLastWaUrl(result.url || '');
     onSubmitOrder?.(result);
 
     setConfirmClearOpen(true);
@@ -282,6 +508,13 @@ export function CheckoutSheet({
     setConfirmClearOpen(false);
     onClose?.();
   };
+
+  const quotaBlocked = Boolean(
+    hasLimitedItems &&
+    activeCheckData &&
+    !activeCheckData.allowed &&
+    (!activeCheckData.requires_kk || kkReady)
+  );
 
   return (
     <Sheet
@@ -315,11 +548,18 @@ export function CheckoutSheet({
             form={formId}
             variant="primary"
             size="md"
-            disabled={items.length === 0}
+            disabled={
+              items.length === 0 ||
+              isSubmitting ||
+              limitCheckState.loading ||
+              quotaBlocked
+            }
             className="min-h-11 w-full"
           >
             <MessageCircle className="h-4 w-4 shrink-0" aria-hidden="true" />
-            <span>Kirim via WhatsApp</span>
+            <span>
+              {isSubmitting ? 'Memproses...' : 'Kirim via WhatsApp'}
+            </span>
           </Button>
         )
       }
@@ -331,11 +571,31 @@ export function CheckoutSheet({
           <div
             role="alertdialog"
             aria-label="Kosongkan keranjang?"
-            className="rounded-xl border border-border bg-surface-3 p-4 text-center"
+            className="space-y-2.5 rounded-xl border border-border bg-surface-3 p-4 text-center"
           >
             <p className="text-sm font-bold text-text">Kosongkan keranjang?</p>
+            {lastWaUrl && (
+              <a
+                href={lastWaUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex min-h-11 items-center justify-center gap-1.5 rounded-lg border border-border bg-surface px-3 text-xs font-semibold text-primary-700 hover:bg-primary-50"
+              >
+                <MessageCircle className="h-4 w-4" aria-hidden="true" />
+                <span>Buka WhatsApp</span>
+              </a>
+            )}
           </div>
         ) : null}
+
+        {submitError && (
+          <div
+            role="alert"
+            className="rounded-xl border border-primary-700/25 bg-primary-50 px-3.5 py-2.5 text-xs font-semibold text-primary-700"
+          >
+            {submitError}
+          </div>
+        )}
 
         <CheckoutOrderSummary
           items={items}
@@ -357,6 +617,116 @@ export function CheckoutSheet({
             onChange={(e) => handleFieldChange('name', e.target.value)}
             error={errors.name}
           />
+
+          {hasLimitedItems && (
+            <section
+              aria-label="Verifikasi pembelian terbatas"
+              className="space-y-3 rounded-xl border border-border bg-surface-3/50 p-3.5"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h3 className="text-xs font-bold uppercase tracking-wider text-text-2">
+                  Verifikasi Pembelian Terbatas
+                </h3>
+                <div className="flex flex-wrap gap-1">
+                  {limitedItems.map((it) => (
+                    <Badge key={it.product_id} variant="warn">
+                      {formatPurchaseLimitLabel(it)}
+                    </Badge>
+                  ))}
+                </div>
+              </div>
+
+              <Input
+                label="NIK (16 digit) *"
+                name="nik"
+                type="text"
+                inputMode="numeric"
+                maxLength={16}
+                placeholder="16 digit angka NIK"
+                value={nik}
+                onChange={(e) => handleNikChange(e.target.value)}
+                error={errors.nik}
+                className="font-mono tabular-nums"
+              />
+
+              {limitCheckState.loading && (
+                <p
+                  role="status"
+                  aria-live="polite"
+                  className="text-xs font-medium text-text-2"
+                >
+                  Memeriksa kuota NIK...
+                </p>
+              )}
+
+              {limitCheckState.error && (
+                <p role="alert" className="text-xs font-medium text-primary-700">
+                  {limitCheckState.error}
+                </p>
+              )}
+
+              {showKkInput && (
+                <div className="space-y-2 border-t border-border pt-2.5">
+                  <div
+                    role="status"
+                    className="rounded-lg border border-warn-700/25 bg-warn-50 px-3 py-2 text-xs font-medium text-warn-700"
+                  >
+                    {activeCheckData.nik_registered
+                      ? 'NIK terdaftar tanpa data KK. Masukkan No. KK (16 digit).'
+                      : 'NIK belum terdaftar. Masukkan No. KK (16 digit) untuk produk berbasis KK.'}
+                  </div>
+                  <Input
+                    label="No. KK (16 digit) *"
+                    name="kkNumber"
+                    type="text"
+                    inputMode="numeric"
+                    maxLength={16}
+                    placeholder="16 digit angka No. KK"
+                    value={kkNumber}
+                    onChange={(e) => handleKkChange(e.target.value)}
+                    error={errors.kkNumber}
+                    className="font-mono tabular-nums"
+                  />
+                </div>
+              )}
+
+              {activeCheckData && !limitCheckState.loading && (!showKkInput || kkReady) && (
+                <div
+                  role={activeCheckData.allowed ? 'status' : 'alert'}
+                  className={`space-y-1.5 rounded-lg border px-3 py-2.5 text-xs ${activeCheckData.allowed
+                      ? 'border-ok-700/25 bg-ok-50 text-ok-700'
+                      : 'border-primary-700/25 bg-primary-50 text-primary-700'
+                    }`}
+                >
+                  <div className="font-semibold">
+                    {activeCheckData.nik_registered
+                      ? activeCheckData.has_kk
+                        ? 'NIK & KK sudah terdaftar.'
+                        : 'NIK sudah terdaftar.'
+                      : 'NIK baru.'}
+                  </div>
+                  <ul className="space-y-1">
+                    {(activeCheckData.items || []).map((itemRes) => (
+                      <li key={itemRes.product_id} className="font-medium">
+                        {itemRes.allowed ? (
+                          <span>
+                            {itemRes.product_name}: Sisa kuota{' '}
+                            <Num value={itemRes.remaining_qty} /> /{' '}
+                            <Num value={itemRes.limit_max_qty} />{' '}
+                            {itemRes.limit_period === 'weekly'
+                              ? '(7 hari)'
+                              : 'hari ini'}
+                          </span>
+                        ) : (
+                          <span>{itemRes.reason}</span>
+                        )}
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+            </section>
+          )}
 
           <div>
             <span
@@ -381,11 +751,10 @@ export function CheckoutSheet({
                     onClick={() =>
                       handleFieldChange('deliveryMethod', opt.value)
                     }
-                    className={`inline-flex min-h-11 items-center justify-center rounded-lg border px-3 py-2 text-xs font-semibold transition-colors outline-none focus-visible:ring-2 focus-visible:ring-primary-600 cursor-pointer ${
-                      active
+                    className={`inline-flex min-h-11 items-center justify-center rounded-lg border px-3 py-2 text-xs font-semibold transition-colors outline-none focus-visible:ring-2 focus-visible:ring-primary-600 cursor-pointer ${active
                         ? 'border-primary-700 bg-primary-50 text-primary-700'
                         : 'border-border bg-surface text-text-2 hover:bg-surface-3 hover:text-text'
-                    }`}
+                      }`}
                   >
                     {opt.label}
                   </button>
@@ -436,11 +805,10 @@ export function CheckoutSheet({
                     onClick={() =>
                       handleFieldChange('paymentMethod', opt.value)
                     }
-                    className={`inline-flex min-h-11 items-center justify-center rounded-lg border px-3 py-2 text-xs font-semibold transition-colors outline-none focus-visible:ring-2 focus-visible:ring-primary-600 cursor-pointer ${
-                      active
+                    className={`inline-flex min-h-11 items-center justify-center rounded-lg border px-3 py-2 text-xs font-semibold transition-colors outline-none focus-visible:ring-2 focus-visible:ring-primary-600 cursor-pointer ${active
                         ? 'border-primary-700 bg-primary-50 text-primary-700'
                         : 'border-border bg-surface text-text-2 hover:bg-surface-3 hover:text-text'
-                    }`}
+                      }`}
                   >
                     {opt.label}
                   </button>

@@ -13,6 +13,8 @@ import {
   getVillageCatalog,
   recordOrderLog,
   createOrder,
+  checkPublicPurchaseLimit,
+  submitPublicOrder,
   isDemoActive,
   invalidateVillageCatalogCache,
   invalidateSubdistrictCache,
@@ -26,6 +28,7 @@ import {
   createOrder as apiCreateOrder,
   getAdminCategories,
   getAdminProducts,
+  createAdminProduct,
   updateAdminProduct,
   batchUpdateAdminProductPrices,
   deleteAdminProduct,
@@ -36,6 +39,14 @@ import {
   adoptMasterProduct,
   adjustProductStock,
   getProductStockMovements,
+  getAdminOrders,
+  transitionOrderStatus,
+  checkAdminPurchaseLimit,
+  saveAdminOrderWithLimits,
+  getAdminCustomers,
+  createAdminCustomer,
+  updateAdminCustomer,
+  deleteAdminCustomer,
   validateAndSanitizeVillageSettings,
   updateAdminVillageSettings,
   SUPER_ADMIN_USER_ID as API_SUPER_ADMIN_USER_ID,
@@ -46,8 +57,11 @@ import {
   ORDER_STATUSES as CONST_ORDER_STATUSES,
 } from './demoConstants';
 import {
+  getDemoCustomersByVillage,
   getDemoStorageObject,
   resetDemoAdminData,
+  resetDemoCustomers,
+  resetDemoOrders,
   SUPER_ADMIN_USER_ID,
 } from './demoData';
 
@@ -1413,5 +1427,549 @@ describe('OPT-02 publicApi separation, light constants, & dynamic demoData impor
       vi.doUnmock('./supabase');
       vi.resetModules();
     }
+  });
+});
+
+describe('Per-KDKMP Product Purchase Limits (Demo & Live RPC)', () => {
+  beforeEach(() => {
+    clearCache();
+    resetDemoAdminData();
+    resetDemoOrders();
+    resetDemoCustomers();
+  });
+
+  it('enforces per-KK rolling 7-day & per-KTP daily limits cleanly with PII protection and KK lookup', async () => {
+    const lpg = await createAdminProduct(
+      {
+        village_id: GOLOKAN_VILLAGE_ID,
+        name: 'Gas LPG 3 Kg',
+        price: 18000,
+        unit: 'tabung',
+        stock_status: 'ready',
+        track_stock: true,
+        stock_qty: 20,
+        purchase_limit_enabled: true,
+        purchase_limit_identity: 'kk',
+        purchase_limit_max_qty: 1,
+        purchase_limit_period: 'weekly',
+      },
+      { isDemo: true, actorUserId: ADMIN_GOLOKAN_ID }
+    );
+    const sphp = await createAdminProduct(
+      {
+        village_id: GOLOKAN_VILLAGE_ID,
+        name: 'Beras SPHP 5kg',
+        price: 62500,
+        unit: 'sak',
+        stock_status: 'ready',
+        track_stock: true,
+        stock_qty: 30,
+        purchase_limit_enabled: true,
+        purchase_limit_identity: 'ktp',
+        purchase_limit_max_qty: 2,
+        purchase_limit_period: 'daily',
+      },
+      { isDemo: true, actorUserId: ADMIN_GOLOKAN_ID }
+    );
+
+    const nikA = '3525090101900001';
+    const nikWifeSameKk = '3525090202920002';
+    const nikSphpFirst = '3525090303950003';
+    const kkFamily1 = '3525091001010001';
+
+    // 1. New buyer checking LPG without KK -> requires_kk = true, allowed = false, no PII leaked
+    const preCheck = await checkPublicPurchaseLimit(
+      {
+        villageId: GOLOKAN_VILLAGE_ID,
+        nik: nikA,
+        items: [{ product_id: lpg.id, qty: 1 }],
+        now: '2026-12-01T09:00:00+07:00',
+      },
+      { isDemo: true }
+    );
+    expect(preCheck.nik_registered).toBe(false);
+    expect(preCheck.has_kk).toBe(false);
+    expect(preCheck.requires_kk).toBe(true);
+    expect(preCheck.allowed).toBe(false);
+    expect(preCheck.customer).toBeUndefined();
+
+    // 2. First LPG order with NIK + KK succeeds
+    const createdLpg = await submitPublicOrder(
+      {
+        villageId: GOLOKAN_VILLAGE_ID,
+        customerName: 'Budi Santoso',
+        customerNik: nikA,
+        customerKk: kkFamily1,
+        deliveryMethod: 'Ambil di Koperasi',
+        paymentMethod: 'COD',
+        items: [{ product_id: lpg.id, name: lpg.name, qty: 1, price: lpg.price, unit: lpg.unit }],
+        now: '2026-12-01T09:05:00+07:00',
+      },
+      { isDemo: true }
+    );
+    expect(createdLpg.customer_nik).toBe(nikA);
+    expect(createdLpg.customer_kk).toBe(kkFamily1);
+
+    // Registered in village_customers
+    const customers = getDemoCustomersByVillage(GOLOKAN_VILLAGE_ID);
+    expect(customers.some((c) => c.nik === nikA && c.kk_number === kkFamily1)).toBe(true);
+
+    // 3. Subsequent check on day 6 (2026-12-06) using ONLY NIK auto-detects stored KK & blocks
+    const day6Check = await checkPublicPurchaseLimit(
+      {
+        villageId: GOLOKAN_VILLAGE_ID,
+        nik: nikA,
+        items: [{ product_id: lpg.id, qty: 1 }],
+        now: '2026-12-06T20:00:00+07:00',
+      },
+      { isDemo: true }
+    );
+    expect(day6Check.nik_registered).toBe(true);
+    expect(day6Check.has_kk).toBe(true);
+    expect(day6Check.allowed).toBe(false);
+    expect(day6Check.reason).toContain('08/12/2026');
+    expect(day6Check.customer).toBeUndefined();
+
+    // 4. Another NIK in the SAME KK is also blocked within rolling 7 days
+    const spouseBlocked = await checkPublicPurchaseLimit(
+      {
+        villageId: GOLOKAN_VILLAGE_ID,
+        nik: nikWifeSameKk,
+        kkNumber: kkFamily1,
+        items: [{ product_id: lpg.id, qty: 1 }],
+        now: '2026-12-06T21:00:00+07:00',
+      },
+      { isDemo: true }
+    );
+    expect(spouseBlocked.allowed).toBe(false);
+
+    // 5. Rolling day 7 (2026-12-08) allows purchase again using ONLY NIK
+    const day7Check = await checkPublicPurchaseLimit(
+      {
+        villageId: GOLOKAN_VILLAGE_ID,
+        nik: nikA,
+        items: [{ product_id: lpg.id, qty: 1 }],
+        now: '2026-12-08T07:00:00+07:00',
+      },
+      { isDemo: true }
+    );
+    expect(day7Check.nik_registered).toBe(true);
+    expect(day7Check.has_kk).toBe(true);
+    expect(day7Check.allowed).toBe(true);
+
+    // 6. Beras SPHP first-time without KK -> allowed up to 2/day, blocked at 3rd, allowed next day
+    const sphpCheck1 = await checkPublicPurchaseLimit(
+      {
+        villageId: GOLOKAN_VILLAGE_ID,
+        nik: nikSphpFirst,
+        items: [{ product_id: sphp.id, qty: 1 }],
+        now: '2026-12-01T10:00:00+07:00',
+      },
+      { isDemo: true }
+    );
+    expect(sphpCheck1.requires_kk).toBe(false);
+    expect(sphpCheck1.allowed).toBe(true);
+
+    await submitPublicOrder(
+      {
+        villageId: GOLOKAN_VILLAGE_ID,
+        customerName: 'Siti Aminah',
+        customerNik: nikSphpFirst,
+        deliveryMethod: 'Ambil di Koperasi',
+        paymentMethod: 'COD',
+        items: [{ product_id: sphp.id, name: sphp.name, qty: 1, price: sphp.price, unit: sphp.unit }],
+        now: '2026-12-01T10:01:00+07:00',
+      },
+      { isDemo: true }
+    );
+    await submitPublicOrder(
+      {
+        villageId: GOLOKAN_VILLAGE_ID,
+        customerName: 'Siti Aminah',
+        customerNik: nikSphpFirst,
+        deliveryMethod: 'Ambil di Koperasi',
+        paymentMethod: 'COD',
+        items: [{ product_id: sphp.id, name: sphp.name, qty: 1, price: sphp.price, unit: sphp.unit }],
+        now: '2026-12-01T15:00:00+07:00',
+      },
+      { isDemo: true }
+    );
+
+    await expect(
+      submitPublicOrder(
+        {
+          villageId: GOLOKAN_VILLAGE_ID,
+          customerName: 'Siti Aminah',
+          customerNik: nikSphpFirst,
+          deliveryMethod: 'Ambil di Koperasi',
+          paymentMethod: 'COD',
+          items: [{ product_id: sphp.id, name: sphp.name, qty: 1, price: sphp.price, unit: sphp.unit }],
+          now: '2026-12-01T16:00:00+07:00',
+        },
+        { isDemo: true }
+      )
+    ).rejects.toThrow(/Beras SPHP/i);
+
+    // Same SPHP buyer later buys LPG -> recognized NIK without stored KK -> prompts KK once
+    const sphpThenLpg = await checkPublicPurchaseLimit(
+      {
+        villageId: GOLOKAN_VILLAGE_ID,
+        nik: nikSphpFirst,
+        items: [{ product_id: lpg.id, qty: 1 }],
+        now: '2026-12-02T09:00:00+07:00',
+      },
+      { isDemo: true }
+    );
+    expect(sphpThenLpg.nik_registered).toBe(true);
+    expect(sphpThenLpg.has_kk).toBe(false);
+    expect(sphpThenLpg.requires_kk).toBe(true);
+
+    // Next day allows SPHP again
+    const nextDaySphp = await checkPublicPurchaseLimit(
+      {
+        villageId: GOLOKAN_VILLAGE_ID,
+        nik: nikSphpFirst,
+        items: [{ product_id: sphp.id, qty: 2 }],
+        now: '2026-12-02T08:00:00+07:00',
+      },
+      { isDemo: true }
+    );
+    expect(nextDaySphp.allowed).toBe(true);
+  });
+
+  it('keeps purchase limits per-KDKMP independent even for adopted Master Products, and supports admin CRUD + cancel restore', async () => {
+    const master = await createMasterProduct(
+      {
+        name: 'Minyak Kita 1L Master',
+        price: 16000,
+        unit: 'botol',
+        barcode: '8990001112223',
+      },
+      { isDemo: true, isSuperAdmin: true, actorUserId: SUPER_ADMIN_USER_ID }
+    );
+
+    const golokanAdopted = await adoptMasterProduct(
+      {
+        villageId: GOLOKAN_VILLAGE_ID,
+        masterProductId: master.id,
+        stock_qty: 10,
+        stock_status: 'ready',
+        purchase_limit_enabled: true,
+        purchase_limit_identity: 'ktp',
+        purchase_limit_max_qty: 1,
+        purchase_limit_period: 'daily',
+      },
+      { isDemo: true, actorUserId: ADMIN_GOLOKAN_ID }
+    );
+
+    const sukorejoAdopted = await adoptMasterProduct(
+      {
+        villageId: SUKOREJO_VILLAGE_ID,
+        masterProductId: master.id,
+        stock_qty: 10,
+        stock_status: 'ready',
+        purchase_limit_enabled: true,
+        purchase_limit_identity: 'ktp',
+        purchase_limit_max_qty: 3,
+        purchase_limit_period: 'daily',
+      },
+      { isDemo: true, actorUserId: ADMIN_SUKOREJO_ID }
+    );
+
+    expect(golokanAdopted.purchase_limit_max_qty).toBe(1);
+    expect(sukorejoAdopted.purchase_limit_max_qty).toBe(3);
+
+    // KDKMP admin can update purchase_limit_* on a Master-adopted product without lock error
+    const updatedGolokan = await updateAdminProduct(
+      golokanAdopted.id,
+      {
+        purchase_limit_enabled: true,
+        purchase_limit_identity: 'kk',
+        purchase_limit_max_qty: 2,
+        purchase_limit_period: 'weekly',
+      },
+      { isDemo: true, villageId: GOLOKAN_VILLAGE_ID, actorUserId: ADMIN_GOLOKAN_ID }
+    );
+    expect(updatedGolokan.purchase_limit_identity).toBe('kk');
+    expect(updatedGolokan.purchase_limit_max_qty).toBe(2);
+    expect(updatedGolokan.purchase_limit_period).toBe('weekly');
+
+    // Reset back to KTP max 2/weekly via admin order save + cancel restore + NIK search
+    const nikAdmin = '3525090404880004';
+    const kkAdmin = '3525092002020002';
+    const savedOrder = await saveAdminOrderWithLimits(
+      {
+        villageId: GOLOKAN_VILLAGE_ID,
+        customerName: 'Pak Ahmad',
+        customerPhone: '081234567890',
+        customerNik: nikAdmin,
+        customerKk: kkAdmin,
+        items: [{ product_id: updatedGolokan.id, name: updatedGolokan.name, qty: 2, price: updatedGolokan.price, unit: updatedGolokan.unit }],
+        now: '2026-12-01T11:00:00+07:00',
+      },
+      { isDemo: true }
+    );
+
+    // Admin check returns PII customer object
+    const adminCheck = await checkAdminPurchaseLimit(
+      {
+        villageId: GOLOKAN_VILLAGE_ID,
+        nik: nikAdmin,
+        items: [{ product_id: updatedGolokan.id, qty: 1 }],
+        now: '2026-12-01T12:00:00+07:00',
+      },
+      { isDemo: true }
+    );
+    expect(adminCheck.customer.full_name).toBe('Pak Ahmad');
+    expect(adminCheck.customer.kk_number).toBe(kkAdmin);
+    expect(adminCheck.allowed).toBe(false);
+
+    // Search order by NIK
+    const searchRes = await getAdminOrders(
+      { villageId: GOLOKAN_VILLAGE_ID, search: nikAdmin },
+      { isDemo: true }
+    );
+    expect(searchRes.orders.some((o) => o.id === savedOrder.id)).toBe(true);
+
+    // Cancel order restores quota
+    await transitionOrderStatus(savedOrder.id, 'cancelled', {
+      isDemo: true,
+      villageId: GOLOKAN_VILLAGE_ID,
+      actorUserId: ADMIN_GOLOKAN_ID,
+    });
+    const afterCancelCheck = await checkAdminPurchaseLimit(
+      {
+        villageId: GOLOKAN_VILLAGE_ID,
+        nik: nikAdmin,
+        items: [{ product_id: updatedGolokan.id, qty: 2 }],
+        now: '2026-12-01T13:00:00+07:00',
+      },
+      { isDemo: true }
+    );
+    expect(afterCancelCheck.allowed).toBe(true);
+  });
+
+  it('routes purchase limit checks and order saves to Supabase RPC in live mode', async () => {
+    vi.resetModules();
+    const rpcSpy = vi.fn(async (fnName) => {
+      if (fnName === 'check_public_purchase_limit' || fnName === 'check_admin_purchase_limit') {
+        return { data: { allowed: true, items: [], has_kk: true }, error: null };
+      }
+      return { data: { id: 'ord-live-limit-1', order_number: 'ORD-20261201-999' }, error: null };
+    });
+
+    vi.doMock('./supabase', () => ({
+      isSupabaseConfigured: () => true,
+      isDemoMode: () => false,
+      getAdminAuthClient: () => null,
+      supabase: {
+        auth: {
+          getSession: async () => ({ data: { session: { user: { id: ADMIN_GOLOKAN_ID } } }, error: null }),
+        },
+        from: () => ({
+          select: () => ({
+            eq: () => ({
+              maybeSingle: async () => ({
+                data: { id: ADMIN_GOLOKAN_ID, role: 'village_admin', village_id: GOLOKAN_VILLAGE_ID },
+                error: null,
+              }),
+            }),
+          }),
+        }),
+        rpc: rpcSpy,
+      },
+    }));
+
+    try {
+      const freshPublicApi = await import('./publicApi');
+      const freshApi = await import('./api');
+
+      const pubCheck = await freshPublicApi.checkPublicPurchaseLimit({
+        villageId: GOLOKAN_VILLAGE_ID,
+        nik: '3525090101900001',
+        items: [{ product_id: 'prod-1', qty: 1 }],
+      });
+      const pubOrder = await freshPublicApi.submitPublicOrder({
+        villageId: GOLOKAN_VILLAGE_ID,
+        customerName: 'Budi Live',
+        customerNik: '3525090101900001',
+        items: [{ product_id: 'prod-1', name: 'LPG', qty: 1, price: 18000, unit: 'tabung' }],
+      });
+      const admCheck = await freshApi.checkAdminPurchaseLimit({
+        villageId: GOLOKAN_VILLAGE_ID,
+        nik: '3525090101900001',
+        items: [{ product_id: 'prod-1', qty: 1 }],
+      });
+      const admOrder = await freshApi.saveAdminOrderWithLimits({
+        villageId: GOLOKAN_VILLAGE_ID,
+        customerName: 'Budi Live',
+        customerNik: '3525090101900001',
+        items: [{ product_id: 'prod-1', name: 'LPG', qty: 1, price: 18000, unit: 'tabung' }],
+      });
+
+      expect(pubCheck.allowed).toBe(true);
+      expect(pubOrder.id).toBe('ord-live-limit-1');
+      expect(admCheck.has_kk).toBe(true);
+      expect(admOrder.id).toBe('ord-live-limit-1');
+      expect(rpcSpy.mock.calls.map((c) => c[0])).toEqual([
+        'check_public_purchase_limit',
+        'submit_public_order',
+        'check_admin_purchase_limit',
+        'save_admin_order_with_limits',
+      ]);
+    } finally {
+      vi.doUnmock('./supabase');
+      vi.resetModules();
+    }
+  });
+
+  it('supports searching orders by customer_kk and managing per-KDKMP customers with cross-tenant isolation & Super Admin read-only', async () => {
+    const sharedNik = '3525090505910005';
+    const sharedKk = '3525093003030003';
+    const noKkNik = '3525090606920006';
+
+    const prodsGolokan = await getAdminProducts(GOLOKAN_VILLAGE_ID, {
+      isDemo: true,
+      actorUserId: ADMIN_GOLOKAN_ID,
+    });
+    const saved = await saveAdminOrderWithLimits(
+      {
+        villageId: GOLOKAN_VILLAGE_ID,
+        customerName: 'Bu Rina',
+        customerNik: sharedNik,
+        customerKk: sharedKk,
+        items: [
+          {
+            product_id: prodsGolokan[0].id,
+            name: prodsGolokan[0].name,
+            qty: 1,
+            price: prodsGolokan[0].price,
+            unit: prodsGolokan[0].unit,
+          },
+        ],
+      },
+      { isDemo: true, actorUserId: ADMIN_GOLOKAN_ID }
+    );
+
+    // Search order by No. KK
+    const byKk = await getAdminOrders(
+      { villageId: GOLOKAN_VILLAGE_ID, search: sharedKk },
+      { isDemo: true }
+    );
+    expect(byKk.orders.some((o) => o.id === saved.id)).toBe(true);
+
+    // Same NIK + KK created in Sukorejo is stored as a separate KDKMP record
+    const sukorejoCust = await createAdminCustomer(
+      {
+        villageId: SUKOREJO_VILLAGE_ID,
+        nik: sharedNik,
+        kk_number: sharedKk,
+        full_name: 'Bu Rina Sukorejo',
+        phone: '081211112222',
+      },
+      { isDemo: true, actorUserId: ADMIN_SUKOREJO_ID }
+    );
+    expect(sukorejoCust.village_id).toBe(SUKOREJO_VILLAGE_ID);
+
+    // Citizen without KK in Golokan
+    const noKkCust = await createAdminCustomer(
+      {
+        villageId: GOLOKAN_VILLAGE_ID,
+        nik: noKkNik,
+        full_name: 'Pak Dani Tanpa KK',
+      },
+      { isDemo: true, actorUserId: ADMIN_GOLOKAN_ID }
+    );
+    expect(noKkCust.kk_number).toBeNull();
+
+    // Duplicate NIK within the SAME KDKMP is rejected
+    await expect(
+      createAdminCustomer(
+        {
+          villageId: GOLOKAN_VILLAGE_ID,
+          nik: sharedNik,
+          full_name: 'Duplikat Golokan',
+        },
+        { isDemo: true, actorUserId: ADMIN_GOLOKAN_ID }
+      )
+    ).rejects.toThrow(/sudah terdaftar/i);
+
+    // Tenant isolation & KK filters
+    const golokanAll = await getAdminCustomers(
+      { villageId: GOLOKAN_VILLAGE_ID },
+      { isDemo: true, actorUserId: ADMIN_GOLOKAN_ID }
+    );
+    expect(golokanAll.customers.every((c) => c.village_id === GOLOKAN_VILLAGE_ID)).toBe(true);
+    expect(golokanAll.customers).toHaveLength(2);
+
+    const golokanWithoutKk = await getAdminCustomers(
+      { villageId: GOLOKAN_VILLAGE_ID, kkStatus: 'without_kk' },
+      { isDemo: true, actorUserId: ADMIN_GOLOKAN_ID }
+    );
+    expect(golokanWithoutKk.customers.map((c) => c.nik)).toEqual([noKkNik]);
+
+    const golokanSearchKk = await getAdminCustomers(
+      { villageId: GOLOKAN_VILLAGE_ID, search: sharedKk },
+      { isDemo: true, actorUserId: ADMIN_GOLOKAN_ID }
+    );
+    expect(golokanSearchKk.customers.map((c) => c.nik)).toEqual([sharedNik]);
+
+    // Update Golokan record does not touch Sukorejo record
+    const updatedNoKk = await updateAdminCustomer(
+      noKkCust.id,
+      { kk_number: '3525094004040004', full_name: 'Pak Dani Sudah KK' },
+      { isDemo: true, villageId: GOLOKAN_VILLAGE_ID, actorUserId: ADMIN_GOLOKAN_ID }
+    );
+    expect(updatedNoKk.kk_number).toBe('3525094004040004');
+    expect(sukorejoCust.full_name).toBe('Bu Rina Sukorejo');
+
+    // Cross-tenant mutation blocked
+    await expect(
+      updateAdminCustomer(
+        sukorejoCust.id,
+        { full_name: 'Dibajak' },
+        { isDemo: true, villageId: GOLOKAN_VILLAGE_ID, actorUserId: ADMIN_GOLOKAN_ID }
+      )
+    ).rejects.toThrow(/Akses ditolak/i);
+
+    await expect(
+      deleteAdminCustomer(sukorejoCust.id, {
+        isDemo: true,
+        villageId: GOLOKAN_VILLAGE_ID,
+        actorUserId: ADMIN_GOLOKAN_ID,
+      })
+    ).rejects.toThrow(/Akses ditolak/i);
+
+    // Super Admin can read all villages & filter by village, but cannot mutate
+    const superAll = await getAdminCustomers(
+      { isSuperAdmin: true },
+      { isDemo: true, isSuperAdmin: true, actorUserId: SUPER_ADMIN_USER_ID }
+    );
+    expect(superAll.customers).toHaveLength(3);
+
+    const superSukorejo = await getAdminCustomers(
+      { villageId: SUKOREJO_VILLAGE_ID, isSuperAdmin: true },
+      { isDemo: true, isSuperAdmin: true, actorUserId: SUPER_ADMIN_USER_ID }
+    );
+    expect(superSukorejo.customers).toHaveLength(1);
+
+    await expect(
+      createAdminCustomer(
+        { villageId: GOLOKAN_VILLAGE_ID, nik: '3525090707930007', full_name: 'Super Blocked' },
+        { isDemo: true, isSuperAdmin: true, actorUserId: SUPER_ADMIN_USER_ID }
+      )
+    ).rejects.toThrow(/Super Admin/i);
+
+    // Village admin can delete their own customer
+    await deleteAdminCustomer(noKkCust.id, {
+      isDemo: true,
+      villageId: GOLOKAN_VILLAGE_ID,
+      actorUserId: ADMIN_GOLOKAN_ID,
+    });
+    const afterDelete = await getAdminCustomers(
+      { villageId: GOLOKAN_VILLAGE_ID },
+      { isDemo: true, actorUserId: ADMIN_GOLOKAN_ID }
+    );
+    expect(afterDelete.customers).toHaveLength(1);
   });
 });
