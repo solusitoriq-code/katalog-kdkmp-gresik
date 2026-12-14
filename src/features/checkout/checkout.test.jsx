@@ -16,8 +16,11 @@ import {
   writeBuyerToStorage,
   validateCheckoutForm,
   computeOrderPricing,
+  preOpenWhatsAppTab,
   openWhatsAppUrl,
+  applyCheckoutSuccess,
   CheckoutSheet,
+  WaBlockedSheet,
   CheckoutOrderSummary,
   CheckoutClosedNotice,
   submitCheckoutOrder,
@@ -241,7 +244,7 @@ describe('Checkout & WhatsApp (S07)', () => {
     expect(html).toContain('tabular-nums');
   });
 
-  it('renders CheckoutSheet with full mobile bottom sheet, md/lg 420px drawer, sticky Kirim via WhatsApp button, conditional address field, and Kosongkan keranjang? dialog', () => {
+  it('renders CheckoutSheet with full mobile bottom sheet, md/lg 420px drawer, sticky Kirim via WhatsApp button, conditional address field, and blocked-tab fallback without Kosongkan keranjang text', () => {
     const diantarHtml = renderToStaticMarkup(
       <CheckoutSheet
         open
@@ -270,6 +273,7 @@ describe('Checkout & WhatsApp (S07)', () => {
     expect(diantarHtml).toContain('Nama penerima wajib diisi.');
     expect(diantarHtml).toContain('Alamat / patokan RT-RW wajib diisi.');
     expect(diantarHtml).toContain('Koperasi tutup. Diproses mulai');
+    expect(diantarHtml).not.toContain('Kosongkan keranjang');
 
     const pickupHtml = renderToStaticMarkup(
       <CheckoutSheet
@@ -288,43 +292,162 @@ describe('Checkout & WhatsApp (S07)', () => {
     expect(pickupHtml).not.toContain('Alamat / Patokan RT-RW *');
     expect(pickupHtml).not.toContain('Koperasi tutup.');
 
-    const confirmClearHtml = renderToStaticMarkup(
+    const waUrl = buildWaUrl(SAMPLE_VILLAGE.whatsapp_number, 'Halo KDKMP');
+    const blockedSheetHtml = renderToStaticMarkup(
+      <WaBlockedSheet open url={waUrl} onClose={() => {}} />
+    );
+    expect(blockedSheetHtml).toContain('Buka WhatsApp');
+    expect(blockedSheetHtml).toContain('Tab baru WhatsApp terblokir browser.');
+    expect(blockedSheetHtml).toContain('target="_blank"');
+    expect(blockedSheetHtml).toContain('rel="noopener noreferrer"');
+    expect(blockedSheetHtml).toContain('Tutup');
+    expect(blockedSheetHtml).not.toContain('Kosongkan keranjang');
+
+    const standaloneBlockedHtml = renderToStaticMarkup(
       <CheckoutSheet
         open
         village={SAMPLE_VILLAGE}
-        items={SAMPLE_ITEMS}
+        items={[]}
         now="10:00"
-        initialConfirmClear
+        initialBlockedWaUrl={waUrl}
       />
     );
-    expect(confirmClearHtml).toContain('Kosongkan keranjang?');
-    expect(confirmClearHtml).toContain('Ya, Kosongkan');
+    expect(standaloneBlockedHtml).toContain('Buka WhatsApp');
+    expect(standaloneBlockedHtml).toContain('Tab baru WhatsApp terblokir browser.');
+    expect(standaloneBlockedHtml).not.toContain('Kosongkan keranjang');
   });
 
-  it('opens wa.me via window.open and falls back to location.href when popup is blocked', () => {
+  it('opens wa.me in a new tab only without redirecting the current tab when popup is blocked', () => {
     const waUrl = buildWaUrl(SAMPLE_VILLAGE.whatsapp_number, 'Halo KDKMP');
 
+    const openedPopup = { closed: false, opener: { placeholder: true } };
     const mockPopupWin = {
-      open: vi.fn(() => ({ closed: false })),
+      open: vi.fn(() => openedPopup),
       location: { href: '' },
     };
     const resOpen = openWhatsAppUrl(waUrl, mockPopupWin);
-    expect(resOpen.method).toBe('window.open');
-    expect(mockPopupWin.open).toHaveBeenCalledWith(
-      waUrl,
-      '_blank',
-      'noopener,noreferrer'
-    );
+    expect(resOpen).toEqual({ method: 'window.open', url: waUrl });
+    expect(mockPopupWin.open).toHaveBeenCalledWith(waUrl, '_blank');
+    expect(openedPopup.opener).toBeNull();
     expect(mockPopupWin.location.href).toBe('');
 
     const mockBlockedWin = {
       open: vi.fn(() => null),
-      location: { href: '' },
+      location: { href: 'https://kdkmpgresik.my.id/sidayu/golokan' },
     };
-    const resFallback = openWhatsAppUrl(waUrl, mockBlockedWin);
-    expect(resFallback.method).toBe('location.href');
+    const resBlocked = openWhatsAppUrl(waUrl, mockBlockedWin);
+    expect(resBlocked).toEqual({ method: 'blocked', url: waUrl });
     expect(mockBlockedWin.open).toHaveBeenCalledOnce();
-    expect(mockBlockedWin.location.href).toBe(waUrl);
+    expect(mockBlockedWin.location.href).toBe('https://kdkmpgresik.my.id/sidayu/golokan');
+
+    const preOpenedTab = { closed: false, opener: { ref: true }, location: { href: '' } };
+    const mockPreOpenWin = {
+      open: vi.fn(() => preOpenedTab),
+    };
+    const tab = preOpenWhatsAppTab(mockPreOpenWin);
+    expect(tab).toBe(preOpenedTab);
+    expect(mockPreOpenWin.open).toHaveBeenCalledWith('', '_blank');
+    expect(preOpenedTab.opener).toBeNull();
+
+    const resPreOpened = openWhatsAppUrl(waUrl, mockBlockedWin, { targetWindow: tab });
+    expect(resPreOpened).toEqual({ method: 'window.open', url: waUrl });
+    expect(tab.location.href).toBe(waUrl);
+    expect(mockBlockedWin.location.href).toBe('https://kdkmpgresik.my.id/sidayu/golokan');
+  });
+
+  it('clears cart and closes sheet immediately on checkout completion, with blocked-tab fallback handling', async () => {
+    const waUrl = buildWaUrl(SAMPLE_VILLAGE.whatsapp_number, 'Halo KDKMP');
+
+    const clearCartNormal = vi.fn();
+    const resetFormNormal = vi.fn();
+    const onSubmitNormal = vi.fn();
+    const onCloseNormal = vi.fn();
+    const onWaBlockedNormal = vi.fn();
+    const normalOutcome = applyCheckoutSuccess({
+      result: { url: waUrl, openResult: { method: 'window.open', url: waUrl } },
+      clearCart: clearCartNormal,
+      resetForm: resetFormNormal,
+      onSubmitOrder: onSubmitNormal,
+      onWaBlocked: onWaBlockedNormal,
+      onClose: onCloseNormal,
+    });
+    expect(normalOutcome).toBe('closed');
+    expect(clearCartNormal).toHaveBeenCalledOnce();
+    expect(resetFormNormal).toHaveBeenCalledOnce();
+    expect(onSubmitNormal).toHaveBeenCalledOnce();
+    expect(onCloseNormal).toHaveBeenCalledOnce();
+    expect(onWaBlockedNormal).not.toHaveBeenCalled();
+
+    const clearCartBlocked = vi.fn();
+    const onCloseBlocked = vi.fn();
+    const onWaBlocked = vi.fn();
+    const blockedParentOutcome = applyCheckoutSuccess({
+      result: { url: waUrl, openResult: { method: 'blocked', url: waUrl } },
+      clearCart: clearCartBlocked,
+      resetForm: vi.fn(),
+      onClose: onCloseBlocked,
+      onWaBlocked,
+    });
+    expect(blockedParentOutcome).toBe('blocked-parent');
+    expect(clearCartBlocked).toHaveBeenCalledOnce();
+    expect(onCloseBlocked).toHaveBeenCalledOnce();
+    expect(onWaBlocked).toHaveBeenCalledWith({
+      url: waUrl,
+      openResult: { method: 'blocked', url: waUrl },
+    });
+
+    const clearCartStandalone = vi.fn();
+    const onBlockedFallback = vi.fn();
+    const blockedLocalOutcome = applyCheckoutSuccess({
+      result: { url: waUrl, openResult: { method: 'blocked', url: waUrl } },
+      clearCart: clearCartStandalone,
+      onBlockedFallback,
+    });
+    expect(blockedLocalOutcome).toBe('blocked-local');
+    expect(clearCartStandalone).toHaveBeenCalledOnce();
+    expect(onBlockedFallback).toHaveBeenCalledWith(waUrl);
+
+    const preTabSuccess = { closed: false, opener: {}, location: { href: '' }, close: vi.fn() };
+    const limitSuccess = await submitCheckoutOrderWithLimits({
+      village: SAMPLE_VILLAGE,
+      items: [{ productId: 'p-lpg', name: 'Gas LPG 3 Kg', unit: 'tabung', price: 18000, qty: 1 }],
+      buyer: {
+        name: 'Ibu Sari',
+        address: 'RT 01 RW 02',
+        nik: '3525090101900001',
+        kkNumber: '3525091001010001',
+        deliveryMethod: 'Ambil di Koperasi',
+        paymentMethod: 'COD',
+      },
+      now: '2026-12-01T10:00:00+07:00',
+      onSubmitPublicOrder: async (payload) => ({ id: 'ord-pub-2', ...payload }),
+      onRecordOrderLog: async () => ({}),
+      targetWindow: preTabSuccess,
+    });
+    expect(limitSuccess.openResult.method).toBe('window.open');
+    expect(preTabSuccess.opener).toBeNull();
+    expect(preTabSuccess.location.href).toBe(limitSuccess.url);
+    expect(preTabSuccess.close).not.toHaveBeenCalled();
+
+    const preTabFail = { closed: false, opener: {}, location: { href: '' }, close: vi.fn() };
+    await expect(
+      submitCheckoutOrderWithLimits({
+        village: SAMPLE_VILLAGE,
+        items: [{ productId: 'p-lpg', name: 'Gas LPG 3 Kg', unit: 'tabung', price: 18000, qty: 1 }],
+        buyer: {
+          name: 'Ibu Sari',
+          nik: '3525090101900001',
+          kkNumber: '3525091001010001',
+          deliveryMethod: 'Ambil di Koperasi',
+          paymentMethod: 'COD',
+        },
+        onSubmitPublicOrder: async () => {
+          throw new Error('Kuota habis.');
+        },
+        targetWindow: preTabFail,
+      })
+    ).rejects.toThrow('Kuota habis.');
+    expect(preTabFail.close).toHaveBeenCalledOnce();
   });
 
   it('writes only 1 order_logs entry and 1 orders row with sum(qty) items_count on public checkout (F2-01 Bug 4 & 5)', async () => {

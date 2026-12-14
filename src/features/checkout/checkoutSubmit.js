@@ -121,6 +121,7 @@ export async function submitCheckoutOrderWithLimits({
   onRecordOrderLog,
   onSubmitPublicOrder,
   onOpenWa,
+  targetWindow = null,
 } = {}) {
   const { totalItems, totalPrice } = calculateCartTotals(items);
   const savedPrefs = writeBuyerToStorage(buyer);
@@ -135,27 +136,39 @@ export async function submitCheckoutOrderWithLimits({
   const cleanKk = sanitizeDigitId(kkNumber || buyer?.kkNumber, 16);
 
   const publicSubmitter = onSubmitPublicOrder || submitPublicOrder;
-  const createdOrder = await publicSubmitter({
-    villageId: village?.id,
-    customerName: savedPrefs.name,
-    customerAddress: savedPrefs.address,
-    customerPhone: buyer?.phone || '',
-    customerNik: cleanNik,
-    customerKk: cleanKk,
-    deliveryMethod: savedPrefs.deliveryMethod,
-    paymentMethod: savedPrefs.paymentMethod,
-    note: note || '',
-    items: items.map((it) => ({
-      product_id: it.productId || it.id,
-      name: it.name || 'Produk',
-      qty: Math.max(1, Math.round(Number(it.qty) || 1)),
-      price: Math.max(0, Math.round(Number(it.price) || 0)),
-      unit: it.unit || 'pcs',
-    })),
-    itemsCount: totalItems,
-    total: pricing.grandTotal,
-    now,
-  });
+  let createdOrder;
+  try {
+    createdOrder = await publicSubmitter({
+      villageId: village?.id,
+      customerName: savedPrefs.name,
+      customerAddress: savedPrefs.address,
+      customerPhone: buyer?.phone || '',
+      customerNik: cleanNik,
+      customerKk: cleanKk,
+      deliveryMethod: savedPrefs.deliveryMethod,
+      paymentMethod: savedPrefs.paymentMethod,
+      note: note || '',
+      items: items.map((it) => ({
+        product_id: it.productId || it.id,
+        name: it.name || 'Produk',
+        qty: Math.max(1, Math.round(Number(it.qty) || 1)),
+        price: Math.max(0, Math.round(Number(it.price) || 0)),
+        unit: it.unit || 'pcs',
+      })),
+      itemsCount: totalItems,
+      total: pricing.grandTotal,
+      now,
+    });
+  } catch (err) {
+    if (targetWindow && !targetWindow.closed) {
+      try {
+        targetWindow.close?.();
+      } catch {
+        // Ignore close errors
+      }
+    }
+    throw err;
+  }
 
   const orderBuyer = {
     ...savedPrefs,
@@ -195,8 +208,9 @@ export async function submitCheckoutOrderWithLimits({
     // ignore
   }
 
-  const opener = onOpenWa || openWhatsAppUrl;
-  const openResult = opener(waUrl);
+  const openResult = onOpenWa
+    ? onOpenWa(waUrl)
+    : openWhatsAppUrl(waUrl, undefined, { targetWindow });
 
   return {
     url: waUrl,

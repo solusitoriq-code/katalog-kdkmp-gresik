@@ -37,6 +37,9 @@ const LOAD_MORE_STEP = 24;
 
 const loadCheckoutSheet = () => import('../features/checkout/CheckoutSheet');
 const CheckoutSheet = lazy(loadCheckoutSheet);
+const WaBlockedSheet = lazy(() =>
+  loadCheckoutSheet().then((mod) => ({ default: mod.WaBlockedSheet }))
+);
 
 function matchesCategoryFilter(product, rawKat, matchedCategory = null) {
   if (!rawKat) return true;
@@ -130,6 +133,7 @@ export function VillageCatalogPage({
   const [searchInput, setSearchInput] = useState(urlQ);
   const [cartSheetOpen, setCartSheetOpen] = useState(false);
   const [checkoutSheetOpen, setCheckoutSheetOpen] = useState(false);
+  const [waBlockedUrl, setWaBlockedUrl] = useState('');
   const [selectedProductId, setSelectedProductId] = useState(null);
   const [visibleState, setVisibleState] = useState({
     key: '',
@@ -145,6 +149,7 @@ export function VillageCatalogPage({
 
   const handleOpenCheckout = useCallback(
     (payload) => {
+      setWaBlockedUrl('');
       setCartSheetOpen(false);
       setCheckoutSheetOpen(true);
       onCheckout?.(payload);
@@ -576,9 +581,20 @@ export function VillageCatalogPage({
             <CheckoutSheet
               open={checkoutSheetOpen}
               onClose={() => setCheckoutSheetOpen(false)}
+              onWaBlocked={(result) => setWaBlockedUrl(result?.url || '')}
               village={village}
               products={products}
               now={now}
+            />
+          </Suspense>
+        )}
+
+        {waBlockedUrl && (
+          <Suspense fallback={null}>
+            <WaBlockedSheet
+              open={Boolean(waBlockedUrl)}
+              url={waBlockedUrl}
+              onClose={() => setWaBlockedUrl('')}
             />
           </Suspense>
         )}

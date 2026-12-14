@@ -10,12 +10,15 @@ export {
   writeBuyerToStorage,
   validateCheckoutForm,
   computeOrderPricing,
+  preOpenWhatsAppTab,
   openWhatsAppUrl,
+  applyCheckoutSuccess,
 } from './checkoutUtils';
 export {
   CheckoutSheet,
   CheckoutOrderSummary,
   CheckoutClosedNotice,
+  WaBlockedSheet,
 } from './CheckoutSheet';
 export {
   submitCheckoutOrder,

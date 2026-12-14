@@ -23,9 +23,11 @@ import { calculateCartTotals } from '../cart/cartUtils';
 import {
   DELIVERY_OPTIONS,
   PAYMENT_OPTIONS,
+  applyCheckoutSuccess,
   computeOrderPricing,
   normalizeDeliveryOption,
   normalizePaymentOption,
+  preOpenWhatsAppTab,
   readBuyerFromStorage,
   validateCheckoutForm,
   writeBuyerToStorage,
@@ -170,6 +172,57 @@ export function CheckoutClosedNotice({ village, now }) {
   );
 }
 
+export function WaBlockedNotice() {
+  return (
+    <div
+      role="status"
+      aria-live="polite"
+      className="rounded-xl border border-border bg-surface-3 p-4 text-center text-sm font-medium text-text"
+    >
+      Tab baru WhatsApp terblokir browser.
+    </div>
+  );
+}
+
+export function WaBlockedActions({ url, onClose }) {
+  return (
+    <div className="flex items-center gap-2">
+      <Button
+        variant="secondary"
+        size="md"
+        onClick={onClose}
+        className="min-h-11 flex-1"
+      >
+        Tutup
+      </Button>
+      <a
+        href={url}
+        target="_blank"
+        rel="noopener noreferrer"
+        onClick={onClose}
+        className="inline-flex min-h-11 flex-1 items-center justify-center gap-2 rounded-lg bg-primary-700 px-4 py-2.5 text-sm font-medium text-white transition-colors hover:bg-primary-800 focus-visible:ring-2 focus-visible:ring-primary-600 focus-visible:ring-offset-1 outline-none"
+      >
+        <MessageCircle className="h-4 w-4 shrink-0" aria-hidden="true" />
+        <span>Buka WhatsApp</span>
+      </a>
+    </div>
+  );
+}
+
+export function WaBlockedSheet({ open, url, onClose }) {
+  return (
+    <Sheet
+      open={open}
+      onClose={onClose}
+      title="Buka WhatsApp"
+      dialogOnLg
+      footer={<WaBlockedActions url={url} onClose={onClose} />}
+    >
+      <WaBlockedNotice />
+    </Sheet>
+  );
+}
+
 export function CheckoutSheet({
   open,
   onClose,
@@ -180,6 +233,7 @@ export function CheckoutSheet({
   onClearCart,
   onOpenWa,
   onSubmitOrder,
+  onWaBlocked,
   onRecordOrderLog,
   onCreateOrder,
   onCheckPurchaseLimit,
@@ -190,7 +244,7 @@ export function CheckoutSheet({
   initialKk = '',
   initialLimitCheck = null,
   initialErrors,
-  initialConfirmClear = false,
+  initialBlockedWaUrl = '',
 }) {
   const cart = useOptionalCart();
   const formId = useId();
@@ -243,8 +297,7 @@ export function CheckoutSheet({
   const [errors, setErrors] = useState(() => initialErrors ?? {});
   const [submitError, setSubmitError] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
-  const [lastWaUrl, setLastWaUrl] = useState('');
-  const [confirmClearOpen, setConfirmClearOpen] = useState(initialConfirmClear);
+  const [blockedWaUrl, setBlockedWaUrl] = useState(initialBlockedWaUrl);
 
   const isPickup = buyer.deliveryMethod === 'Ambil di Koperasi';
 
@@ -385,9 +438,8 @@ export function CheckoutSheet({
   };
 
   const handleCloseSheet = () => {
-    setConfirmClearOpen(false);
+    setBlockedWaUrl('');
     setSubmitError('');
-    setLastWaUrl('');
     setErrors({});
     onClose?.();
   };
@@ -423,9 +475,34 @@ export function CheckoutSheet({
     });
   };
 
+  const completeCheckoutSuccess = (result) => {
+    applyCheckoutSuccess({
+      result,
+      clearCart: () => {
+        if (onClearCart) {
+          onClearCart();
+        } else {
+          cart?.clearCart();
+        }
+      },
+      resetForm: () => {
+        setNote('');
+        setErrors({});
+        setSubmitError('');
+      },
+      onSubmitOrder,
+      onWaBlocked,
+      onClose: () => {
+        setBlockedWaUrl('');
+        onClose?.();
+      },
+      onBlockedFallback: (url) => setBlockedWaUrl(url),
+    });
+  };
+
   const handleSubmit = async (e) => {
     e?.preventDefault?.();
-    if (items.length === 0 || isSubmitting) return;
+    if (items.length === 0 || isSubmitting || limitCheckState.loading) return;
 
     setSubmitError('');
 
@@ -451,6 +528,7 @@ export function CheckoutSheet({
     setErrors({});
 
     if (hasLimitedItems) {
+      const pendingTab = onOpenWa ? null : preOpenWhatsAppTab();
       setIsSubmitting(true);
       try {
         const result = await submitCheckoutOrderWithLimits({
@@ -464,11 +542,17 @@ export function CheckoutSheet({
           onRecordOrderLog,
           onSubmitPublicOrder,
           onOpenWa,
+          targetWindow: pendingTab,
         });
-        setLastWaUrl(result.url || '');
-        onSubmitOrder?.(result);
-        setConfirmClearOpen(true);
+        completeCheckoutSuccess(result);
       } catch (err) {
+        if (pendingTab && !pendingTab.closed) {
+          try {
+            pendingTab.close?.();
+          } catch {
+            // Ignore close errors
+          }
+        }
         setSubmitError(err?.message || 'Gagal memproses pesanan.');
       } finally {
         setIsSubmitting(false);
@@ -487,26 +571,7 @@ export function CheckoutSheet({
       onOpenWa,
     });
 
-    setLastWaUrl(result.url || '');
-    onSubmitOrder?.(result);
-
-    setConfirmClearOpen(true);
-  };
-
-  const handleConfirmClearCart = () => {
-    if (onClearCart) {
-      onClearCart();
-    } else {
-      cart?.clearCart();
-    }
-    setNote('');
-    setConfirmClearOpen(false);
-    onClose?.();
-  };
-
-  const handleKeepCart = () => {
-    setConfirmClearOpen(false);
-    onClose?.();
+    completeCheckoutSuccess(result);
   };
 
   const quotaBlocked = Boolean(
@@ -520,28 +585,11 @@ export function CheckoutSheet({
     <Sheet
       open={open}
       onClose={handleCloseSheet}
-      title="Checkout"
-      mobileFull
+      title={blockedWaUrl ? 'Buka WhatsApp' : 'Checkout'}
+      mobileFull={!blockedWaUrl}
       footer={
-        confirmClearOpen ? (
-          <div className="flex items-center gap-2">
-            <Button
-              variant="secondary"
-              size="md"
-              onClick={handleKeepCart}
-              className="min-h-11 flex-1"
-            >
-              Tidak
-            </Button>
-            <Button
-              variant="primary"
-              size="md"
-              onClick={handleConfirmClearCart}
-              className="min-h-11 flex-1"
-            >
-              Ya, Kosongkan
-            </Button>
-          </div>
+        blockedWaUrl ? (
+          <WaBlockedActions url={blockedWaUrl} onClose={handleCloseSheet} />
         ) : (
           <Button
             type="submit"
@@ -564,29 +612,11 @@ export function CheckoutSheet({
         )
       }
     >
-      <div className="space-y-4">
-        <CheckoutClosedNotice village={village} now={now} />
-
-        {confirmClearOpen ? (
-          <div
-            role="alertdialog"
-            aria-label="Kosongkan keranjang?"
-            className="space-y-2.5 rounded-xl border border-border bg-surface-3 p-4 text-center"
-          >
-            <p className="text-sm font-bold text-text">Kosongkan keranjang?</p>
-            {lastWaUrl && (
-              <a
-                href={lastWaUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="inline-flex min-h-11 items-center justify-center gap-1.5 rounded-lg border border-border bg-surface px-3 text-xs font-semibold text-primary-700 hover:bg-primary-50"
-              >
-                <MessageCircle className="h-4 w-4" aria-hidden="true" />
-                <span>Buka WhatsApp</span>
-              </a>
-            )}
-          </div>
-        ) : null}
+      {blockedWaUrl ? (
+        <WaBlockedNotice />
+      ) : (
+        <div className="space-y-4">
+          <CheckoutClosedNotice village={village} now={now} />
 
         {submitError && (
           <div
@@ -832,7 +862,8 @@ export function CheckoutSheet({
             onChange={(e) => setNote(e.target.value)}
           />
         </form>
-      </div>
+        </div>
+      )}
     </Sheet>
   );
 }

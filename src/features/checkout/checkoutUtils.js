@@ -174,9 +174,51 @@ export function computeOrderPricing({
   };
 }
 
-export function openWhatsAppUrl(url, win) {
+function severWindowOpener(openedWin) {
+  if (!openedWin) return;
+  try {
+    openedWin.opener = null;
+  } catch {
+    // Ignore cross-origin or read-only opener errors
+  }
+}
+
+export function preOpenWhatsAppTab(win) {
+  const targetWin =
+    win || (typeof window !== 'undefined' ? window : undefined);
+  if (!targetWin || typeof targetWin.open !== 'function') {
+    return null;
+  }
+
+  try {
+    // Omit 'noopener' so window.open returns the tab handle; opener is severed below.
+    const opened = targetWin.open('', '_blank');
+    if (opened && !opened.closed) {
+      severWindowOpener(opened);
+      return opened;
+    }
+  } catch {
+    // Ignore popup errors; caller handles blocked fallback
+  }
+
+  return null;
+}
+
+export function openWhatsAppUrl(url, win, { targetWindow = null } = {}) {
   const targetUrl = String(url ?? '').trim();
   if (!targetUrl) return { method: 'none', url: '' };
+
+  if (targetWindow && !targetWindow.closed) {
+    severWindowOpener(targetWindow);
+    try {
+      if (targetWindow.location) {
+        targetWindow.location.href = targetUrl;
+        return { method: 'window.open', url: targetUrl };
+      }
+    } catch {
+      // Fall through to fresh window.open attempt
+    }
+  }
 
   const targetWin =
     win || (typeof window !== 'undefined' ? window : undefined);
@@ -184,24 +226,43 @@ export function openWhatsAppUrl(url, win) {
 
   try {
     if (typeof targetWin.open === 'function') {
-      const opened = targetWin.open(
-        targetUrl,
-        '_blank',
-        'noopener,noreferrer'
-      );
-      if (opened) {
+      const opened = targetWin.open(targetUrl, '_blank');
+      if (opened && !opened.closed) {
+        severWindowOpener(opened);
         return { method: 'window.open', url: targetUrl };
       }
     }
   } catch {
-    // Fallback to location.href
+    // Blocked by popup blocker; never navigate the current catalog tab
   }
 
-  if (targetWin.location) {
-    targetWin.location.href = targetUrl;
-    return { method: 'location.href', url: targetUrl };
+  return { method: 'blocked', url: targetUrl };
+}
+
+export function applyCheckoutSuccess({
+  result,
+  clearCart,
+  resetForm,
+  onSubmitOrder,
+  onWaBlocked,
+  onClose,
+  onBlockedFallback,
+} = {}) {
+  clearCart?.();
+  resetForm?.();
+  onSubmitOrder?.(result);
+
+  if (result?.openResult?.method === 'blocked' && result?.url) {
+    if (onWaBlocked) {
+      onClose?.();
+      onWaBlocked(result);
+      return 'blocked-parent';
+    }
+    onBlockedFallback?.(result.url);
+    return 'blocked-local';
   }
 
-  return { method: 'none', url: targetUrl };
+  onClose?.();
+  return 'closed';
 }
 
