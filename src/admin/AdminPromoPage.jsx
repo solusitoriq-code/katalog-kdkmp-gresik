@@ -4,12 +4,17 @@ import {
   useMemo,
   useRef,
   useCallback,
+  useId,
 } from 'react';
 import { useInRouterContext, useLocation } from 'react-router';
 import {
   ArrowDown,
   ArrowUp,
   Check,
+  ChevronDown,
+  ChevronLeft,
+  ChevronRight,
+  ChevronUp,
   Copy,
   Download,
   Eye,
@@ -38,20 +43,31 @@ import { DEFAULT_COOPERATIVE_LOGO_SRC } from '../lib/cooperativeLogo';
 import { calcDiscountPercent, formatRupiah } from '../lib/format';
 import { formatPurchaseLimitLabel } from '../lib/purchaseLimit';
 import {
+  CATALOG_ORDER_PRESETS,
   MAX_PROMO_PRODUCTS,
+  POSTER_MODES,
   PROMO_BADGE_PRESETS,
   PROMO_FORMATS,
+  PROMO_HEADLINE_FONTS,
   PROMO_LAYOUT_MODES,
   PROMO_STYLES,
   buildPromoCaption,
   buildPromoPosterFilename,
   downscaleLocalPhotoForPoster,
   downloadCanvasAsImage,
+  ensurePromoHeadlineFontsLoaded,
+  getPosterModeSpec,
   getPromoFormatSpec,
+  getPromoHeadlineFontSpec,
   getPromoMaxProducts,
+  mergeCatalogOrderIds,
+  moveCatalogOrderItem,
+  orderCatalogProducts,
+  paginateCatalogProducts,
   prunePosterImageCache,
   releasePosterImageCache,
   renderPromoPoster,
+  sortCatalogOrderIds,
 } from '../lib/promoPoster';
 import { useAuth } from './AuthContext';
 
@@ -84,15 +100,147 @@ function pickInitialProducts(products, preselectedId) {
   return preferred ? [preferred.id] : [];
 }
 
+export function PromoFontSelect({
+  label = 'Gaya Huruf Label Promo',
+  value = 'standard',
+  previewText = 'PROMO SPESIAL',
+  onChange,
+  initialOpen = false,
+}) {
+  const selectId = useId();
+  const [isOpen, setIsOpen] = useState(Boolean(initialOpen));
+  const containerRef = useRef(null);
+  const selected = getPromoHeadlineFontSpec(value);
+  const sampleText = String(previewText ?? '').trim() || 'PROMO SPESIAL';
+
+  useEffect(() => {
+    if (!isOpen) return undefined;
+    const handleClickOutside = (e) => {
+      if (containerRef.current && !containerRef.current.contains(e.target)) {
+        setIsOpen(false);
+      }
+    };
+    const handleKeyDown = (e) => {
+      if (e.key === 'Escape') {
+        setIsOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handleClickOutside);
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', handleClickOutside);
+      document.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [isOpen]);
+
+  return (
+    <div ref={containerRef} className="relative w-full">
+      {label && (
+        <label
+          htmlFor={selectId}
+          className="mb-1.5 block text-sm font-medium text-text"
+        >
+          {label}
+        </label>
+      )}
+      <button
+        id={selectId}
+        type="button"
+        role="combobox"
+        aria-haspopup="listbox"
+        aria-expanded={isOpen}
+        onClick={() => setIsOpen((prev) => !prev)}
+        className="flex min-h-11 w-full items-center justify-between gap-2 rounded-lg border border-border bg-surface px-3.5 py-2 text-left transition outline-none hover:bg-surface-3 focus-visible:border-primary-700 focus-visible:ring-1 focus-visible:ring-primary-700 cursor-pointer"
+      >
+        <div className="min-w-0 flex-1">
+          <span
+            style={{
+              fontFamily: selected.fontFamily,
+              fontWeight: selected.fontWeight,
+            }}
+            className="block truncate text-sm leading-snug text-text"
+          >
+            {selected.label}
+          </span>
+          <span className="block truncate text-[11px] font-medium text-text-3">
+            {selected.fontName} · {selected.hint}
+          </span>
+        </div>
+        <ChevronDown
+          className={`h-4 w-4 shrink-0 text-text-3 transition-transform duration-200 ${
+            isOpen ? 'rotate-180 text-primary-700' : ''
+          }`}
+          aria-hidden="true"
+        />
+      </button>
+
+      {isOpen && (
+        <div
+          role="listbox"
+          aria-label={label}
+          className="absolute z-30 mt-1 max-h-72 w-full overflow-y-auto divide-y divide-border/50 rounded-lg border border-border bg-surface p-1 shadow-lg"
+        >
+          {PROMO_HEADLINE_FONTS.map((opt) => {
+            const isSelected = opt.id === selected.id;
+            return (
+              <button
+                key={opt.id}
+                type="button"
+                role="option"
+                aria-selected={isSelected}
+                onClick={() => {
+                  onChange?.(opt.id);
+                  setIsOpen(false);
+                }}
+                className={`flex min-h-11 w-full items-center justify-between gap-2 rounded-md px-3 py-2 text-left transition-colors cursor-pointer ${
+                  isSelected
+                    ? 'bg-primary-50 text-primary-700'
+                    : 'text-text hover:bg-surface-3'
+                }`}
+              >
+                <div className="min-w-0 flex-1">
+                  <span
+                    style={{
+                      fontFamily: opt.fontFamily,
+                      fontWeight: opt.fontWeight,
+                    }}
+                    className={`block truncate text-base leading-snug ${
+                      isSelected ? 'text-primary-700' : 'text-text'
+                    }`}
+                  >
+                    {sampleText}
+                  </span>
+                  <span className="block truncate text-[11px] font-medium text-text-2">
+                    {opt.label} ({opt.fontName}) · {opt.hint}
+                  </span>
+                </div>
+                {isSelected && (
+                  <Check
+                    className="h-4 w-4 shrink-0 text-primary-700"
+                    aria-hidden="true"
+                  />
+                )}
+              </button>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+}
+
 export function AdminPromoPage({
   initialProducts = null,
   initialVillage = null,
   initialPreselectedProductId = '',
+  initialPosterMode = '',
   initialLayoutMode = 'brochure',
   initialSelectedIds = null,
   initialIsDesktopLg = null,
   initialPreviewOpen = false,
   initialShowLogo = true,
+  initialShowCatalogProducts = false,
+  initialCatalogOrderIds = null,
 }) {
   const {
     activeVillageId,
@@ -113,6 +261,13 @@ export function AdminPromoPage({
     return new URLSearchParams(routerSearch).get('productId') || '';
   }, [initialPreselectedProductId, routerSearch]);
 
+  const urlPosterMode = useMemo(() => {
+    if (initialPosterMode) return getPosterModeSpec(initialPosterMode).id;
+    if (!routerSearch) return 'promo';
+    const rawMode = new URLSearchParams(routerSearch).get('mode');
+    return rawMode === 'katalog' || rawMode === 'catalog' ? 'catalog' : 'promo';
+  }, [initialPosterMode, routerSearch]);
+
   const [productsState, setProductsState] = useState(() => ({
     villageId: initialProducts ? activeVillageId : '',
     items: Array.isArray(initialProducts) ? initialProducts : [],
@@ -131,10 +286,27 @@ export function AdminPromoPage({
         ? pickInitialProducts(initialProducts, urlProductId)
         : null,
   }));
+  const [posterMode, setPosterMode] = useState(urlPosterMode);
+  const [catalogCategoryId, setCatalogCategoryId] = useState('');
+  const [hideOutOfStock, setHideOutOfStock] = useState(false);
+  const [catalogOrderState, setCatalogOrderState] = useState(() => ({
+    scopeKey: activeVillageId || '',
+    preset: Array.isArray(initialCatalogOrderIds) ? 'custom' : 'default',
+    ids: Array.isArray(initialCatalogOrderIds) ? initialCatalogOrderIds : null,
+  }));
+  const [catalogPageIndex, setCatalogPageIndex] = useState(0);
+  const [showCatalogProducts, setShowCatalogProducts] = useState(() =>
+    Boolean(initialShowCatalogProducts)
+  );
+  const [downloadProgress, setDownloadProgress] = useState(null);
+
   const [formatId, setFormatId] = useState('feed');
   const [styleId, setStyleId] = useState('red-spotlight');
   const [layoutMode, setLayoutMode] = useState(initialLayoutMode);
-  const [headline, setHeadline] = useState('PROMO SPESIAL');
+  const [headline, setHeadline] = useState(() =>
+    urlPosterMode === 'catalog' ? 'KATALOG PRODUK' : 'PROMO SPESIAL'
+  );
+  const [headlineFontId, setHeadlineFontId] = useState('standard');
   const [subtitle, setSubtitle] = useState('');
   const [footerNote, setFooterNote] = useState('');
   const [showLogo, setShowLogo] = useState(() => Boolean(initialShowLogo));
@@ -291,6 +463,11 @@ export function AdminPromoPage({
       productsState.villageId !== activeVillageId &&
       !loadError);
 
+  // Preload curated poster headline display fonts when opening /admin/promosi
+  useEffect(() => {
+    void ensurePromoHeadlineFontsLoaded();
+  }, []);
+
   // Cleanup cached blobs, local object URLs, and canvas buffer on unmount
   useEffect(() => {
     isMountedRef.current = true;
@@ -365,6 +542,123 @@ export function AdminPromoPage({
     [allSelectedProducts, maxProducts]
   );
 
+  const isCatalogMode = posterMode === 'catalog';
+
+  const catalogCategoryOptions = useMemo(() => {
+    const map = new Map();
+    for (const p of products) {
+      const cid = String(p?.category_id ?? '').trim();
+      const cname = String(
+        p?.category_name ?? p?.categories?.name ?? ''
+      ).trim();
+      if (cid && cname && !map.has(cid)) {
+        map.set(cid, cname);
+      }
+    }
+    const opts = [{ value: '', label: 'Semua Kategori' }];
+    for (const [value, label] of map.entries()) {
+      opts.push({ value, label });
+    }
+    return opts;
+  }, [products]);
+
+  const effectiveCategoryId = useMemo(
+    () =>
+      catalogCategoryOptions.some((o) => o.value === catalogCategoryId)
+        ? catalogCategoryId
+        : '',
+    [catalogCategoryOptions, catalogCategoryId]
+  );
+
+  const hasOutOfStockProducts = useMemo(
+    () => products.some((p) => p.stock_status === 'habis'),
+    [products]
+  );
+
+  const catalogScopeKey = activeVillageId || '';
+  const activeCatalogOrder = useMemo(() => {
+    if (
+      catalogOrderState.scopeKey === catalogScopeKey &&
+      (Array.isArray(catalogOrderState.ids) ||
+        catalogOrderState.preset !== 'default')
+    ) {
+      return {
+        preset: catalogOrderState.preset,
+        ids: catalogOrderState.ids,
+      };
+    }
+    return { preset: 'default', ids: null };
+  }, [catalogOrderState, catalogScopeKey]);
+
+  const orderedAllCatalogProducts = useMemo(
+    () => orderCatalogProducts(products, activeCatalogOrder.ids),
+    [products, activeCatalogOrder.ids]
+  );
+
+  const filterCatalogList = useCallback(
+    (list) => {
+      let next = list;
+      if (effectiveCategoryId) {
+        next = next.filter(
+          (p) => String(p.category_id ?? '') === effectiveCategoryId
+        );
+      }
+      if (hideOutOfStock) {
+        next = next.filter((p) => p.stock_status !== 'habis');
+      }
+      return next;
+    },
+    [effectiveCategoryId, hideOutOfStock]
+  );
+
+  const catalogProducts = useMemo(
+    () => filterCatalogList(orderedAllCatalogProducts),
+    [filterCatalogList, orderedAllCatalogProducts]
+  );
+
+  const catalogPages = useMemo(
+    () => paginateCatalogProducts(catalogProducts, formatId),
+    [catalogProducts, formatId]
+  );
+
+  const catalogPageSlices = useMemo(() => {
+    const slices = [];
+    let offset = 0;
+    for (let pageIdx = 0; pageIdx < catalogPages.length; pageIdx += 1) {
+      const pageItems = catalogPages[pageIdx];
+      slices.push({ pageIdx, startIndex: offset, items: pageItems });
+      offset += pageItems.length;
+    }
+    return slices;
+  }, [catalogPages]);
+
+  const catalogOrderOptions = useMemo(() => {
+    const opts = CATALOG_ORDER_PRESETS.map((preset) => ({
+      value: preset.id,
+      label: preset.label,
+    }));
+    if (activeCatalogOrder.preset === 'custom') {
+      opts.push({ value: 'custom', label: 'Urutan Sendiri' });
+    }
+    return opts;
+  }, [activeCatalogOrder.preset]);
+
+  const isCustomCatalogOrder =
+    activeCatalogOrder.preset !== 'default' ||
+    Array.isArray(activeCatalogOrder.ids);
+
+  const totalPages = isCatalogMode ? catalogPages.length : 1;
+  const safePageIndex = isCatalogMode
+    ? Math.min(catalogPageIndex, Math.max(0, totalPages - 1))
+    : 0;
+  const activePageNumber = safePageIndex + 1;
+
+  const activeProducts = useMemo(
+    () =>
+      isCatalogMode ? catalogPages[safePageIndex] || [] : selectedProducts,
+    [isCatalogMode, catalogPages, safePageIndex, selectedProducts]
+  );
+
   const pickerOptions = useMemo(() => {
     const chosenSet = new Set(selectedIds.map(String));
     return products
@@ -391,27 +685,39 @@ export function AdminPromoPage({
     [resolvedVillage]
   );
 
+  const buildKeepKeys = useCallback(
+    (targetProducts) => {
+      const keepKeys = showLogo ? [`logo:${DEFAULT_COOPERATIVE_LOGO_SRC}`] : [];
+      if (showQr && catalogUrl) {
+        keepKeys.push(`qr:${catalogUrl}`);
+      }
+      for (const product of targetProducts) {
+        const override = localPhotoOverrides[product.id] || '';
+        const rawUrl = String(product?.image_url ?? '').trim();
+        if (override) {
+          keepKeys.push(`override:${product.id}:${override}`);
+        } else if (rawUrl) {
+          keepKeys.push(`prod:${rawUrl}`);
+        }
+      }
+      return keepKeys;
+    },
+    [showLogo, showQr, catalogUrl, localPhotoOverrides]
+  );
+
   // Keep imageCache bounded to active products + logo + QR to prevent RAM bloat
   useEffect(() => {
-    const keepKeys = showLogo ? [`logo:${DEFAULT_COOPERATIVE_LOGO_SRC}`] : [];
-    if (showQr && catalogUrl) {
-      keepKeys.push(`qr:${catalogUrl}`);
-    }
-    for (const product of allSelectedProducts) {
-      const override = localPhotoOverrides[product.id] || '';
-      const rawUrl = String(product?.image_url ?? '').trim();
-      if (override) {
-        keepKeys.push(`override:${product.id}:${override}`);
-      } else if (rawUrl) {
-        keepKeys.push(`prod:${rawUrl}`);
-      }
-    }
-    prunePosterImageCache(imageCacheRef.current, keepKeys, 14);
-  }, [allSelectedProducts, localPhotoOverrides, catalogUrl, showQr, showLogo]);
+    const cacheProducts = isCatalogMode ? activeProducts : allSelectedProducts;
+    prunePosterImageCache(
+      imageCacheRef.current,
+      buildKeepKeys(cacheProducts),
+      Math.max(22, cacheProducts.length + 4)
+    );
+  }, [isCatalogMode, activeProducts, allSelectedProducts, buildKeepKeys]);
 
   // Render canvas only when mounted (desktop inline or mobile preview modal open)
   useEffect(() => {
-    if (!canvasNode || selectedProducts.length === 0) {
+    if (!canvasNode || activeProducts.length === 0) {
       lastRenderedCanvasRef.current = null;
       return undefined;
     }
@@ -425,15 +731,18 @@ export function AdminPromoPage({
       setIsRendering(true);
       renderPromoPoster(canvasNode, {
         village: resolvedVillage,
-        products: selectedProducts,
+        products: activeProducts,
         formatId,
         styleId,
+        posterMode,
         layoutMode,
+        pageNumber: activePageNumber,
+        totalPages,
         headline,
+        headlineFontId,
         subtitle,
         footerNote,
         showQr: showQr && Boolean(catalogUrl),
-        showWhatsapp,
         showLogo,
         localPhotoOverrides,
         imageCache: imageCacheRef.current,
@@ -457,19 +766,34 @@ export function AdminPromoPage({
   }, [
     canvasNode,
     resolvedVillage,
-    selectedProducts,
+    activeProducts,
     formatId,
     styleId,
+    posterMode,
     layoutMode,
+    activePageNumber,
+    totalPages,
     headline,
+    headlineFontId,
     subtitle,
     footerNote,
     showQr,
-    showWhatsapp,
     showLogo,
     catalogUrl,
     localPhotoOverrides,
   ]);
+
+  const handleChangePosterMode = (nextMode) => {
+    if (nextMode === posterMode) return;
+    setPosterMode(nextMode);
+    setCatalogPageIndex(0);
+    setActionError('');
+    if (nextMode === 'catalog' && headline === 'PROMO SPESIAL') {
+      setHeadline('KATALOG PRODUK');
+    } else if (nextMode === 'promo' && headline === 'KATALOG PRODUK') {
+      setHeadline('PROMO SPESIAL');
+    }
+  };
 
   const handleAddProduct = (e) => {
     const nextId = e?.target?.value;
@@ -521,6 +845,76 @@ export function AdminPromoPage({
     reordered[index] = reordered[target];
     reordered[target] = temp;
     updateSelectedIds(reordered);
+  };
+
+  const handleChangeCatalogSortPreset = (e) => {
+    const nextPreset = e?.target?.value || 'default';
+    if (nextPreset === 'custom') return;
+    if (nextPreset === 'default') {
+      setCatalogOrderState({
+        scopeKey: catalogScopeKey,
+        preset: 'default',
+        ids: null,
+      });
+      setCatalogPageIndex(0);
+      return;
+    }
+    const nextIds = sortCatalogOrderIds(products, nextPreset);
+    setCatalogOrderState({
+      scopeKey: catalogScopeKey,
+      preset: nextPreset,
+      ids: nextIds,
+    });
+    setCatalogPageIndex(0);
+  };
+
+  const handleResetCatalogOrder = () => {
+    setCatalogOrderState({
+      scopeKey: catalogScopeKey,
+      preset: 'default',
+      ids: null,
+    });
+    setCatalogPageIndex(0);
+  };
+
+  const handleMoveCatalogProductTo = (productId, targetFilteredIndex) => {
+    const baseFullIds = mergeCatalogOrderIds(products, activeCatalogOrder.ids);
+    const visibleIds = catalogProducts.map((p) => p.id);
+    const nextFullIds = moveCatalogOrderItem(
+      baseFullIds,
+      visibleIds,
+      productId,
+      targetFilteredIndex
+    );
+    const changed =
+      nextFullIds.length === baseFullIds.length &&
+      nextFullIds.some((id, idx) => String(id) !== String(baseFullIds[idx]));
+    if (!changed) return;
+
+    setCatalogOrderState({
+      scopeKey: catalogScopeKey,
+      preset: 'custom',
+      ids: nextFullIds,
+    });
+
+    const filteredNext = filterCatalogList(
+      orderCatalogProducts(products, nextFullIds)
+    );
+    const nextPages = paginateCatalogProducts(filteredNext, formatId);
+    const nextPageIdx = nextPages.findIndex((page) =>
+      page.some((p) => String(p.id) === String(productId))
+    );
+    if (nextPageIdx >= 0) {
+      setCatalogPageIndex(nextPageIdx);
+    }
+  };
+
+  const handleMoveCatalogProduct = (productId, direction) => {
+    const currentIndex = catalogProducts.findIndex(
+      (p) => String(p.id) === String(productId)
+    );
+    if (currentIndex === -1) return;
+    handleMoveCatalogProductTo(productId, currentIndex + direction);
   };
 
   const handleQuickFill = (mode) => {
@@ -586,21 +980,24 @@ export function AdminPromoPage({
   };
 
   const handleDownload = async (ext) => {
-    if (selectedProducts.length === 0 || !canvasRef.current) return;
+    if (activeProducts.length === 0 || !canvasNode) return;
     setActionError('');
     setIsDownloading(true);
     try {
-      await renderPromoPoster(canvasRef.current, {
+      await renderPromoPoster(canvasNode, {
         village: resolvedVillage,
-        products: selectedProducts,
+        products: activeProducts,
         formatId,
         styleId,
+        posterMode,
         layoutMode,
+        pageNumber: activePageNumber,
+        totalPages,
         headline,
+        headlineFontId,
         subtitle,
         footerNote,
         showQr: showQr && Boolean(catalogUrl),
-        showWhatsapp,
         showLogo,
         localPhotoOverrides,
         imageCache: imageCacheRef.current,
@@ -610,8 +1007,11 @@ export function AdminPromoPage({
         village: resolvedVillage,
         formatId,
         ext,
+        posterMode,
+        pageNumber: activePageNumber,
+        totalPages,
       });
-      await downloadCanvasAsImage(canvasRef.current, {
+      await downloadCanvasAsImage(canvasNode, {
         filename,
         mimeType: ext === 'jpg' ? 'image/jpeg' : 'image/png',
         quality: 0.92,
@@ -623,10 +1023,89 @@ export function AdminPromoPage({
     }
   };
 
+  const handleDownloadAll = async (ext) => {
+    if (!isCatalogMode || catalogPages.length === 0) return;
+    if (catalogPages.length === 1) {
+      await handleDownload(ext);
+      return;
+    }
+
+    setActionError('');
+    setIsDownloading(true);
+    const hasTempCanvas = typeof document?.createElement === 'function';
+    const exportCanvas = hasTempCanvas
+      ? document.createElement('canvas')
+      : canvasNode;
+
+    if (!exportCanvas) {
+      setIsDownloading(false);
+      return;
+    }
+
+    try {
+      for (let i = 0; i < catalogPages.length; i += 1) {
+        if (!isMountedRef.current) break;
+        const pageNo = i + 1;
+        setDownloadProgress({ current: pageNo, total: catalogPages.length });
+        await renderPromoPoster(exportCanvas, {
+          village: resolvedVillage,
+          products: catalogPages[i],
+          formatId,
+          styleId,
+          posterMode: 'catalog',
+          layoutMode: 'catalog',
+          pageNumber: pageNo,
+          totalPages: catalogPages.length,
+          headline,
+          headlineFontId,
+          subtitle,
+          footerNote,
+          showQr: showQr && Boolean(catalogUrl),
+          showLogo,
+          localPhotoOverrides,
+          imageCache: imageCacheRef.current,
+        });
+
+        const filename = buildPromoPosterFilename({
+          village: resolvedVillage,
+          formatId,
+          ext,
+          posterMode: 'catalog',
+          pageNumber: pageNo,
+          totalPages: catalogPages.length,
+        });
+        await downloadCanvasAsImage(exportCanvas, {
+          filename,
+          mimeType: ext === 'jpg' ? 'image/jpeg' : 'image/png',
+          quality: 0.92,
+        });
+
+        if (i < catalogPages.length - 1) {
+          await new Promise((resolve) => setTimeout(resolve, 220));
+        }
+      }
+    } catch (err) {
+      setActionError(err?.message || 'Gagal mengunduh semua gambar katalog.');
+    } finally {
+      if (hasTempCanvas && exportCanvas) {
+        exportCanvas.width = 0;
+        exportCanvas.height = 0;
+      }
+      prunePosterImageCache(
+        imageCacheRef.current,
+        buildKeepKeys(activeProducts),
+        Math.max(22, activeProducts.length + 4)
+      );
+      setDownloadProgress(null);
+      setIsDownloading(false);
+    }
+  };
+
   const handleCopyCaption = async () => {
     const caption = buildPromoCaption({
       village: resolvedVillage,
-      products: selectedProducts,
+      products: isCatalogMode ? catalogProducts : selectedProducts,
+      posterMode,
       layoutMode,
       headline,
       subtitle,
@@ -656,7 +1135,7 @@ export function AdminPromoPage({
   );
 
   const hasCorsNotice = corsBlockedIds.some((id) =>
-    selectedProducts.some((p) => p.id === id)
+    activeProducts.some((p) => p.id === id)
   );
 
   const renderFormatStyleSelectors = () => (
@@ -691,7 +1170,7 @@ export function AdminPromoPage({
 
       <div className="space-y-2">
         <h2 className="text-sm font-bold text-text">Gaya Desain</h2>
-        <div className="grid grid-cols-3 gap-2">
+        <div className="grid grid-cols-2 gap-2">
           {PROMO_STYLES.map((st) => {
             const active = styleId === st.id;
             return (
@@ -737,32 +1216,291 @@ export function AdminPromoPage({
     </>
   );
 
+  const isMultiPage = isCatalogMode && totalPages > 1;
+  const emptyPreviewMessage = isCatalogMode
+    ? 'Tidak ada produk yang cocok untuk dibuat katalog.'
+    : 'Pilih minimal 1 produk untuk melihat pratinjau poster.';
+
+  const renderPageSwitcher = ({ compact = false } = {}) => {
+    if (!isMultiPage) return null;
+    return (
+      <div
+        role="navigation"
+        aria-label="Halaman poster katalog"
+        className={`flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-surface ${
+          compact ? 'px-2 py-1.5' : 'px-3 py-2'
+        }`}
+      >
+        <div className="flex items-center gap-1.5">
+          <button
+            type="button"
+            disabled={safePageIndex === 0}
+            onClick={() => setCatalogPageIndex((prev) => Math.max(0, prev - 1))}
+            aria-label="Poster sebelumnya"
+            className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-lg border border-border bg-surface text-text hover:bg-surface-3 disabled:opacity-40 cursor-pointer md:min-h-9 md:min-w-9"
+          >
+            <ChevronLeft className="h-4 w-4" aria-hidden="true" />
+          </button>
+
+          <span className="px-1.5 text-xs font-semibold tabular-nums text-text">
+            Hal. <Num value={activePageNumber} /> / <Num value={totalPages} />
+          </span>
+
+          <button
+            type="button"
+            disabled={safePageIndex >= totalPages - 1}
+            onClick={() =>
+              setCatalogPageIndex((prev) =>
+                Math.min(totalPages - 1, Math.max(0, prev) + 1)
+              )
+            }
+            aria-label="Poster berikutnya"
+            className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-lg border border-border bg-surface text-text hover:bg-surface-3 disabled:opacity-40 cursor-pointer md:min-h-9 md:min-w-9"
+          >
+            <ChevronRight className="h-4 w-4" aria-hidden="true" />
+          </button>
+        </div>
+
+        <button
+          type="button"
+          disabled={isDownloading || activeProducts.length === 0}
+          onClick={() => handleDownload('png')}
+          className="inline-flex min-h-11 items-center gap-1.5 rounded-lg border border-border bg-surface px-2.5 py-1.5 text-xs font-semibold text-text hover:bg-surface-3 disabled:opacity-50 cursor-pointer md:min-h-9"
+        >
+          <Download className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+          <span>
+            Unduh Hal. <Num value={activePageNumber} />
+          </span>
+        </button>
+      </div>
+    );
+  };
+
+  const renderSelectedProductItem = (
+    product,
+    {
+      index = 0,
+      totalCount = allSelectedProducts.length,
+      editableOrder = false,
+      allowRemove = true,
+      showPositionSelect = false,
+      onMove = null,
+      onMoveTo = null,
+    } = {}
+  ) => {
+    const isOverLimit = !isCatalogMode && editableOrder && index >= maxProducts;
+    const discount = calcDiscountPercent(product.original_price, product.price);
+    const limitLabel = formatPurchaseLimitLabel(product);
+    const overrideUrl = localPhotoOverrides[product.id] || '';
+    const isCorsBlocked = !overrideUrl && corsBlockedIds.includes(product.id);
+
+    const reorderButtons = totalCount > 1 && (
+      <>
+        <button
+          type="button"
+          disabled={index === 0}
+          onClick={() => (onMove ? onMove(-1) : handleMoveProduct(index, -1))}
+          aria-label={`Naikkan ${product.name}`}
+          className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-lg border border-border bg-surface text-text-2 hover:bg-surface-3 disabled:opacity-40 cursor-pointer md:min-h-9 md:min-w-9"
+        >
+          <ArrowUp className="h-4 w-4" aria-hidden="true" />
+        </button>
+        <button
+          type="button"
+          disabled={index === totalCount - 1}
+          onClick={() => (onMove ? onMove(1) : handleMoveProduct(index, 1))}
+          aria-label={`Turunkan ${product.name}`}
+          className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-lg border border-border bg-surface text-text-2 hover:bg-surface-3 disabled:opacity-40 cursor-pointer md:min-h-9 md:min-w-9"
+        >
+          <ArrowDown className="h-4 w-4" aria-hidden="true" />
+        </button>
+      </>
+    );
+
+    return (
+      <div
+        key={product.id}
+        className={`flex flex-col gap-2 rounded-lg border p-2.5 ${
+          isOverLimit
+            ? 'border-border bg-surface-3/20 opacity-65'
+            : 'border-border bg-surface-3/40'
+        }`}
+      >
+        <div className="flex items-center gap-2.5">
+          <div className="h-12 w-12 shrink-0 overflow-hidden rounded-lg border border-border bg-white p-1">
+            {overrideUrl ? (
+              <img
+                src={overrideUrl}
+                alt={product.name}
+                className="h-full w-full object-contain"
+              />
+            ) : (
+              <ProductImage
+                src={product.image_url}
+                alt={product.name}
+                maxWidth={160}
+              />
+            )}
+          </div>
+
+          <div className="min-w-0 flex-1">
+            <p className="truncate text-sm font-semibold text-text">
+              {product.name}
+            </p>
+            <div className="flex flex-wrap items-center gap-1.5 text-xs">
+              <span className="font-bold text-primary-700">
+                <Money value={product.price} />
+              </span>
+              {product.unit && (
+                <span className="text-text-3">/ {product.unit}</span>
+              )}
+              {discount > 0 && (
+                <Badge variant="primary">
+                  -<Num value={discount} />%
+                </Badge>
+              )}
+              {limitLabel && <Badge variant="warn">{limitLabel}</Badge>}
+              {isOverLimit && <Badge variant="mute">Lewat batas</Badge>}
+            </div>
+          </div>
+
+          {editableOrder && showPositionSelect && totalCount > 1 && (
+            <select
+              aria-label={`Posisi urutan ${product.name}`}
+              value={index}
+              onChange={(e) => onMoveTo?.(Number(e.target.value))}
+              className="min-h-11 shrink-0 rounded-lg border border-border bg-surface px-2 text-xs font-bold tabular-nums text-text outline-none focus:border-primary-700 focus:ring-1 focus:ring-primary-700 cursor-pointer md:min-h-9"
+            >
+              {Array.from({ length: totalCount }, (_, posIdx) => (
+                <option key={posIdx} value={posIdx}>
+                  #{posIdx + 1}
+                </option>
+              ))}
+            </select>
+          )}
+
+          {editableOrder && !showPositionSelect && (
+            <div className="flex shrink-0 items-center gap-1">
+              {reorderButtons}
+              {allowRemove && (
+                <button
+                  type="button"
+                  onClick={() => handleRemoveProduct(product.id)}
+                  aria-label={`Hapus ${product.name} dari poster`}
+                  className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-lg text-primary-700 hover:bg-primary-50 cursor-pointer md:min-h-9 md:min-w-9"
+                >
+                  <X className="h-4 w-4" aria-hidden="true" />
+                </button>
+              )}
+            </div>
+          )}
+        </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border/60 pt-2">
+          {editableOrder && showPositionSelect && totalCount > 1 && (
+            <div className="flex items-center gap-1">
+              {reorderButtons}
+            </div>
+          )}
+
+          <label
+            className={`inline-flex min-h-11 cursor-pointer items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-semibold transition-colors md:min-h-9 ${
+              isCorsBlocked
+                ? 'border-warn-700 bg-warn-50 text-warn-700'
+                : 'border-border bg-surface text-text-2 hover:bg-surface-3'
+            }`}
+          >
+            <ImagePlus className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>
+              {overrideUrl
+                ? 'Ganti Foto Lokal'
+                : isCorsBlocked
+                  ? 'Pilih Foto Lokal (CORS)'
+                  : 'Pakai Foto Lokal'}
+            </span>
+            <input
+              type="file"
+              accept="image/*"
+              className="sr-only"
+              onChange={(e) => {
+                const file = e.target.files?.[0];
+                if (file) {
+                  handlePickLocalPhoto(product.id, file);
+                }
+                e.target.value = '';
+              }}
+            />
+          </label>
+
+          {overrideUrl && (
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              onClick={() => handleClearLocalPhoto(product.id)}
+            >
+              <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+              Foto Katalog
+            </Button>
+          )}
+        </div>
+      </div>
+    );
+  };
+
   const renderDesktopActionButtons = () => (
     <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
       <Button
         type="button"
         variant="primary"
-        disabled={selectedProducts.length === 0 || isDownloading}
-        onClick={() => handleDownload('png')}
+        disabled={activeProducts.length === 0 || isDownloading}
+        onClick={() =>
+          isMultiPage ? handleDownloadAll('png') : handleDownload('png')
+        }
         className="w-full"
       >
-        <Download className="h-4 w-4" aria-hidden="true" />
-        {isDownloading ? 'Menyiapkan...' : 'Unduh PNG'}
+        <Download className="h-4 w-4 shrink-0" aria-hidden="true" />
+        {isDownloading ? (
+          downloadProgress ? (
+            <>
+              Mengunduh <Num value={downloadProgress.current} />/
+              <Num value={downloadProgress.total} />…
+            </>
+          ) : (
+            'Menyiapkan...'
+          )
+        ) : isMultiPage ? (
+          <>
+            Unduh Semua PNG (<Num value={totalPages} />)
+          </>
+        ) : (
+          'Unduh PNG'
+        )}
       </Button>
       <Button
         type="button"
         variant="secondary"
-        disabled={selectedProducts.length === 0 || isDownloading}
-        onClick={() => handleDownload('jpg')}
+        disabled={activeProducts.length === 0 || isDownloading}
+        onClick={() =>
+          isMultiPage ? handleDownloadAll('jpg') : handleDownload('jpg')
+        }
         className="w-full"
       >
-        <Download className="h-4 w-4" aria-hidden="true" />
-        Unduh JPG
+        <Download className="h-4 w-4 shrink-0" aria-hidden="true" />
+        {isMultiPage ? (
+          <>
+            Unduh Semua JPG (<Num value={totalPages} />)
+          </>
+        ) : (
+          'Unduh JPG'
+        )}
       </Button>
       <Button
         type="button"
         variant="secondary"
-        disabled={selectedProducts.length === 0}
+        disabled={
+          (isCatalogMode ? catalogProducts.length : activeProducts.length) === 0
+        }
         onClick={handleCopyCaption}
         className="w-full"
       >
@@ -781,31 +1519,60 @@ export function AdminPromoPage({
     </div>
   );
 
-  const renderModalFooter = () => (
+  const modalFooter = (
     <div className="grid grid-cols-[1fr_1fr_1.18fr] gap-1.5">
       <button
         type="button"
-        disabled={selectedProducts.length === 0 || isDownloading}
-        onClick={() => handleDownload('png')}
+        disabled={activeProducts.length === 0 || isDownloading}
+        onClick={() =>
+          isMultiPage ? handleDownloadAll('png') : handleDownload('png')
+        }
         className="inline-flex min-h-11 items-center justify-center gap-1 rounded-lg bg-primary-700 px-1.5 py-2 text-[11px] font-semibold text-white transition-colors hover:bg-primary-800 focus-visible:ring-2 focus-visible:ring-primary-600 focus-visible:ring-offset-1 outline-none disabled:pointer-events-none disabled:opacity-50 cursor-pointer sm:gap-1.5 sm:px-2.5 sm:text-xs"
       >
         <Download className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
         <span className="truncate">
-          {isDownloading ? 'Menyiapkan...' : 'Unduh PNG'}
+          {isDownloading ? (
+            downloadProgress ? (
+              <>
+                <Num value={downloadProgress.current} />/
+                <Num value={downloadProgress.total} />…
+              </>
+            ) : (
+              'Menyiapkan...'
+            )
+          ) : isMultiPage ? (
+            <>
+              Semua PNG (<Num value={totalPages} />)
+            </>
+          ) : (
+            'Unduh PNG'
+          )}
         </span>
       </button>
       <button
         type="button"
-        disabled={selectedProducts.length === 0 || isDownloading}
-        onClick={() => handleDownload('jpg')}
+        disabled={activeProducts.length === 0 || isDownloading}
+        onClick={() =>
+          isMultiPage ? handleDownloadAll('jpg') : handleDownload('jpg')
+        }
         className="inline-flex min-h-11 items-center justify-center gap-1 rounded-lg border border-border bg-surface px-1.5 py-2 text-[11px] font-semibold text-text transition-colors hover:bg-surface-3 focus-visible:ring-2 focus-visible:ring-primary-600 focus-visible:ring-offset-1 outline-none disabled:pointer-events-none disabled:opacity-50 cursor-pointer sm:gap-1.5 sm:px-2.5 sm:text-xs"
       >
         <Download className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-        <span className="truncate">Unduh JPG</span>
+        <span className="truncate">
+          {isMultiPage ? (
+            <>
+              Semua JPG (<Num value={totalPages} />)
+            </>
+          ) : (
+            'Unduh JPG'
+          )}
+        </span>
       </button>
       <button
         type="button"
-        disabled={selectedProducts.length === 0}
+        disabled={
+          (isCatalogMode ? catalogProducts.length : activeProducts.length) === 0
+        }
         onClick={handleCopyCaption}
         className="inline-flex min-h-11 items-center justify-center gap-1 rounded-lg border border-border bg-surface px-1.5 py-2 text-[11px] font-semibold text-text transition-colors hover:bg-surface-3 focus-visible:ring-2 focus-visible:ring-primary-600 focus-visible:ring-offset-1 outline-none disabled:pointer-events-none disabled:opacity-50 cursor-pointer sm:gap-1.5 sm:px-2.5 sm:text-xs"
       >
@@ -829,6 +1596,11 @@ export function AdminPromoPage({
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2">
           <h2 className="text-sm font-bold text-text">Pratinjau Poster</h2>
+          {isMultiPage && (
+            <Badge variant="primary">
+              Hal. <Num value={activePageNumber} />/<Num value={totalPages} />
+            </Badge>
+          )}
           {isRendering && <Badge variant="mute">Memuat…</Badge>}
         </div>
         <span className="text-xs font-medium tabular-nums text-text-2">
@@ -836,15 +1608,19 @@ export function AdminPromoPage({
         </span>
       </div>
 
-      {selectedProducts.length === 0 ? (
-        <EmptyState message="Pilih minimal 1 produk untuk melihat pratinjau poster." />
+      {activeProducts.length === 0 ? (
+        <EmptyState message={emptyPreviewMessage} />
       ) : (
         <div className="flex items-center justify-center rounded-lg bg-surface-3 py-1">
           <canvas
             ref={setCanvasElement}
             width={formatSpec.width}
             height={formatSpec.height}
-            aria-label="Pratinjau Poster Promo"
+            aria-label={
+              isCatalogMode
+                ? 'Pratinjau Poster Katalog Produk'
+                : 'Pratinjau Poster Promo'
+            }
             style={{
               aspectRatio: `${formatSpec.width} / ${formatSpec.height}`,
             }}
@@ -853,6 +1629,7 @@ export function AdminPromoPage({
         </div>
       )}
 
+      {renderPageSwitcher()}
       {renderPreviewNotices()}
       {renderDesktopActionButtons()}
     </>
@@ -899,51 +1676,24 @@ export function AdminPromoPage({
         <div className="grid grid-cols-1 gap-6 lg:grid-cols-12 lg:items-start">
           {/* Controls */}
           <div className="space-y-4 lg:col-span-5">
-            {/* Product Picker Card */}
+            {/* Poster Mode & Product Card */}
             <section className="space-y-3 rounded-xl border border-border bg-surface p-4">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <h2 className="text-sm font-bold text-text">
-                  Produk (<Num value={selectedProducts.length} />/
-                  <Num value={maxProducts} />)
-                </h2>
-                <div className="flex flex-wrap items-center gap-1.5">
-                  <Button
-                    type="button"
-                    variant="secondary"
-                    size="sm"
-                    onClick={() => handleQuickFill('discount')}
-                  >
-                    <Tag className="h-3.5 w-3.5" aria-hidden="true" />
-                    Promo Diskon
-                  </Button>
-                  <Button
-                    type="button"
-                    variant="secondary"
-                    size="sm"
-                    onClick={() => handleQuickFill('featured')}
-                  >
-                    <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
-                    Unggulan
-                  </Button>
-                </div>
-              </div>
-
               <div
                 role="group"
-                aria-label="Mode tata letak produk"
+                aria-label="Jenis poster"
                 className="grid grid-cols-2 gap-2"
               >
-                {PROMO_LAYOUT_MODES.map((mode) => {
-                  const active = layoutMode === mode.id;
+                {POSTER_MODES.map((mode) => {
+                  const active = posterMode === mode.id;
                   return (
                     <button
                       key={mode.id}
                       type="button"
                       aria-pressed={active}
-                      onClick={() => setLayoutMode(mode.id)}
+                      onClick={() => handleChangePosterMode(mode.id)}
                       className={`min-h-11 rounded-lg border px-2.5 py-2 text-xs font-semibold transition-colors cursor-pointer ${
                         active
-                          ? 'border-primary-700 bg-primary-50 text-primary-700'
+                          ? 'border-primary-700 bg-primary-700 text-white'
                           : 'border-border bg-surface text-text hover:bg-surface-3'
                       }`}
                     >
@@ -953,172 +1703,228 @@ export function AdminPromoPage({
                 })}
               </div>
 
-              <SearchableSelect
-                aria-label="Tambah produk ke poster"
-                value=""
-                onChange={handleAddProduct}
-                disabled={allSelectedProducts.length >= maxProducts}
-                options={pickerOptions}
-                placeholder={
-                  allSelectedProducts.length >= maxProducts
-                    ? `Maksimal ${maxProducts} produk per poster`
-                    : 'Tambah produk ke poster...'
-                }
-                searchPlaceholder="Cari nama produk..."
-              />
+              {isCatalogMode ? (
+                <div className="space-y-3 border-t border-border/70 pt-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <h2 className="text-sm font-bold text-text">
+                      Semua Produk (<Num value={catalogProducts.length} />)
+                    </h2>
+                    <div className="flex items-center gap-1.5">
+                      {isCustomCatalogOrder && (
+                        <button
+                          type="button"
+                          onClick={handleResetCatalogOrder}
+                          className="inline-flex min-h-11 items-center gap-1 rounded-lg border border-border bg-surface px-2.5 py-1 text-xs font-semibold text-text-2 hover:bg-surface-3 cursor-pointer md:min-h-8 md:px-2"
+                        >
+                          <RotateCcw className="h-3 w-3" aria-hidden="true" />
+                          Reset Urutan
+                        </button>
+                      )}
+                      <Badge variant="primary">
+                        <Num value={totalPages} /> Poster
+                      </Badge>
+                    </div>
+                  </div>
 
-              {allSelectedProducts.length > 0 && (
-                <div
-                  className={`space-y-2 ${
-                    allSelectedProducts.length > 4
-                      ? 'lg:max-h-[460px] lg:overflow-y-auto lg:pr-1'
-                      : ''
-                  }`}
-                >
-                  {allSelectedProducts.map((product, index) => {
-                    const isOverLimit = index >= maxProducts;
-                    const discount = calcDiscountPercent(
-                      product.original_price,
-                      product.price
-                    );
-                    const limitLabel = formatPurchaseLimitLabel(product);
-                    const overrideUrl = localPhotoOverrides[product.id] || '';
-                    const isCorsBlocked =
-                      !overrideUrl && corsBlockedIds.includes(product.id);
+                  {catalogCategoryOptions.length > 2 && (
+                    <Select
+                      aria-label="Filter kategori katalog"
+                      value={effectiveCategoryId}
+                      onChange={(e) => {
+                        setCatalogCategoryId(e.target.value);
+                        setCatalogPageIndex(0);
+                      }}
+                      options={catalogCategoryOptions}
+                    />
+                  )}
 
-                    return (
-                      <div
-                        key={product.id}
-                        className={`flex flex-col gap-2 rounded-lg border p-2.5 ${
-                          isOverLimit
-                            ? 'border-border bg-surface-3/20 opacity-65'
-                            : 'border-border bg-surface-3/40'
-                        }`}
+                  {products.length > 1 && (
+                    <Select
+                      aria-label="Urutan produk katalog"
+                      value={activeCatalogOrder.preset}
+                      onChange={handleChangeCatalogSortPreset}
+                      options={catalogOrderOptions}
+                    />
+                  )}
+
+                  {hasOutOfStockProducts && (
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={hideOutOfStock}
+                      onClick={() => {
+                        setHideOutOfStock((prev) => !prev);
+                        setCatalogPageIndex(0);
+                      }}
+                      className={`flex min-h-11 w-full items-center justify-between rounded-lg border px-3 py-2 text-xs font-semibold transition-colors cursor-pointer ${
+                        hideOutOfStock
+                          ? 'border-primary-700 bg-primary-50 text-primary-700'
+                          : 'border-border bg-surface-3 text-text-2'
+                      }`}
+                    >
+                      <span>Sembunyikan produk habis</span>
+                      <span>{hideOutOfStock ? 'Aktif' : 'Nonaktif'}</span>
+                    </button>
+                  )}
+
+                  {catalogProducts.length > 0 && (
+                    <div className="space-y-2">
+                      <button
+                        type="button"
+                        aria-expanded={showCatalogProducts || hasCorsNotice}
+                        onClick={() => setShowCatalogProducts((prev) => !prev)}
+                        className="flex min-h-11 w-full items-center justify-between rounded-lg border border-border bg-surface px-3 py-2 text-xs font-semibold text-text-2 hover:bg-surface-3 cursor-pointer"
                       >
-                        <div className="flex items-center gap-2.5">
-                          <div className="h-12 w-12 shrink-0 overflow-hidden rounded-lg border border-border bg-white p-1">
-                            {overrideUrl ? (
-                              <img
-                                src={overrideUrl}
-                                alt={product.name}
-                                className="h-full w-full object-contain"
-                              />
-                            ) : (
-                              <ProductImage
-                                src={product.image_url}
-                                alt={product.name}
-                                maxWidth={160}
-                              />
-                            )}
-                          </div>
+                        <span>
+                          Atur Urutan Produk &amp; Foto Lokal (
+                          <Num value={catalogProducts.length} />)
+                        </span>
+                        {showCatalogProducts || hasCorsNotice ? (
+                          <ChevronUp className="h-4 w-4 shrink-0" aria-hidden="true" />
+                        ) : (
+                          <ChevronDown className="h-4 w-4 shrink-0" aria-hidden="true" />
+                        )}
+                      </button>
 
-                          <div className="min-w-0 flex-1">
-                            <p className="truncate text-sm font-semibold text-text">
-                              {product.name}
-                            </p>
-                            <div className="flex flex-wrap items-center gap-1.5 text-xs">
-                              <span className="font-bold text-primary-700">
-                                <Money value={product.price} />
-                              </span>
-                              {product.unit && (
-                                <span className="text-text-3">
-                                  / {product.unit}
-                                </span>
+                      {(showCatalogProducts || hasCorsNotice) && (
+                        <div className="space-y-2 lg:max-h-[420px] lg:overflow-y-auto lg:pr-1">
+                          {catalogPageSlices.map((slice) => (
+                            <div key={slice.pageIdx} className="space-y-2">
+                              {catalogPageSlices.length > 1 && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setCatalogPageIndex(slice.pageIdx)
+                                  }
+                                  className={`flex min-h-11 w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-xs font-bold transition-colors cursor-pointer md:min-h-8 ${
+                                    slice.pageIdx === safePageIndex
+                                      ? 'bg-primary-50 text-primary-700'
+                                      : 'bg-surface-3 text-text-2 hover:text-text'
+                                  }`}
+                                >
+                                  <span>
+                                    Halaman{' '}
+                                    <Num value={slice.pageIdx + 1} />
+                                  </span>
+                                  <span>
+                                    #<Num value={slice.startIndex + 1} />–#
+                                    <Num
+                                      value={
+                                        slice.startIndex + slice.items.length
+                                      }
+                                    />
+                                  </span>
+                                </button>
                               )}
-                              {discount > 0 && (
-                                <Badge variant="primary">
-                                  -<Num value={discount} />%
-                                </Badge>
-                              )}
-                              {limitLabel && (
-                                <Badge variant="warn">{limitLabel}</Badge>
-                              )}
-                              {isOverLimit && (
-                                <Badge variant="mute">Lewat batas</Badge>
+                              {slice.items.map((product, localIndex) =>
+                                renderSelectedProductItem(product, {
+                                  index: slice.startIndex + localIndex,
+                                  totalCount: catalogProducts.length,
+                                  editableOrder: catalogProducts.length > 1,
+                                  allowRemove: false,
+                                  showPositionSelect:
+                                    catalogProducts.length > 1,
+                                  onMove: (dir) =>
+                                    handleMoveCatalogProduct(product.id, dir),
+                                  onMoveTo: (targetIdx) =>
+                                    handleMoveCatalogProductTo(
+                                      product.id,
+                                      targetIdx
+                                    ),
+                                })
                               )}
                             </div>
-                          </div>
-
-                          <div className="flex shrink-0 items-center gap-1">
-                            {allSelectedProducts.length > 1 && (
-                              <>
-                                <button
-                                  type="button"
-                                  disabled={index === 0}
-                                  onClick={() => handleMoveProduct(index, -1)}
-                                  aria-label={`Naikkan ${product.name}`}
-                                  className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-lg border border-border bg-surface text-text-2 hover:bg-surface-3 disabled:opacity-40 cursor-pointer md:min-h-9 md:min-w-9"
-                                >
-                                  <ArrowUp className="h-4 w-4" aria-hidden="true" />
-                                </button>
-                                <button
-                                  type="button"
-                                  disabled={index === allSelectedProducts.length - 1}
-                                  onClick={() => handleMoveProduct(index, 1)}
-                                  aria-label={`Turunkan ${product.name}`}
-                                  className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-lg border border-border bg-surface text-text-2 hover:bg-surface-3 disabled:opacity-40 cursor-pointer md:min-h-9 md:min-w-9"
-                                >
-                                  <ArrowDown className="h-4 w-4" aria-hidden="true" />
-                                </button>
-                              </>
-                            )}
-                            <button
-                              type="button"
-                              onClick={() => handleRemoveProduct(product.id)}
-                              aria-label={`Hapus ${product.name} dari poster`}
-                              className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-lg text-primary-700 hover:bg-primary-50 cursor-pointer md:min-h-9 md:min-w-9"
-                            >
-                              <X className="h-4 w-4" aria-hidden="true" />
-                            </button>
-                          </div>
+                          ))}
                         </div>
-
-                        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border/60 pt-2">
-                          <label
-                            className={`inline-flex min-h-11 cursor-pointer items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-semibold transition-colors md:min-h-9 ${
-                              isCorsBlocked
-                                ? 'border-warn-700 bg-warn-50 text-warn-700'
-                                : 'border-border bg-surface text-text-2 hover:bg-surface-3'
-                            }`}
-                          >
-                            <ImagePlus className="h-3.5 w-3.5" aria-hidden="true" />
-                            <span>
-                              {overrideUrl
-                                ? 'Ganti Foto Lokal'
-                                : isCorsBlocked
-                                  ? 'Pilih Foto Lokal (CORS)'
-                                  : 'Pakai Foto Lokal'}
-                            </span>
-                            <input
-                              type="file"
-                              accept="image/*"
-                              className="sr-only"
-                              onChange={(e) => {
-                                const file = e.target.files?.[0];
-                                if (file) {
-                                  handlePickLocalPhoto(product.id, file);
-                                }
-                                e.target.value = '';
-                              }}
-                            />
-                          </label>
-
-                          {overrideUrl && (
-                            <Button
-                              type="button"
-                              variant="ghost"
-                              size="sm"
-                              onClick={() => handleClearLocalPhoto(product.id)}
-                            >
-                              <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
-                              Foto Katalog
-                            </Button>
-                          )}
-                        </div>
-                      </div>
-                    );
-                  })}
+                      )}
+                    </div>
+                  )}
                 </div>
+              ) : (
+                <>
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border/70 pt-3">
+                    <h2 className="text-sm font-bold text-text">
+                      Produk (<Num value={selectedProducts.length} />/
+                      <Num value={maxProducts} />)
+                    </h2>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <Button
+                        type="button"
+                        variant="secondary"
+                        size="sm"
+                        onClick={() => handleQuickFill('discount')}
+                      >
+                        <Tag className="h-3.5 w-3.5" aria-hidden="true" />
+                        Promo Diskon
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="secondary"
+                        size="sm"
+                        onClick={() => handleQuickFill('featured')}
+                      >
+                        <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
+                        Unggulan
+                      </Button>
+                    </div>
+                  </div>
+
+                  <div
+                    role="group"
+                    aria-label="Mode tata letak produk"
+                    className="grid grid-cols-2 gap-2"
+                  >
+                    {PROMO_LAYOUT_MODES.map((mode) => {
+                      const active = layoutMode === mode.id;
+                      return (
+                        <button
+                          key={mode.id}
+                          type="button"
+                          aria-pressed={active}
+                          onClick={() => setLayoutMode(mode.id)}
+                          className={`min-h-11 rounded-lg border px-2.5 py-2 text-xs font-semibold transition-colors cursor-pointer ${
+                            active
+                              ? 'border-primary-700 bg-primary-50 text-primary-700'
+                              : 'border-border bg-surface text-text hover:bg-surface-3'
+                          }`}
+                        >
+                          {mode.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  <SearchableSelect
+                    aria-label="Tambah produk ke poster"
+                    value=""
+                    onChange={handleAddProduct}
+                    disabled={allSelectedProducts.length >= maxProducts}
+                    options={pickerOptions}
+                    placeholder={
+                      allSelectedProducts.length >= maxProducts
+                        ? `Maksimal ${maxProducts} produk per poster`
+                        : 'Tambah produk ke poster...'
+                    }
+                    searchPlaceholder="Cari nama produk..."
+                  />
+
+                  {allSelectedProducts.length > 0 && (
+                    <div
+                      className={`space-y-2 ${
+                        allSelectedProducts.length > 4
+                          ? 'lg:max-h-[460px] lg:overflow-y-auto lg:pr-1'
+                          : ''
+                      }`}
+                    >
+                      {allSelectedProducts.map((product, index) =>
+                        renderSelectedProductItem(product, {
+                          index,
+                          editableOrder: true,
+                        })
+                      )}
+                    </div>
+                  )}
+                </>
               )}
             </section>
 
@@ -1138,7 +1944,7 @@ export function AdminPromoPage({
                   maxLength={28}
                   value={headline}
                   onChange={(e) => setHeadline(e.target.value)}
-                  placeholder="PROMO SPESIAL"
+                  placeholder={isCatalogMode ? 'KATALOG PRODUK' : 'PROMO SPESIAL'}
                 />
                 <div className="flex flex-wrap gap-1.5">
                   {PROMO_BADGE_PRESETS.map((preset) => (
@@ -1157,6 +1963,15 @@ export function AdminPromoPage({
                   ))}
                 </div>
               </div>
+
+              <PromoFontSelect
+                label="Gaya Huruf Label Promo"
+                value={headlineFontId}
+                previewText={
+                  headline || (isCatalogMode ? 'KATALOG PRODUK' : 'PROMO SPESIAL')
+                }
+                onChange={setHeadlineFontId}
+              />
 
               <Input
                 label="Subjudul / Periode"
@@ -1220,7 +2035,7 @@ export function AdminPromoPage({
                       : 'border-border bg-surface-3 text-text-2'
                   }`}
                 >
-                  <span>Nomor WhatsApp</span>
+                  <span>Nomor WhatsApp (Caption)</span>
                   <span>
                     {showWhatsapp && resolvedVillage?.whatsapp_number
                       ? 'Aktif'
@@ -1248,12 +2063,24 @@ export function AdminPromoPage({
         >
           <div className="mx-auto flex max-w-6xl items-center justify-between gap-3">
             <div className="min-w-0 flex-1 truncate text-xs font-semibold text-text sm:text-sm">
-              {selectedProducts.length === 0 ? (
-                <span className="text-text-2">Pilih minimal 1 produk</span>
+              {activeProducts.length === 0 ? (
+                <span className="text-text-2">
+                  {isCatalogMode
+                    ? 'Tidak ada produk sesuai filter'
+                    : 'Pilih minimal 1 produk'}
+                </span>
+              ) : isCatalogMode ? (
+                <>
+                  <Num
+                    value={catalogProducts.length}
+                    className="font-bold text-primary-700"
+                  />{' '}
+                  produk · <Num value={totalPages} /> poster · {formatSpec.label}
+                </>
               ) : (
                 <>
                   <Num
-                    value={selectedProducts.length}
+                    value={activeProducts.length}
                     className="font-bold text-primary-700"
                   />{' '}
                   produk · {formatSpec.label}
@@ -1264,7 +2091,7 @@ export function AdminPromoPage({
               type="button"
               variant="primary"
               size="md"
-              disabled={selectedProducts.length === 0}
+              disabled={activeProducts.length === 0}
               onClick={() => setIsPreviewOpen(true)}
               className="shrink-0"
             >
@@ -1283,20 +2110,27 @@ export function AdminPromoPage({
           isRendering ? (
             <Badge variant="mute">Memuat…</Badge>
           ) : (
-            <span className="shrink-0 text-xs font-medium tabular-nums text-text-2">
-              <Num value={formatSpec.width} /> × <Num value={formatSpec.height} /> px
-            </span>
+            <div className="flex shrink-0 items-center gap-1.5">
+              {isMultiPage && (
+                <Badge variant="primary">
+                  <Num value={activePageNumber} />/<Num value={totalPages} />
+                </Badge>
+              )}
+              <span className="shrink-0 text-xs font-medium tabular-nums text-text-2">
+                <Num value={formatSpec.width} /> × <Num value={formatSpec.height} /> px
+              </span>
+            </div>
           )
         }
         mobileFull
         bodyClassName="flex flex-col overflow-hidden bg-surface-3 p-2 md:p-3"
         footerClassName="px-3 py-2.5 pb-[max(0.625rem,env(safe-area-inset-bottom))] md:px-4"
-        footer={renderModalFooter()}
+        footer={modalFooter}
       >
         <div className="flex min-h-0 w-full flex-1 flex-col gap-2">
-          {selectedProducts.length === 0 ? (
+          {activeProducts.length === 0 ? (
             <div className="flex flex-1 items-center justify-center">
-              <EmptyState message="Pilih minimal 1 produk untuk melihat pratinjau poster." />
+              <EmptyState message={emptyPreviewMessage} />
             </div>
           ) : (
             <div className="relative min-h-0 w-full flex-1">
@@ -1305,7 +2139,11 @@ export function AdminPromoPage({
                   ref={setCanvasElement}
                   width={formatSpec.width}
                   height={formatSpec.height}
-                  aria-label="Pratinjau Poster Promo"
+                  aria-label={
+                    isCatalogMode
+                      ? 'Pratinjau Poster Katalog Produk'
+                      : 'Pratinjau Poster Promo'
+                  }
                   style={{
                     aspectRatio: `${formatSpec.width} / ${formatSpec.height}`,
                   }}
@@ -1314,6 +2152,7 @@ export function AdminPromoPage({
               </div>
             </div>
           )}
+          {renderPageSwitcher({ compact: true })}
           {renderPreviewNotices()}
         </div>
       </Sheet>

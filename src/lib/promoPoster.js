@@ -8,12 +8,33 @@ import {
   drawCompactCooperativeLogoToCanvas,
   formatCooperativeLogoLabel,
 } from './cooperativeLogo';
-import { calcDiscountPercent, formatRupiah } from './format';
+import { calcDiscountPercent, formatRupiah, formatTime } from './format';
 import { resolveProductImageSources } from './image';
 import { formatPurchaseLimitLabel } from './purchaseLimit';
 
 export const MAX_PROMO_PRODUCTS = 12;
 export const MAX_CARD_PROMO_PRODUCTS = 6;
+
+export const POSTER_MODES = [
+  { id: 'promo', label: 'Poster Promo' },
+  { id: 'catalog', label: 'Katalog Produk' },
+];
+
+export const CATALOG_MAX_PRODUCTS_PER_PAGE = {
+  square: 10,
+  feed: 12,
+  story: 18,
+};
+
+export const CATALOG_ORDER_PRESETS = [
+  { id: 'default', label: 'Urutan Bawaan' },
+  { id: 'featured-first', label: 'Unggulan Dulu' },
+  { id: 'discount-desc', label: 'Diskon Terbesar' },
+  { id: 'ready-first', label: 'Stok Tersedia Dulu' },
+  { id: 'price-asc', label: 'Harga Termurah' },
+  { id: 'price-desc', label: 'Harga Termahal' },
+  { id: 'name-asc', label: 'Nama A–Z' },
+];
 
 export const PROMO_LAYOUT_MODES = [
   {
@@ -38,6 +59,7 @@ export const PROMO_STYLES = [
   { id: 'red-spotlight', label: 'Sorotan Merah' },
   { id: 'white-editorial', label: 'Katalog Bersih' },
   { id: 'price-burst', label: 'Kupon Hemat' },
+  { id: 'red-banner', label: 'Pita Merah' },
 ];
 
 export const PROMO_BADGE_PRESETS = [
@@ -46,10 +68,299 @@ export const PROMO_BADGE_PRESETS = [
   'PRODUK UNGGULAN',
   'TEBUS MURAH',
   'STOK TERBATAS',
+  'KATALOG PRODUK',
+  'DAFTAR HARGA',
 ];
 
 const FONT_STACK =
   '"Plus Jakarta Sans", ui-sans-serif, system-ui, -apple-system, sans-serif';
+
+export const PROMO_EXTRA_GOOGLE_FONTS_URL =
+  'https://fonts.googleapis.com/css2?family=Anton&family=Fredoka:wght@700&family=Playfair+Display:wght@800&display=swap';
+
+export const PROMO_HEADLINE_FONTS = [
+  {
+    id: 'standard',
+    label: 'Standar KDKMP',
+    fontName: 'Plus Jakarta Sans',
+    hint: 'Biasa · Rapi & resmi',
+    fontFamily: FONT_STACK,
+    fontWeight: 800,
+    googleSpec: '',
+    scaleFactor: 1,
+  },
+  {
+    id: 'impact',
+    label: 'Tebal Promo',
+    fontName: 'Anton',
+    hint: 'Mencolok · Padat khas brosur',
+    fontFamily:
+      '"Anton", Impact, "Arial Narrow", ui-sans-serif, system-ui, sans-serif',
+    fontWeight: 400,
+    googleSpec: 'Anton',
+    scaleFactor: 1.08,
+  },
+  {
+    id: 'pop',
+    label: 'Bulat Pop',
+    fontName: 'Fredoka',
+    hint: 'Mencolok · Bulat ramah',
+    fontFamily:
+      '"Fredoka", "Plus Jakarta Sans", ui-rounded, system-ui, sans-serif',
+    fontWeight: 700,
+    googleSpec: 'Fredoka:wght@700',
+    scaleFactor: 1,
+  },
+  {
+    id: 'classic',
+    label: 'Klasik Elegan',
+    fontName: 'Playfair Display',
+    hint: 'Sorotan · Klasik berkelas',
+    fontFamily: '"Playfair Display", Georgia, Cambria, ui-serif, serif',
+    fontWeight: 800,
+    googleSpec: 'Playfair+Display:wght@800',
+    scaleFactor: 0.98,
+  },
+];
+
+export function getPromoHeadlineFontSpec(fontId = 'standard') {
+  return (
+    PROMO_HEADLINE_FONTS.find((item) => item.id === fontId) ||
+    PROMO_HEADLINE_FONTS[0]
+  );
+}
+
+/**
+ * Injects Google Fonts stylesheet for display poster fonts (admin-only, zero impact on public pages)
+ * and awaits Web Font loading briefly so dropdown previews and Canvas 2D render true glyphs.
+ */
+export async function ensurePromoHeadlineFontsLoaded(fontId = '') {
+  if (typeof document === 'undefined') return;
+
+  if (
+    document.head &&
+    typeof document.createElement === 'function' &&
+    !document.querySelector?.('link[data-kdkmp-promo-fonts]')
+  ) {
+    const link = document.createElement('link');
+    link.rel = 'stylesheet';
+    link.href = PROMO_EXTRA_GOOGLE_FONTS_URL;
+    link.setAttribute('data-kdkmp-promo-fonts', 'true');
+    document.head.appendChild(link);
+  }
+
+  if (typeof document.fonts?.load === 'function') {
+    const targets = fontId
+      ? [getPromoHeadlineFontSpec(fontId)].filter((spec) => spec.googleSpec)
+      : PROMO_HEADLINE_FONTS.filter((spec) => spec.googleSpec);
+
+    if (targets.length > 0) {
+      await Promise.race([
+        Promise.all(
+          targets.map((spec) =>
+            document.fonts
+              .load(`${spec.fontWeight} 48px "${spec.fontName}"`)
+              .catch(() => {})
+          )
+        ),
+        new Promise((resolve) => setTimeout(resolve, 1200)),
+      ]);
+    }
+  }
+}
+
+export function getPosterModeSpec(posterMode = 'promo') {
+  return (
+    POSTER_MODES.find((item) => item.id === posterMode) || POSTER_MODES[0]
+  );
+}
+
+export function getCatalogMaxProductsPerPage(formatId = 'feed') {
+  return (
+    CATALOG_MAX_PRODUCTS_PER_PAGE[formatId] ||
+    CATALOG_MAX_PRODUCTS_PER_PAGE.feed
+  );
+}
+
+/**
+ * Splits catalog products across balanced poster pages so no trailing page
+ * ends up nearly empty while honoring each format's per-page capacity.
+ */
+export function paginateCatalogProducts(products = [], formatId = 'feed') {
+  const list = Array.isArray(products) ? products : [];
+  if (list.length === 0) return [];
+  const cap = getCatalogMaxProductsPerPage(formatId);
+  const totalPages = Math.ceil(list.length / cap);
+  if (totalPages <= 1) return [list];
+
+  const baseSize = Math.floor(list.length / totalPages);
+  const remainder = list.length % totalPages;
+  const pages = [];
+  let cursor = 0;
+  for (let i = 0; i < totalPages; i += 1) {
+    const size = baseSize + (i < remainder ? 1 : 0);
+    pages.push(list.slice(cursor, cursor + size));
+    cursor += size;
+  }
+  return pages;
+}
+
+function getStockOrderRank(stockStatus) {
+  if (stockStatus === 'ready') return 0;
+  if (stockStatus === 'pre-order') return 1;
+  if (stockStatus === 'habis') return 2;
+  return 1;
+}
+
+/**
+ * Normalizes a custom catalog ID order against the current product list,
+ * keeping existing custom positions first and appending newly added products.
+ */
+export function mergeCatalogOrderIds(products = [], customOrderIds = null) {
+  const list = Array.isArray(products) ? products : [];
+  if (list.length === 0) return [];
+  if (!Array.isArray(customOrderIds) || customOrderIds.length === 0) {
+    return list.map((p) => p.id);
+  }
+
+  const byKey = new Map(list.map((p) => [String(p.id), p.id]));
+  const seen = new Set();
+  const ordered = [];
+
+  for (const rawId of customOrderIds) {
+    const key = String(rawId);
+    if (!byKey.has(key) || seen.has(key)) continue;
+    seen.add(key);
+    ordered.push(byKey.get(key));
+  }
+
+  for (const p of list) {
+    const key = String(p.id);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    ordered.push(p.id);
+  }
+
+  return ordered;
+}
+
+/**
+ * Computes ordered catalog product IDs for a named sort preset.
+ */
+export function sortCatalogOrderIds(products = [], presetId = 'default') {
+  const list = Array.isArray(products) ? products : [];
+  if (list.length <= 1 || !presetId || presetId === 'default') {
+    return list.map((p) => p.id);
+  }
+
+  const indexed = list.map((product, index) => ({ product, index }));
+  indexed.sort((a, b) => {
+    const pa = a.product;
+    const pb = b.product;
+    let cmp = 0;
+
+    if (presetId === 'featured-first') {
+      cmp = (pb?.is_featured ? 1 : 0) - (pa?.is_featured ? 1 : 0);
+      if (cmp === 0) {
+        cmp =
+          getStockOrderRank(pa?.stock_status) -
+          getStockOrderRank(pb?.stock_status);
+      }
+    } else if (presetId === 'discount-desc') {
+      const da = calcDiscountPercent(pa?.original_price, pa?.price);
+      const db = calcDiscountPercent(pb?.original_price, pb?.price);
+      cmp = db - da;
+      if (cmp === 0) {
+        cmp =
+          getStockOrderRank(pa?.stock_status) -
+          getStockOrderRank(pb?.stock_status);
+      }
+    } else if (presetId === 'ready-first') {
+      cmp =
+        getStockOrderRank(pa?.stock_status) -
+        getStockOrderRank(pb?.stock_status);
+    } else if (presetId === 'price-asc') {
+      cmp = Number(pa?.price || 0) - Number(pb?.price || 0);
+    } else if (presetId === 'price-desc') {
+      cmp = Number(pb?.price || 0) - Number(pa?.price || 0);
+    } else if (presetId === 'name-asc') {
+      cmp = String(pa?.name ?? '').localeCompare(String(pb?.name ?? ''), 'id', {
+        sensitivity: 'base',
+      });
+    }
+
+    return cmp !== 0 ? cmp : a.index - b.index;
+  });
+
+  return indexed.map((entry) => entry.product.id);
+}
+
+/**
+ * Moves a product within the currently visible list while preserving the slots
+ * of hidden items (category filter / out-of-stock filter) inside the master list.
+ */
+export function moveCatalogOrderItem(
+  fullIds = [],
+  visibleIds = null,
+  productId,
+  targetVisibleIndex
+) {
+  const full = Array.isArray(fullIds) ? [...fullIds] : [];
+  if (full.length <= 1) return full;
+
+  const visible =
+    Array.isArray(visibleIds) && visibleIds.length > 0
+      ? [...visibleIds]
+      : [...full];
+
+  const targetKey = String(productId);
+  const fromVisIdx = visible.findIndex((id) => String(id) === targetKey);
+  if (fromVisIdx === -1) return full;
+
+  const clampedTarget = Math.max(
+    0,
+    Math.min(visible.length - 1, Number(targetVisibleIndex) || 0)
+  );
+  if (fromVisIdx === clampedTarget) return full;
+
+  const visibleSet = new Set(visible.map(String));
+  const slotIndices = [];
+  for (let i = 0; i < full.length; i += 1) {
+    if (visibleSet.has(String(full[i]))) {
+      slotIndices.push(i);
+    }
+  }
+  if (slotIndices.length !== visible.length) return full;
+
+  const reorderedVisible = [...visible];
+  const [moved] = reorderedVisible.splice(fromVisIdx, 1);
+  reorderedVisible.splice(clampedTarget, 0, moved);
+
+  const nextFull = [...full];
+  for (let i = 0; i < slotIndices.length; i += 1) {
+    nextFull[slotIndices[i]] = reorderedVisible[i];
+  }
+  return nextFull;
+}
+
+/**
+ * Returns products ordered according to customOrderIds (when set),
+ * gracefully ignoring stale IDs and appending newly added products.
+ */
+export function orderCatalogProducts(products = [], customOrderIds = null) {
+  const list = Array.isArray(products) ? products : [];
+  if (
+    list.length <= 1 ||
+    !Array.isArray(customOrderIds) ||
+    customOrderIds.length === 0
+  ) {
+    return list;
+  }
+
+  const orderedIds = mergeCatalogOrderIds(list, customOrderIds);
+  const byKey = new Map(list.map((p) => [String(p.id), p]));
+  return orderedIds.map((id) => byKey.get(String(id))).filter(Boolean);
+}
 
 export function getPromoFormatSpec(formatId) {
   return (
@@ -151,6 +462,9 @@ export function buildPromoPosterFilename({
   village,
   formatId = 'feed',
   ext = 'png',
+  posterMode = 'promo',
+  pageNumber = 1,
+  totalPages = 1,
 } = {}) {
   const rawSlug = String(village?.slug ?? 'koperasi')
     .trim()
@@ -164,12 +478,18 @@ export function buildPromoPosterFilename({
         ? 'persegi-1x1'
         : 'feed-4x5';
   const safeExt = ext === 'jpg' || ext === 'jpeg' ? 'jpg' : 'png';
-  return `poster-kdkmp-${rawSlug || 'koperasi'}-${formatTag}.${safeExt}`;
+  const isCatalog = getPosterModeSpec(posterMode).id === 'catalog';
+  const prefix = isCatalog ? 'katalog-kdkmp' : 'poster-kdkmp';
+  const safePage = Math.max(1, Math.round(Number(pageNumber) || 1));
+  const safeTotal = Math.max(1, Math.round(Number(totalPages) || 1));
+  const pageSuffix = isCatalog && safeTotal > 1 ? `-hal-${safePage}` : '';
+  return `${prefix}-${rawSlug || 'koperasi'}-${formatTag}${pageSuffix}.${safeExt}`;
 }
 
 export function buildPromoCaption({
   village,
   products = [],
+  posterMode = 'promo',
   layoutMode = 'brochure',
   headline = 'PROMO SPESIAL',
   subtitle = '',
@@ -177,14 +497,17 @@ export function buildPromoCaption({
   catalogUrl = '',
   showWhatsapp = true,
 } = {}) {
+  const isCatalog = getPosterModeSpec(posterMode).id === 'catalog';
   const maxProducts = getPromoMaxProducts(layoutMode);
-  const list = Array.isArray(products) ? products.slice(0, maxProducts) : [];
+  const rawList = Array.isArray(products) ? products : [];
+  const list = isCatalog ? rawList : rawList.slice(0, maxProducts);
   const coopName =
     String(village?.business_name ?? '').trim() ||
     (formatCooperativeLogoLabel(village)
       ? `KDKMP ${formatCooperativeLogoLabel(village)}`
       : 'KDKMP');
-  const cleanHeadline = String(headline ?? '').trim() || 'PROMO SPESIAL';
+  const defaultHeadline = isCatalog ? 'KATALOG PRODUK' : 'PROMO SPESIAL';
+  const cleanHeadline = String(headline ?? '').trim() || defaultHeadline;
   const cleanSubtitle = String(subtitle ?? '').trim();
   const cleanFooter = String(footerNote ?? '').trim();
   const displayWa = showWhatsapp
@@ -206,6 +529,11 @@ export function buildPromoCaption({
       let line = `- ${item.name}: ${formatRupiah(item.price)}${unitPart}`;
       if (item.originalPrice > item.price && item.discountPercent > 0) {
         line += ` (dari ${formatRupiah(item.originalPrice)}, Hemat ${item.discountPercent}%)`;
+      }
+      if (item.stockStatus === 'habis') {
+        line += ' · Stok Habis';
+      } else if (item.stockStatus === 'pre-order') {
+        line += ' · Pre-Order';
       }
       if (item.purchaseLimitLabel) {
         line += ` · Syarat: ${item.purchaseLimitLabel}`;
@@ -257,26 +585,124 @@ function isSameOriginOrInlineUrl(url) {
   return false;
 }
 
+export const POSTER_IMAGE_DISK_CACHE_NAME = 'kdkmp-poster-images-v1';
+export const MAX_DISK_CACHED_POSTER_IMAGES = 100;
+
+export function isImmutableStorageImageUrl(url) {
+  return /^https?:\/\/[^/]+\/storage\/v1\/object\/public\/product-images\/[^?#]+/i.test(
+    String(url ?? '').trim()
+  );
+}
+
+const inFlightBlobFetches = new Map();
+
+async function openPosterDiskCache() {
+  if (
+    typeof globalThis === 'undefined' ||
+    typeof globalThis.caches?.open !== 'function'
+  ) {
+    return null;
+  }
+  try {
+    return await globalThis.caches.open(POSTER_IMAGE_DISK_CACHE_NAME);
+  } catch {
+    return null;
+  }
+}
+
+async function deleteFromPosterDiskCache(url) {
+  const diskCache = await openPosterDiskCache();
+  if (!diskCache) return;
+  try {
+    await diskCache.delete(url);
+  } catch {
+    // ignore
+  }
+}
+
+async function saveResponseToPosterDiskCache(url, response) {
+  const diskCache = await openPosterDiskCache();
+  if (!diskCache) return;
+  try {
+    await diskCache.put(url, response);
+    const keys = await diskCache.keys();
+    if (keys.length > MAX_DISK_CACHED_POSTER_IMAGES) {
+      const excess = keys.length - MAX_DISK_CACHED_POSTER_IMAGES;
+      for (let i = 0; i < excess; i += 1) {
+        await diskCache.delete(keys[i]);
+      }
+    }
+  } catch {
+    // Ignore storage quota or private-browsing restrictions
+  }
+}
+
+async function fetchCorsBlobWithDiskCache(url) {
+  const canDiskCache = isImmutableStorageImageUrl(url);
+  if (canDiskCache) {
+    const diskCache = await openPosterDiskCache();
+    if (diskCache) {
+      try {
+        const cachedResponse = await diskCache.match(url);
+        if (cachedResponse && cachedResponse.ok) {
+          const cachedBlob = await cachedResponse.blob();
+          if (cachedBlob && cachedBlob.size > 0) {
+            return cachedBlob;
+          }
+        }
+      } catch {
+        // Fall back to network fetch
+      }
+    }
+  }
+
+  if (inFlightBlobFetches.has(url)) {
+    return inFlightBlobFetches.get(url);
+  }
+
+  const fetchPromise = (async () => {
+    const response = await fetch(url, {
+      mode: 'cors',
+      credentials: 'omit',
+      cache: 'no-store',
+    });
+    if (!response.ok) {
+      throw new Error(`HTTP ${response.status}`);
+    }
+    const cacheCandidate =
+      canDiskCache && response.type !== 'opaque' && typeof response.clone === 'function'
+        ? response.clone()
+        : null;
+    const blob = await response.blob();
+    if (cacheCandidate && blob && blob.size > 0) {
+      await saveResponseToPosterDiskCache(url, cacheCandidate);
+    }
+    return blob;
+  })();
+
+  inFlightBlobFetches.set(url, fetchPromise);
+  try {
+    return await fetchPromise;
+  } finally {
+    inFlightBlobFetches.delete(url);
+  }
+}
+
 async function fetchCorsImageBitmap(url) {
   if (typeof fetch !== 'function' || typeof URL?.createObjectURL !== 'function') {
     const img = await loadImageElement(url, { crossOrigin: 'anonymous' });
     return { image: img, objectUrl: '' };
   }
-  const response = await fetch(url, {
-    mode: 'cors',
-    credentials: 'omit',
-    cache: 'no-store',
-  });
-  if (!response.ok) {
-    throw new Error(`HTTP ${response.status}`);
-  }
-  const blob = await response.blob();
+  const blob = await fetchCorsBlobWithDiskCache(url);
   const objectUrl = URL.createObjectURL(blob);
   try {
     const img = await loadImageElement(objectUrl);
     return { image: img, objectUrl };
   } catch (err) {
     URL.revokeObjectURL(objectUrl);
+    if (isImmutableStorageImageUrl(url)) {
+      void deleteFromPosterDiskCache(url);
+    }
     throw err;
   }
 }
@@ -551,10 +977,16 @@ export function wrapCanvasTextLines(ctx, text, maxWidth, maxLines = 2) {
 function fitTextSize(
   ctx,
   text,
-  { weight = 800, startSize = 44, minSize = 24, maxWidth = 600 }
+  {
+    weight = 800,
+    startSize = 44,
+    minSize = 24,
+    maxWidth = 600,
+    fontFamily = FONT_STACK,
+  }
 ) {
   for (let size = startSize; size >= minSize; size -= 2) {
-    ctx.font = `${weight} ${size}px ${FONT_STACK}`;
+    ctx.font = `${weight} ${size}px ${fontFamily}`;
     if (ctx.measureText(text).width <= maxWidth) {
       return size;
     }
@@ -695,7 +1127,45 @@ function drawPurchaseLimitPill(
   });
 }
 
-function drawContainImage(ctx, img, x, y, w, h, padding = 16) {
+function convertImageToGrayscaleSource(img) {
+  if (typeof document === 'undefined' || typeof document.createElement !== 'function') {
+    return null;
+  }
+  try {
+    const srcW = Math.max(1, Math.round(img.naturalWidth || img.width || 1));
+    const srcH = Math.max(1, Math.round(img.naturalHeight || img.height || 1));
+    const offscreen = document.createElement('canvas');
+    offscreen.width = srcW;
+    offscreen.height = srcH;
+    const octx = offscreen.getContext('2d');
+    if (!octx) return null;
+    octx.drawImage(img, 0, 0, srcW, srcH);
+    const imgData = octx.getImageData(0, 0, srcW, srcH);
+    const { data } = imgData;
+    for (let i = 0; i < data.length; i += 4) {
+      const lum = Math.round(data[i] * 0.299 + data[i + 1] * 0.587 + data[i + 2] * 0.114);
+      data[i] = lum;
+      data[i + 1] = lum;
+      data[i + 2] = lum;
+    }
+    octx.putImageData(imgData, 0, 0);
+    return offscreen;
+  } catch {
+    return null;
+  }
+}
+
+function drawContainImage(
+  ctx,
+  img,
+  x,
+  y,
+  w,
+  h,
+  padding = 16,
+  verticalAlign = 0.5,
+  { grayscale = false } = {}
+) {
   if (!img || !img.width || !img.height) return;
   const availW = Math.max(10, w - padding * 2);
   const availH = Math.max(10, h - padding * 2);
@@ -703,8 +1173,109 @@ function drawContainImage(ctx, img, x, y, w, h, padding = 16) {
   const drawW = img.width * scale;
   const drawH = img.height * scale;
   const drawX = x + (w - drawW) / 2;
-  const drawY = y + (h - drawH) / 2;
-  ctx.drawImage(img, drawX, drawY, drawW, drawH);
+  const drawY = y + padding + (availH - drawH) * verticalAlign;
+  if (!grayscale) {
+    ctx.drawImage(img, drawX, drawY, drawW, drawH);
+    return;
+  }
+
+  const prevFilter = ctx.filter;
+  const prevAlpha = Number.isFinite(ctx.globalAlpha) ? ctx.globalAlpha : 1;
+  ctx.save();
+  ctx.globalAlpha = prevAlpha * 0.7;
+  if (
+    typeof ctx.filter === 'string' ||
+    typeof document === 'undefined' ||
+    typeof document.createElement !== 'function'
+  ) {
+    ctx.filter = 'grayscale(100%)';
+    ctx.drawImage(img, drawX, drawY, drawW, drawH);
+  } else {
+    const graySource = convertImageToGrayscaleSource(img);
+    ctx.drawImage(graySource || img, drawX, drawY, drawW, drawH);
+  }
+  ctx.restore();
+  ctx.filter = typeof prevFilter === 'string' ? prevFilter : 'none';
+  ctx.globalAlpha = prevAlpha;
+}
+
+function drawOutOfStockWatermark(ctx, x, y, w, h, palette, radius = 16) {
+  const minSide = Math.min(w, h);
+  if (minSide <= 0) return;
+
+  const prevAlpha = Number.isFinite(ctx.globalAlpha) ? ctx.globalAlpha : 1;
+  ctx.save();
+  ctx.globalAlpha = prevAlpha * 0.28;
+  fillRoundedRect(ctx, x, y, w, h, radius, { fill: palette.surfaceMuted });
+  ctx.restore();
+  ctx.globalAlpha = prevAlpha;
+
+  const canRotate =
+    minSide >= 100 &&
+    typeof ctx.translate === 'function' &&
+    typeof ctx.rotate === 'function';
+
+  let fontSize = Math.round(Math.max(10, Math.min(38, minSide * 0.16)));
+  const maxStampW = Math.max(38, w - (canRotate ? 14 : 4));
+  ctx.save();
+  ctx.font = `800 ${fontSize}px ${FONT_STACK}`;
+  let labelW =
+    typeof ctx.measureText === 'function'
+      ? ctx.measureText('HABIS').width
+      : fontSize * 3.1;
+  let padX = Math.max(6, Math.round(fontSize * 0.6));
+  while (fontSize > 9 && labelW + padX * 2 > maxStampW) {
+    fontSize -= 1;
+    ctx.font = `800 ${fontSize}px ${FONT_STACK}`;
+    labelW =
+      typeof ctx.measureText === 'function'
+        ? ctx.measureText('HABIS').width
+        : fontSize * 3.1;
+    padX = Math.max(5, Math.round(fontSize * 0.55));
+  }
+
+  const pillH = Math.round(Math.max(18, Math.min(60, fontSize * 1.65)));
+  const pillW = Math.min(
+    maxStampW,
+    Math.max(Math.round(pillH * 1.8), Math.round(labelW + padX * 2))
+  );
+  const stampRadius = Math.round(pillH / 2);
+  const borderW = minSide < 85 ? 1.5 : 2.5;
+  const cx = x + w / 2;
+  const cy = y + h / 2;
+
+  if (canRotate) {
+    ctx.translate(cx, cy);
+    ctx.rotate(-0.2);
+  }
+  const bx = (canRotate ? 0 : cx) - pillW / 2;
+  const by = (canRotate ? 0 : cy) - pillH / 2;
+  const tx = canRotate ? 0 : cx;
+  const ty = canRotate ? 0 : cy;
+
+  ctx.globalAlpha = prevAlpha * 0.92;
+  fillRoundedRect(
+    ctx,
+    bx - borderW,
+    by - borderW,
+    pillW + borderW * 2,
+    pillH + borderW * 2,
+    stampRadius + borderW,
+    { fill: palette.surface }
+  );
+  ctx.globalAlpha = prevAlpha * 0.86;
+  fillRoundedRect(ctx, bx, by, pillW, pillH, stampRadius, {
+    fill: palette.text,
+  });
+
+  ctx.globalAlpha = prevAlpha;
+  ctx.fillStyle = palette.surface;
+  ctx.font = `800 ${fontSize}px ${FONT_STACK}`;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('HABIS', tx, ty, Math.max(20, pillW - 6));
+  ctx.restore();
+  ctx.globalAlpha = prevAlpha;
 }
 
 function drawProductPlaceholder(ctx, x, y, w, h, palette) {
@@ -732,12 +1303,20 @@ function drawProductPlaceholder(ctx, x, y, w, h, palette) {
   ctx.restore();
 }
 
-function drawDiscountCircleBadge(ctx, discountPercent, cx, cy, radius, palette) {
+function drawDiscountCircleBadge(
+  ctx,
+  discountPercent,
+  cx,
+  cy,
+  radius,
+  palette,
+  { muted = false } = {}
+) {
   if (!discountPercent || discountPercent <= 0) return;
   ctx.save();
   ctx.beginPath();
   ctx.arc(cx, cy, radius, 0, Math.PI * 2);
-  ctx.fillStyle = palette.primary;
+  ctx.fillStyle = muted ? palette.text3 : palette.primary;
   ctx.fill();
   ctx.lineWidth = 5;
   ctx.strokeStyle = palette.surface;
@@ -781,12 +1360,316 @@ function drawStrikethroughText(
   ctx.restore();
 }
 
+function buildGridRects(
+  zone,
+  cols,
+  rows,
+  { gapX = 18, gapY = 18, variant = 'vertical' } = {}
+) {
+  const colW = (zone.w - gapX * (cols - 1)) / cols;
+  const rowH = (zone.h - gapY * (rows - 1)) / rows;
+  const resolvedVariant =
+    variant === 'auto'
+      ? colW > rowH * 1.25 && colW >= 420
+        ? 'horizontal'
+        : 'vertical'
+      : variant;
+  const rects = [];
+  for (let r = 0; r < rows; r += 1) {
+    for (let c = 0; c < cols; c += 1) {
+      rects.push({
+        x: zone.x + c * (colW + gapX),
+        y: zone.y + r * (rowH + gapY),
+        w: colW,
+        h: rowH,
+        variant: resolvedVariant,
+      });
+    }
+  }
+  return rects;
+}
+
+function buildTwoZoneCatalogRects(
+  bodyRect,
+  {
+    topCols,
+    topRows = 1,
+    botCols,
+    botRows,
+    topRatio,
+    zoneGap = 16,
+    topGapX = 16,
+    topGapY = 14,
+    botGapX = 16,
+    botGapY = 12,
+    topVariant = 'vertical',
+    botVariant = 'brochure',
+  }
+) {
+  const topH = Math.round((bodyRect.h - zoneGap) * topRatio);
+  const botH = bodyRect.h - topH - zoneGap;
+  const topRects = buildGridRects(
+    { x: bodyRect.x, y: bodyRect.y, w: bodyRect.w, h: topH },
+    topCols,
+    topRows,
+    { gapX: topGapX, gapY: topGapY, variant: topVariant }
+  );
+  const botRects = buildGridRects(
+    { x: bodyRect.x, y: bodyRect.y + topH + zoneGap, w: bodyRect.w, h: botH },
+    botCols,
+    botRows,
+    { gapX: botGapX, gapY: botGapY, variant: botVariant }
+  );
+  return [...topRects, ...botRects];
+}
+
+export function computeCatalogCardRects(bodyRect, count, formatId = 'feed') {
+  if (!count || count <= 0) return [];
+  const cap = getCatalogMaxProductsPerPage(formatId);
+  const safeCount = Math.min(count, cap);
+  const { x, y, w, h } = bodyRect;
+  const isStory = formatId === 'story';
+  const isSquare = formatId === 'square';
+
+  if (safeCount === 1) {
+    const maxH = Math.min(h, Math.round(w * (isStory ? 1.04 : 0.98)));
+    return [
+      {
+        x,
+        y: y + Math.round((h - maxH) / 2),
+        w,
+        h: maxH,
+        variant: 'hero',
+      },
+    ];
+  }
+
+  if (safeCount === 2) {
+    const gap = 22;
+    if (isSquare) {
+      const colW = (w - gap) / 2;
+      const cardH = Math.min(h, Math.round(colW * 1.36));
+      return buildGridRects(
+        { x, y: y + Math.round((h - cardH) / 2), w, h: cardH },
+        2,
+        1,
+        { gapX: gap, variant: 'vertical' }
+      );
+    }
+    const cardH = Math.min((h - gap) / 2, Math.round(w * 0.54));
+    const groupH = cardH * 2 + gap;
+    return buildGridRects(
+      { x, y: y + Math.round((h - groupH) / 2), w, h: groupH },
+      1,
+      2,
+      { gapY: gap, variant: 'horizontal' }
+    );
+  }
+
+  if (safeCount === 3) {
+    const gap = 18;
+    if (isSquare) {
+      const colW = (w - gap * 2) / 3;
+      const cardH = Math.min(h, Math.round(colW * 1.56));
+      return buildGridRects(
+        { x, y: y + Math.round((h - cardH) / 2), w, h: cardH },
+        3,
+        1,
+        { gapX: gap, variant: 'vertical' }
+      );
+    }
+    const cardH = Math.min((h - gap * 2) / 3, Math.round(w * 0.46));
+    const groupH = cardH * 3 + gap * 2;
+    return buildGridRects(
+      { x, y: y + Math.round((h - groupH) / 2), w, h: groupH },
+      1,
+      3,
+      { gapY: gap, variant: 'horizontal' }
+    );
+  }
+
+  if (safeCount === 4) {
+    const gap = 20;
+    const colW = (w - gap) / 2;
+    const maxRowH = isStory ? Math.round(colW * 1.38) : h;
+    const rowH = Math.min((h - gap) / 2, maxRowH);
+    const groupH = rowH * 2 + gap;
+    return buildGridRects(
+      { x, y: y + Math.round((h - groupH) / 2), w, h: groupH },
+      2,
+      2,
+      { gapX: gap, gapY: gap, variant: 'auto' }
+    );
+  }
+
+  if (safeCount === 5) {
+    if (isStory) {
+      return buildTwoZoneCatalogRects(bodyRect, {
+        topCols: 1,
+        botCols: 2,
+        botRows: 2,
+        topRatio: 0.31,
+        zoneGap: 18,
+        botGapX: 18,
+        botGapY: 18,
+        topVariant: 'horizontal',
+        botVariant: 'vertical',
+      });
+    }
+    return buildTwoZoneCatalogRects(bodyRect, {
+      topCols: 2,
+      botCols: 3,
+      botRows: 1,
+      topRatio: 0.46,
+      zoneGap: 18,
+      topGapX: 18,
+      botGapX: 16,
+      topVariant: 'auto',
+      botVariant: 'vertical',
+    });
+  }
+
+  if (safeCount === 6) {
+    return buildGridRects(
+      bodyRect,
+      isStory ? 2 : 3,
+      isStory ? 3 : 2,
+      { gapX: 18, gapY: 18, variant: 'vertical' }
+    );
+  }
+
+  if (safeCount === 7) {
+    return buildTwoZoneCatalogRects(bodyRect, {
+      topCols: 3,
+      botCols: 2,
+      botRows: 2,
+      topRatio: isStory ? 0.33 : 0.47,
+      zoneGap: 16,
+      topGapX: 16,
+      botGapX: 16,
+      botGapY: 14,
+      topVariant: 'vertical',
+      botVariant: isStory ? 'vertical' : 'brochure',
+    });
+  }
+
+  if (safeCount === 8) {
+    return buildGridRects(bodyRect, 2, 4, {
+      gapX: 16,
+      gapY: 14,
+      variant: 'brochure',
+    });
+  }
+
+  if (safeCount === 9) {
+    return buildGridRects(bodyRect, 3, 3, {
+      gapX: 16,
+      gapY: 14,
+      variant: 'vertical',
+    });
+  }
+
+  if (safeCount === 10) {
+    return buildGridRects(bodyRect, 2, 5, {
+      gapX: 16,
+      gapY: 12,
+      variant: 'brochure',
+    });
+  }
+
+  if (safeCount === 11) {
+    return buildTwoZoneCatalogRects(bodyRect, {
+      topCols: 3,
+      botCols: 2,
+      botRows: 4,
+      topRatio: isStory ? 0.28 : 0.31,
+      zoneGap: 14,
+      topGapX: 16,
+      botGapX: 16,
+      botGapY: 12,
+      topVariant: 'vertical',
+      botVariant: 'brochure',
+    });
+  }
+
+  if (safeCount === 12) {
+    return buildGridRects(bodyRect, 3, 4, {
+      gapX: 16,
+      gapY: 12,
+      variant: 'vertical',
+    });
+  }
+
+  if (safeCount === 13) {
+    return buildTwoZoneCatalogRects(bodyRect, {
+      topCols: 3,
+      botCols: 2,
+      botRows: 5,
+      topRatio: 0.25,
+      zoneGap: 14,
+      topGapX: 16,
+      botGapX: 16,
+      botGapY: 10,
+      topVariant: 'vertical',
+      botVariant: 'brochure',
+    });
+  }
+
+  if (safeCount === 14) {
+    return buildGridRects(bodyRect, 2, 7, {
+      gapX: 16,
+      gapY: 10,
+      variant: 'brochure',
+    });
+  }
+
+  if (safeCount === 15) {
+    return buildGridRects(bodyRect, 3, 5, {
+      gapX: 16,
+      gapY: 12,
+      variant: 'vertical',
+    });
+  }
+
+  if (safeCount === 16) {
+    return buildGridRects(bodyRect, 2, 8, {
+      gapX: 16,
+      gapY: 10,
+      variant: 'brochure',
+    });
+  }
+
+  if (safeCount === 17) {
+    return buildTwoZoneCatalogRects(bodyRect, {
+      topCols: 3,
+      botCols: 2,
+      botRows: 7,
+      topRatio: 0.21,
+      zoneGap: 12,
+      topGapX: 16,
+      botGapX: 16,
+      botGapY: 10,
+      topVariant: 'vertical',
+      botVariant: 'brochure',
+    });
+  }
+
+  return buildGridRects(bodyRect, 3, 6, {
+    gapX: 16,
+    gapY: 10,
+    variant: 'vertical',
+  });
+}
+
 export function computeProductCardRects(
   bodyRect,
   count,
   formatId,
   layoutMode = 'brochure'
 ) {
+  if (layoutMode === 'catalog') {
+    return computeCatalogCardRects(bodyRect, count, formatId);
+  }
   const { x, y, w, h } = bodyRect;
   const gap = 24;
 
@@ -957,42 +1840,118 @@ export function computeProductCardRects(
 
 function drawHeroProduct(ctx, rect, item, image, palette) {
   const { x, y, w, h } = rect;
-  const isCompact = h < 740;
+  const isOutOfStock = item.stockStatus === 'habis';
+  const isCompact = h < 820;
   const hasLimit = Boolean(item.purchaseLimitLabel);
   const hasSavings = item.savingsAmount > 0;
-  const stageRatio = isCompact
-    ? hasLimit && (hasSavings || item.originalPrice > item.price)
-      ? 0.42
-      : hasLimit
-        ? 0.44
-        : 0.47
-    : 0.53;
-  const stageH = Math.round(h * stageRatio);
+  const hasOrig = item.originalPrice > item.price;
   const stagePad = 24;
-  const stageX = x + stagePad;
-  const stageY = y + stagePad;
   const stageW = w - stagePad * 2;
-  const stageInnerH = stageH - stagePad;
+  const centerX = x + w / 2;
+
+  const metaParts = [item.categoryName].filter(Boolean);
+  const hasMeta = metaParts.length > 0;
+  const metaStep = hasMeta ? (isCompact ? 42 : 48) : 0;
+
+  const nameLayout = fitWrappedText(ctx, item.name, {
+    weight: 800,
+    startSize: h > 950 ? 48 : isCompact ? (hasLimit ? 36 : 40) : 44,
+    minSize: isCompact ? 26 : 28,
+    maxWidth: w - 72,
+    maxLines: 2,
+  });
+  const lineH = Math.round(nameLayout.fontSize * 1.14);
+  const nameBlockH = (nameLayout.lines.length - 1) * lineH + nameLayout.fontSize;
+  const gapAfterName = hasOrig ? (isCompact ? 10 : 16) : isCompact ? 14 : 20;
+  const origStep = hasOrig ? (isCompact ? 32 : 40) : 0;
+
+  const priceText = formatRupiah(item.price);
+  const unitLabel = item.unit ? ` / ${item.unit}` : '';
+  const priceSize = h > 950 ? 60 : isCompact ? (hasLimit ? 46 : 50) : 56;
+  const pillH = priceSize + (isCompact ? 22 : 28);
+
+  const savingsText = hasSavings
+    ? `Hemat ${formatRupiah(item.savingsAmount)}`
+    : '';
+  let badgesRowCount = 0;
+  let sW = 0;
+  let lW = 0;
+  const badgeGap = 14;
+  if (hasSavings && hasLimit) {
+    ctx.save();
+    sW = measureBadgePill(ctx, savingsText, {
+      fontSize: 20,
+      minFontSize: 13,
+      weight: 800,
+      padX: 20,
+      maxWidth: w - 80,
+    }).pillWidth;
+    lW = measureBadgePill(ctx, item.purchaseLimitLabel, {
+      fontSize: 20,
+      minFontSize: 13,
+      weight: 700,
+      padX: 20,
+      maxWidth: w - 80,
+    }).pillWidth;
+    ctx.restore();
+    badgesRowCount = sW + badgeGap + lW <= w - 64 ? 1 : 2;
+  } else if (hasSavings || hasLimit) {
+    badgesRowCount = 1;
+  }
+  const badgesBlockH =
+    badgesRowCount === 2 ? 80 : badgesRowCount === 1 ? 36 : 0;
+  const gapBeforeBadges = badgesRowCount > 0 ? 12 : 0;
+
+  const detailsH =
+    metaStep +
+    nameBlockH +
+    gapAfterName +
+    origStep +
+    pillH +
+    gapBeforeBadges +
+    badgesBlockH;
+
+  const stageToInfoGap = isCompact ? 12 : 14;
+  const availInnerH = Math.max(240, h - stagePad * 2);
+  const maxStageInnerH = Math.max(
+    160,
+    availInnerH - stageToInfoGap - detailsH
+  );
+
+  let stageInnerH;
+  if (image && image.width && image.height) {
+    const imgPad = 12;
+    const availImgW = Math.max(40, stageW - imgPad * 2);
+    const availImgH = Math.max(40, maxStageInnerH - imgPad * 2);
+    const scale = Math.min(availImgW / image.width, availImgH / image.height);
+    const drawnH = image.height * scale;
+    stageInnerH = Math.min(
+      maxStageInnerH,
+      Math.max(150, Math.round(drawnH + imgPad * 2))
+    );
+  } else {
+    stageInnerH = Math.min(maxStageInnerH, Math.round(stageW * 0.56));
+  }
+
+  const totalContentH = stageInnerH + stageToInfoGap + detailsH;
+  const stageX = x + stagePad;
+  const stageY =
+    y + stagePad + Math.max(0, Math.round((availInnerH - totalContentH) / 2));
 
   fillRoundedRect(ctx, stageX, stageY, stageW, stageInnerH, 24, {
     fill: palette.surface,
   });
 
   if (image) {
-    drawContainImage(ctx, image, stageX, stageY, stageW, stageInnerH, 20);
+    drawContainImage(ctx, image, stageX, stageY, stageW, stageInnerH, 12, 0.5, {
+      grayscale: isOutOfStock,
+    });
   } else {
     drawProductPlaceholder(ctx, stageX, stageY, stageW, stageInnerH, palette);
   }
-
-  // Subtle horizontal divider separating white photo stage from details
-  ctx.save();
-  ctx.strokeStyle = palette.border;
-  ctx.lineWidth = 2;
-  ctx.beginPath();
-  ctx.moveTo(x + 36, stageY + stageInnerH);
-  ctx.lineTo(x + w - 36, stageY + stageInnerH);
-  ctx.stroke();
-  ctx.restore();
+  if (isOutOfStock) {
+    drawOutOfStockWatermark(ctx, stageX, stageY, stageW, stageInnerH, palette, 24);
+  }
 
   if (item.stockStatus === 'pre-order') {
     drawBadgePill(ctx, 'PRE-ORDER', stageX + 20, stageY + 38, {
@@ -1004,7 +1963,7 @@ function drawHeroProduct(ctx, rect, item, image, palette) {
       padX: 18,
       align: 'left',
     });
-  } else if (item.isFeatured) {
+  } else if (!isOutOfStock && item.isFeatured) {
     drawBadgePill(ctx, 'UNGGULAN', stageX + 20, stageY + 38, {
       bg: palette.primarySoft,
       color: palette.primary,
@@ -1023,20 +1982,15 @@ function drawHeroProduct(ctx, rect, item, image, palette) {
       stageX + stageW - 56,
       stageY + 56,
       52,
-      palette
+      palette,
+      { muted: isOutOfStock }
     );
   }
 
-  // Details zone
-  const infoY = stageY + stageInnerH + (isCompact ? 14 : 22);
-  const infoH = y + h - infoY - 16;
-  const centerX = x + w / 2;
-  let cursorY = infoY + 4;
+  // Details zone cohesively stacked right below the photo stage
+  let cursorY = stageY + stageInnerH + stageToInfoGap;
 
-  const metaParts = [item.categoryName, item.unit ? `Satuan ${item.unit}` : ''].filter(
-    Boolean
-  );
-  if (metaParts.length > 0) {
+  if (hasMeta) {
     drawBadgePill(ctx, metaParts.join(' · '), centerX, cursorY + 17, {
       bg: palette.surfaceMuted,
       color: palette.text2,
@@ -1046,59 +2000,43 @@ function drawHeroProduct(ctx, rect, item, image, palette) {
       padX: 20,
       maxWidth: w - 64,
     });
-    cursorY += isCompact ? 42 : 50;
+    cursorY += metaStep;
   }
 
-  const nameLayout = fitWrappedText(ctx, item.name, {
-    weight: 800,
-    startSize: infoH > 350 ? 50 : isCompact ? (hasLimit ? 38 : 40) : 44,
-    minSize: isCompact ? 26 : 28,
-    maxWidth: w - 72,
-    maxLines: 2,
-  });
   ctx.save();
   ctx.fillStyle = palette.text;
   ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
+  ctx.textBaseline = 'top';
   ctx.font = `800 ${nameLayout.fontSize}px ${FONT_STACK}`;
-  const lineH = Math.round(nameLayout.fontSize * 1.14);
   for (let i = 0; i < nameLayout.lines.length; i += 1) {
-    ctx.fillText(
-      nameLayout.lines[i],
-      centerX,
-      cursorY + nameLayout.fontSize * 0.52 + i * lineH
-    );
+    ctx.fillText(nameLayout.lines[i], centerX, cursorY + i * lineH);
   }
   ctx.restore();
 
-  cursorY += nameLayout.lines.length * lineH + (isCompact ? 12 : 20);
+  cursorY += nameBlockH + gapAfterName;
 
-  if (item.originalPrice > item.price) {
+  if (hasOrig) {
     const origText = formatRupiah(item.originalPrice);
     drawStrikethroughText(ctx, origText, centerX, cursorY + 12, {
       font: `700 ${isCompact ? 26 : 30}px ${FONT_STACK}`,
       color: palette.text3,
       align: 'center',
     });
-    cursorY += isCompact ? 32 : 40;
+    cursorY += origStep;
   }
 
   // Big primary price pill
-  const priceText = formatRupiah(item.price);
-  const unitLabel = item.unit ? ` / ${item.unit}` : '';
-  const priceSize = infoH > 350 ? 64 : isCompact ? (hasLimit ? 46 : 50) : 56;
   ctx.save();
   ctx.font = `800 ${priceSize}px ${FONT_STACK}`;
   const priceWidth = ctx.measureText(priceText).width;
   ctx.font = `700 26px ${FONT_STACK}`;
   const unitWidth = unitLabel ? ctx.measureText(unitLabel).width : 0;
   const pillW = Math.min(w - 64, priceWidth + unitWidth + 68);
-  const pillH = priceSize + (isCompact ? 22 : 30);
   const pillX = centerX - pillW / 2;
   const pillY = cursorY;
 
   fillRoundedRect(ctx, pillX, pillY, pillW, pillH, 20, {
-    fill: palette.primary,
+    fill: isOutOfStock ? palette.text3 : palette.primary,
   });
 
   ctx.fillStyle = palette.surface;
@@ -1118,32 +2056,11 @@ function drawHeroProduct(ctx, rect, item, image, palette) {
   }
   ctx.restore();
 
-  cursorY += pillH + 12;
+  cursorY += pillH + gapBeforeBadges;
 
-  if ((hasSavings || hasLimit) && cursorY + 34 <= y + h) {
-    const savingsText = hasSavings
-      ? `Hemat ${formatRupiah(item.savingsAmount)}`
-      : '';
+  if (badgesRowCount > 0 && cursorY + 34 <= y + h) {
     if (hasSavings && hasLimit) {
-      ctx.save();
-      const sW = measureBadgePill(ctx, savingsText, {
-        fontSize: 20,
-        minFontSize: 13,
-        weight: 800,
-        padX: 20,
-        maxWidth: w - 80,
-      }).pillWidth;
-      const lW = measureBadgePill(ctx, item.purchaseLimitLabel, {
-        fontSize: 20,
-        minFontSize: 13,
-        weight: 700,
-        padX: 20,
-        maxWidth: w - 80,
-      }).pillWidth;
-      ctx.restore();
-
-      const badgeGap = 14;
-      if (sW + badgeGap + lW <= w - 64) {
+      if (badgesRowCount === 1) {
         const startX = centerX - (sW + badgeGap + lW) / 2;
         drawBadgePill(ctx, savingsText, startX, cursorY + 18, {
           bg: palette.okSoft,
@@ -1183,7 +2100,7 @@ function drawHeroProduct(ctx, rect, item, image, palette) {
           padX: 20,
           maxWidth: w - 80,
         });
-        if (cursorY + 46 + 34 <= y + h) {
+        if (cursorY + 44 + 34 <= y + h) {
           drawPurchaseLimitPill(
             ctx,
             item.purchaseLimitLabel,
@@ -1232,9 +2149,184 @@ function drawHeroProduct(ctx, rect, item, image, palette) {
   }
 }
 
-function drawGridProductCard(ctx, rect, item, image, palette, styleId) {
+function measureVerticalGridCardText(ctx, rect, item) {
+  const { w, h } = rect;
+  const hasLimit = Boolean(item.purchaseLimitLabel);
+  const hasOrig = item.originalPrice > item.price;
+  const isDenseCard = h < 265;
+  const isTightCard = h < 340;
+  const isCompactCard = h < 380;
+  const pad = isDenseCard
+    ? hasLimit
+      ? 9
+      : 11
+    : isTightCard
+      ? hasLimit
+        ? 10
+        : 12
+      : 16;
+  const innerW = Math.max(80, w - pad * 2);
+  const availH = Math.max(90, h - pad * 2);
+  const imgPad = isDenseCard ? 4 : isTightCard ? 6 : 10;
+
+  const nameLayout = fitWrappedText(ctx, item.name, {
+    weight: 800,
+    startSize:
+      h > 440
+        ? hasLimit
+          ? 27
+          : 29
+        : h >= 340
+          ? hasLimit
+            ? 24
+            : 26
+          : h >= 265
+            ? hasLimit
+              ? 20
+              : 22
+            : hasLimit
+              ? 17
+              : 19,
+    minSize: isDenseCard ? 13 : isTightCard ? 15 : 18,
+    maxWidth: innerW,
+    maxLines: 2,
+  });
+  const lineH = Math.round(
+    nameLayout.fontSize *
+      (isDenseCard ? 1.08 : hasLimit && isTightCard ? 1.1 : 1.14)
+  );
+  const nameH = (nameLayout.lines.length - 1) * lineH + nameLayout.fontSize;
+
+  const limitPillH = hasLimit
+    ? isDenseCard
+      ? 18
+      : isTightCard
+        ? 22
+        : h > 420
+          ? 28
+          : 25
+    : 0;
+  const origFontSize = hasOrig
+    ? isDenseCard
+      ? 13
+      : isTightCard
+        ? 16
+        : isCompactCard
+          ? 18
+          : 20
+    : 0;
+
+  const priceText = formatRupiah(item.price);
+  const inlineUnit = Boolean(item.unit && isDenseCard);
+  const unitReserve = inlineUnit ? Math.min(48, innerW * 0.24) : 0;
+  const priceSize = fitTextSize(ctx, priceText, {
+    weight: 800,
+    startSize:
+      h > 440
+        ? hasLimit
+          ? 35
+          : 38
+        : h >= 340
+          ? 32
+          : h >= 265
+            ? hasLimit
+              ? 26
+              : 29
+            : hasLimit
+              ? 21
+              : 24,
+    minSize: isDenseCard ? 16 : isTightCard ? 18 : 22,
+    maxWidth: Math.max(70, innerW - unitReserve),
+  });
+  const separateUnitFont =
+    item.unit && !inlineUnit ? (isTightCard ? 16 : 19) : 0;
+
+  const gapNameToLimit = hasLimit
+    ? isDenseCard
+      ? 4
+      : isTightCard
+        ? 6
+        : 8
+    : 0;
+  const gapBeforeOrig = hasOrig
+    ? isDenseCard
+      ? 3
+      : isTightCard
+        ? 5
+        : 8
+    : 0;
+  const gapBeforePrice = isDenseCard
+    ? hasOrig
+      ? 2
+      : 5
+    : isTightCard
+      ? hasOrig
+        ? 3
+        : 8
+      : hasOrig
+        ? 4
+        : 10;
+  const gapPriceToUnit = separateUnitFont ? (isTightCard ? 3 : 4) : 0;
+
+  const textBaseH =
+    nameH + limitPillH + origFontSize + priceSize + separateUnitFont;
+  const textGapsH =
+    gapNameToLimit + gapBeforeOrig + gapBeforePrice + gapPriceToUnit;
+  const textStackH = textBaseH + textGapsH;
+  const photoToTextGap = isDenseCard ? 7 : isTightCard ? 10 : 12;
+
+  return {
+    hasLimit,
+    hasOrig,
+    isDenseCard,
+    isTightCard,
+    pad,
+    innerW,
+    availH,
+    imgPad,
+    nameLayout,
+    lineH,
+    nameH,
+    limitPillH,
+    origFontSize,
+    priceText,
+    inlineUnit,
+    priceSize,
+    separateUnitFont,
+    gapNameToLimit,
+    gapBeforeOrig,
+    gapBeforePrice,
+    gapPriceToUnit,
+    textStackH,
+    photoToTextGap,
+  };
+}
+
+function computeVerticalIdealPhotoStageH(image, innerW, imgPad, maxPhotoH) {
+  if (image && image.width && image.height) {
+    const availImgW = Math.max(16, innerW - imgPad * 2);
+    const availImgH = Math.max(16, maxPhotoH - imgPad * 2);
+    const scale = Math.min(availImgW / image.width, availImgH / image.height);
+    const drawnPhotoH = image.height * scale;
+    return Math.min(
+      maxPhotoH,
+      Math.max(40, Math.round(drawnPhotoH + imgPad * 2))
+    );
+  }
+  return Math.min(maxPhotoH, Math.round(innerW * 0.68));
+}
+
+function drawGridProductCard(
+  ctx,
+  rect,
+  item,
+  image,
+  palette,
+  styleId,
+  rowAlignment = null
+) {
   const { x, y, w, h, variant } = rect;
-  const isHorizontal = variant === 'horizontal' || w > h * 1.3;
+  const isHorizontal = variant === 'horizontal' || (!variant && w > h * 1.3);
 
   fillRoundedRect(ctx, x, y, w, h, 24, {
     fill: palette.surface,
@@ -1248,81 +2340,186 @@ function drawGridProductCard(ctx, rect, item, image, palette, styleId) {
   });
 
   if (isHorizontal) {
-    const imgBoxW = Math.round(w * 0.42);
-    const pad = 18;
+    const pad = h < 200 ? 14 : 18;
+    const availH = Math.max(60, h - pad * 2);
+    const isCompactHoriz = h < 310;
+    const isWideHeroHoriz = !isCompactHoriz && w > 700;
+    const isTallWideHoriz = isWideHeroHoriz && h >= 380;
+    const maxImgByW = Math.round(w * (isWideHeroHoriz ? 0.44 : 0.42));
+    const imgW = Math.min(maxImgByW, Math.round(availH * 1.04));
+    const imgH = availH;
     const imgX = x + pad;
     const imgY = y + pad;
-    const imgW = imgBoxW - pad;
-    const imgH = h - pad * 2;
 
     fillRoundedRect(ctx, imgX, imgY, imgW, imgH, 18, {
       fill: palette.surface,
     });
+    const isOutOfStock = item.stockStatus === 'habis';
     if (image) {
-      drawContainImage(ctx, image, imgX, imgY, imgW, imgH, 12);
+      drawContainImage(ctx, image, imgX, imgY, imgW, imgH, 10, 0.5, {
+        grayscale: isOutOfStock,
+      });
     } else {
       drawProductPlaceholder(ctx, imgX, imgY, imgW, imgH, palette);
     }
-
-    ctx.save();
-    ctx.strokeStyle = palette.border;
-    ctx.lineWidth = 1.5;
-    ctx.beginPath();
-    ctx.moveTo(imgX + imgW + 8, y + 20);
-    ctx.lineTo(imgX + imgW + 8, y + h - 20);
-    ctx.stroke();
-    ctx.restore();
+    if (isOutOfStock) {
+      drawOutOfStockWatermark(ctx, imgX, imgY, imgW, imgH, palette, 16);
+    }
 
     if (item.discountPercent > 0) {
+      const badgeRadius = Math.min(34, Math.max(24, Math.round(imgW * 0.16)));
       drawDiscountCircleBadge(
         ctx,
         item.discountPercent,
-        imgX + imgW - 34,
-        imgY + 34,
-        34,
-        palette
+        imgX + imgW - badgeRadius - 4,
+        imgY + badgeRadius + 4,
+        badgeRadius,
+        palette,
+        { muted: isOutOfStock }
       );
     }
 
-    const textX = imgX + imgW + 24;
-    const textW = x + w - textX - 24;
+    const textGap = isWideHeroHoriz ? 32 : 20;
+    const textX = imgX + imgW + textGap;
+    const textW = Math.max(100, x + w - textX - 24);
     const hasLimit = Boolean(item.purchaseLimitLabel);
-    const isCompactHoriz = h < 310;
-    let curY = y + (isCompactHoriz ? 18 : 30);
+    const hasOrig = item.originalPrice > item.price;
 
-    if (item.unit || item.categoryName) {
-      const tag = [item.categoryName, item.unit].filter(Boolean).join(' · ');
-      ctx.save();
-      ctx.font = `700 ${isCompactHoriz ? 17 : 20}px ${FONT_STACK}`;
-      ctx.fillStyle = palette.text3;
-      ctx.textAlign = 'left';
-      ctx.textBaseline = 'top';
-      ctx.fillText(tag, textX, curY, textW);
-      ctx.restore();
-      curY += isCompactHoriz ? 22 : 30;
-    }
+    const statusPrefix =
+      item.stockStatus === 'pre-order'
+        ? 'PRE-ORDER'
+        : item.stockStatus === 'habis'
+          ? 'HABIS'
+          : '';
+    const tagParts = [statusPrefix, item.categoryName].filter(Boolean);
+    const tagText = tagParts.join(' · ');
+    const tagFontSize = tagText
+      ? isCompactHoriz
+        ? 17
+        : isTallWideHoriz
+          ? 22
+          : 20
+      : 0;
 
     const nameLayout = fitWrappedText(ctx, item.name, {
       weight: 800,
-      startSize: isCompactHoriz ? (hasLimit ? 24 : 28) : 34,
+      startSize: isCompactHoriz
+        ? hasLimit
+          ? 24
+          : 28
+        : isTallWideHoriz
+          ? 46
+          : w > 700
+            ? 42
+            : 32,
       minSize: isCompactHoriz ? 18 : 22,
       maxWidth: textW,
       maxLines: 2,
     });
+    const lineH = Math.round(
+      nameLayout.fontSize * (isCompactHoriz ? 1.12 : 1.15)
+    );
+    const nameH = (nameLayout.lines.length - 1) * lineH + nameLayout.fontSize;
+    const limitH = hasLimit ? (isCompactHoriz ? 24 : isTallWideHoriz ? 34 : 30) : 0;
+    const origFontSize = hasOrig
+      ? isCompactHoriz
+        ? 20
+        : isTallWideHoriz
+          ? 28
+          : 24
+      : 0;
+
+    const priceStr = formatRupiah(item.price);
+    const priceSize = fitTextSize(ctx, priceStr, {
+      weight: 800,
+      startSize: isCompactHoriz ? 34 : isTallWideHoriz ? 58 : w > 700 ? 52 : 42,
+      minSize: isCompactHoriz ? 22 : 28,
+      maxWidth: textW,
+    });
+    const unitFontSize = item.unit
+      ? isCompactHoriz
+        ? 18
+        : isTallWideHoriz
+          ? 24
+          : 22
+      : 0;
+
+    let gapAfterTag = tagText ? (isCompactHoriz ? 6 : isTallWideHoriz ? 12 : 10) : 0;
+    let gapAfterName = hasLimit
+      ? isCompactHoriz
+        ? 8
+        : isTallWideHoriz
+          ? 14
+          : 12
+      : hasOrig
+        ? isCompactHoriz
+          ? 6
+          : 10
+        : isCompactHoriz
+          ? 10
+          : 14;
+    let gapAfterLimit = hasLimit
+      ? hasOrig
+        ? isCompactHoriz
+          ? 6
+          : 10
+        : isCompactHoriz
+          ? 8
+          : 14
+      : 0;
+    let gapAfterOrig = hasOrig ? (isCompactHoriz ? 4 : 6) : 0;
+    let gapBeforeUnit = unitFontSize ? (isCompactHoriz ? 4 : 7) : 0;
+
+    const contentH =
+      tagFontSize + nameH + limitH + origFontSize + priceSize + unitFontSize;
+    const gapsH =
+      gapAfterTag +
+      gapAfterName +
+      gapAfterLimit +
+      gapAfterOrig +
+      gapBeforeUnit;
+    if (contentH + gapsH > availH && gapsH > 0) {
+      const scale = Math.max(0, (availH - contentH) / gapsH);
+      gapAfterTag = Math.floor(gapAfterTag * scale);
+      gapAfterName = Math.floor(gapAfterName * scale);
+      gapAfterLimit = Math.floor(gapAfterLimit * scale);
+      gapAfterOrig = Math.floor(gapAfterOrig * scale);
+      gapBeforeUnit = Math.floor(gapBeforeUnit * scale);
+    }
+
+    const totalTextH =
+      contentH +
+      gapAfterTag +
+      gapAfterName +
+      gapAfterLimit +
+      gapAfterOrig +
+      gapBeforeUnit;
+    let curY = y + pad + Math.max(0, Math.round((availH - totalTextH) / 2));
+
+    if (tagText) {
+      ctx.save();
+      ctx.font = `700 ${tagFontSize}px ${FONT_STACK}`;
+      ctx.fillStyle =
+        item.stockStatus === 'pre-order' ? palette.warn : palette.text3;
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'top';
+      ctx.fillText(tagText, textX, curY, textW);
+      ctx.restore();
+      curY += tagFontSize + gapAfterTag;
+    }
+
     ctx.save();
     ctx.fillStyle = palette.text;
     ctx.textAlign = 'left';
     ctx.textBaseline = 'top';
     ctx.font = `800 ${nameLayout.fontSize}px ${FONT_STACK}`;
-    const lineH = Math.round(nameLayout.fontSize * (isCompactHoriz ? 1.13 : 1.16));
     for (let i = 0; i < nameLayout.lines.length; i += 1) {
       ctx.fillText(nameLayout.lines[i], textX, curY + i * lineH, textW);
     }
     ctx.restore();
-    curY += nameLayout.lines.length * lineH + (isCompactHoriz ? 8 : 14);
+    curY += nameH + gapAfterName;
 
     if (hasLimit) {
-      const limitH = isCompactHoriz ? 24 : 30;
       drawPurchaseLimitPill(
         ctx,
         item.purchaseLimitLabel,
@@ -1330,231 +2527,260 @@ function drawGridProductCard(ctx, rect, item, image, palette, styleId) {
         curY + limitH / 2,
         palette,
         {
-          fontSize: isCompactHoriz ? 13 : 15,
+          fontSize: isCompactHoriz ? 13 : isTallWideHoriz ? 17 : 15,
           minFontSize: 10,
           height: limitH,
-          padX: isCompactHoriz ? 10 : 14,
+          padX: isCompactHoriz ? 10 : 15,
           maxWidth: textW,
           align: 'left',
         }
       );
-      curY += limitH + (isCompactHoriz ? 8 : 12);
+      curY += limitH + gapAfterLimit;
     }
 
-    if (item.originalPrice > item.price) {
+    if (hasOrig) {
       drawStrikethroughText(
         ctx,
         formatRupiah(item.originalPrice),
         textX,
-        curY + (isCompactHoriz ? 10 : 12),
+        curY + origFontSize / 2,
         {
-          font: `700 ${isCompactHoriz ? 20 : 24}px ${FONT_STACK}`,
+          font: `700 ${origFontSize}px ${FONT_STACK}`,
           color: palette.text3,
           align: 'left',
         }
       );
-      curY += isCompactHoriz ? 25 : 32;
+      curY += origFontSize + gapAfterOrig;
     }
 
-    const priceSize = fitTextSize(ctx, formatRupiah(item.price), {
-      weight: 800,
-      startSize: isCompactHoriz ? 34 : 44,
-      minSize: isCompactHoriz ? 22 : 26,
-      maxWidth: textW,
-    });
     ctx.save();
-    ctx.fillStyle = palette.primary;
+    ctx.fillStyle = isOutOfStock ? palette.text3 : palette.primary;
     ctx.textAlign = 'left';
     ctx.textBaseline = 'top';
     ctx.font = `800 ${priceSize}px ${FONT_STACK}`;
-    ctx.fillText(formatRupiah(item.price), textX, curY, textW);
+    ctx.fillText(priceStr, textX, curY, textW);
     ctx.restore();
 
     if (item.unit) {
+      curY += priceSize + gapBeforeUnit;
       ctx.save();
       ctx.fillStyle = palette.text2;
       ctx.textAlign = 'left';
       ctx.textBaseline = 'top';
-      ctx.font = `600 ${isCompactHoriz ? 18 : 22}px ${FONT_STACK}`;
-      ctx.fillText(
-        `per ${item.unit}`,
-        textX,
-        curY + priceSize + (isCompactHoriz ? 5 : 8),
-        textW
-      );
+      ctx.font = `600 ${unitFontSize}px ${FONT_STACK}`;
+      ctx.fillText(`per ${item.unit}`, textX, curY, textW);
       ctx.restore();
     }
     return;
   }
 
-  // Vertical card
-  const hasLimit = Boolean(item.purchaseLimitLabel);
-  const isCompactCard = h < 360;
-  const isTightCard = h < 340;
-  const pad = isTightCard ? (hasLimit ? 10 : 12) : 16;
-  const imgRatio = hasLimit
-    ? isTightCard
-      ? 0.36
-      : isCompactCard
-        ? 0.4
-        : 0.47
-    : isTightCard
-      ? 0.42
-      : isCompactCard
-        ? 0.46
-        : 0.53;
-  const imgH = Math.round(h * imgRatio);
-  const imgX = x + pad;
-  const imgY = y + pad;
-  const imgW = w - pad * 2;
-  const imgInnerH = imgH - pad;
+  // Vertical card: measure text stack (shared per row when aligned) and fit uniform shelf-aligned photo zone
+  const metrics =
+    rowAlignment?.metrics || measureVerticalGridCardText(ctx, rect, item);
+  const {
+    hasLimit,
+    hasOrig,
+    isDenseCard,
+    isTightCard,
+    pad,
+    innerW,
+    availH,
+    imgPad,
+    nameLayout,
+    lineH,
+    nameH,
+    limitPillH,
+    origFontSize,
+    priceText,
+    inlineUnit,
+    priceSize,
+    separateUnitFont,
+    gapNameToLimit,
+    gapBeforeOrig,
+    gapBeforePrice,
+    gapPriceToUnit,
+    textStackH,
+    photoToTextGap,
+  } = metrics;
+  const centerX = x + w / 2;
 
-  fillRoundedRect(ctx, imgX, imgY, imgW, imgInnerH, isTightCard ? 14 : 18, {
-    fill: palette.surface,
-  });
+  const effectiveTextBudget = Math.max(
+    textStackH,
+    Number(rowAlignment?.rowTextBudget) || 0
+  );
+  const maxPhotoH = Math.max(48, availH - photoToTextGap - effectiveTextBudget);
+
+  const idealPhotoStageH = computeVerticalIdealPhotoStageH(
+    image,
+    innerW,
+    imgPad,
+    maxPhotoH
+  );
+  const photoStageH = Math.min(
+    maxPhotoH,
+    Math.max(idealPhotoStageH, Number(rowAlignment?.rowPhotoStageH) || 0)
+  );
+
+  const totalContentH = photoStageH + photoToTextGap + effectiveTextBudget;
+  const groupTopY =
+    y + pad + Math.max(0, Math.round((availH - totalContentH) / 2));
+  const imgX = x + pad;
+  const imgY = groupTopY;
+
+  fillRoundedRect(
+    ctx,
+    imgX,
+    imgY,
+    innerW,
+    photoStageH,
+    isTightCard ? 14 : 18,
+    { fill: palette.surface }
+  );
+  const isOutOfStock = item.stockStatus === 'habis';
   if (image) {
-    drawContainImage(ctx, image, imgX, imgY, imgW, imgInnerH, isTightCard ? 8 : 10);
+    drawContainImage(ctx, image, imgX, imgY, innerW, photoStageH, imgPad, 1, {
+      grayscale: isOutOfStock,
+    });
   } else {
-    drawProductPlaceholder(ctx, imgX, imgY, imgW, imgInnerH, palette);
+    drawProductPlaceholder(ctx, imgX, imgY, innerW, photoStageH, palette);
+  }
+  if (isOutOfStock) {
+    drawOutOfStockWatermark(ctx, imgX, imgY, innerW, photoStageH, palette, 14);
   }
 
-  ctx.save();
-  ctx.strokeStyle = palette.border;
-  ctx.lineWidth = 1.5;
-  ctx.beginPath();
-  ctx.moveTo(x + (isTightCard ? 16 : 20), imgY + imgInnerH);
-  ctx.lineTo(x + w - (isTightCard ? 16 : 20), imgY + imgInnerH);
-  ctx.stroke();
-  ctx.restore();
+  if (item.stockStatus === 'pre-order') {
+    drawBadgePill(ctx, 'PRE-ORDER', x + pad + 2, y + pad + (isDenseCard ? 11 : 14), {
+      bg: palette.warnSoft,
+      color: palette.warn,
+      border: palette.warn,
+      borderWidth: 1.5,
+      fontSize: isDenseCard ? 10 : 12,
+      minFontSize: 9,
+      height: isDenseCard ? 20 : 24,
+      padX: isDenseCard ? 8 : 10,
+      maxWidth: innerW * 0.65,
+      align: 'left',
+    });
+  }
 
   if (item.discountPercent > 0) {
-    const badgeRadius = w < 340 || isTightCard ? 26 : 32;
-    const badgeOffset = badgeRadius + 2;
+    const badgeRadius = isDenseCard
+      ? 22
+      : w < 340 || isTightCard
+        ? 26
+        : 32;
     drawDiscountCircleBadge(
       ctx,
       item.discountPercent,
-      imgX + imgW - badgeOffset,
-      imgY + badgeOffset,
+      x + w - pad - badgeRadius,
+      y + pad + badgeRadius,
       badgeRadius,
-      palette
+      palette,
+      { muted: isOutOfStock }
     );
   }
 
-  const infoW = w - (isTightCard ? 28 : 40);
-  const centerX = x + w / 2;
-  const curY = imgY + imgInnerH + (isTightCard ? (hasLimit ? 8 : 10) : 14);
+  let curY = groupTopY + photoStageH + photoToTextGap;
 
-  const nameLayout = fitWrappedText(ctx, item.name, {
-    weight: 800,
-    startSize:
-      h > 420
-        ? hasLimit
-          ? 28
-          : 30
-        : isTightCard
-          ? hasLimit
-            ? 19
-            : 21
-          : isCompactCard
-            ? hasLimit
-              ? 22
-              : 24
-            : hasLimit
-              ? 24
-              : 26,
-    minSize: isTightCard ? 15 : 18,
-    maxWidth: infoW,
-    maxLines: 2,
-  });
   ctx.save();
   ctx.fillStyle = palette.text;
   ctx.textAlign = 'center';
   ctx.textBaseline = 'top';
   ctx.font = `800 ${nameLayout.fontSize}px ${FONT_STACK}`;
-  const lineH = Math.round(nameLayout.fontSize * (hasLimit && isTightCard ? 1.1 : 1.14));
   for (let i = 0; i < nameLayout.lines.length; i += 1) {
-    ctx.fillText(nameLayout.lines[i], centerX, curY + i * lineH, infoW);
+    ctx.fillText(nameLayout.lines[i], centerX, curY + i * lineH, innerW);
   }
   ctx.restore();
+  curY += nameH;
 
-  const priceBlockBottom = y + h - (isTightCard ? (hasLimit ? 10 : 12) : 18);
-  const priceText = formatRupiah(item.price);
-  const priceSize = fitTextSize(ctx, priceText, {
-    weight: 800,
-    startSize:
-      h > 420
-        ? hasLimit
-          ? 36
-          : 38
-        : isTightCard
-          ? hasLimit
-            ? 26
-            : 28
-          : isCompactCard
-            ? 32
-            : 34,
-    minSize: isTightCard ? 18 : 22,
-    maxWidth: infoW,
-  });
-  const unitGap = item.unit ? (isTightCard ? (hasLimit ? 18 : 20) : 24) : 0;
-  const priceY = priceBlockBottom - priceSize - unitGap;
+  if (hasLimit) {
+    curY += gapNameToLimit;
+    drawPurchaseLimitPill(
+      ctx,
+      item.purchaseLimitLabel,
+      centerX,
+      curY + limitPillH / 2,
+      palette,
+      {
+        fontSize: isDenseCard ? 10 : isTightCard ? 12 : h > 420 ? 15 : 13,
+        minFontSize: 9,
+        height: limitPillH,
+        padX: isDenseCard ? 7 : isTightCard ? 10 : 14,
+        maxWidth: innerW,
+        align: 'center',
+      }
+    );
+    curY += limitPillH;
+  }
 
-  let priceBlockTop = priceY;
-  if (item.originalPrice > item.price) {
-    const origFontSize = isTightCard ? (hasLimit ? 15 : 16) : isCompactCard ? 18 : 20;
-    const origCenterY = priceY - (isTightCard ? 12 : 14);
+  if (hasOrig) {
+    curY += gapBeforeOrig;
     drawStrikethroughText(
       ctx,
       formatRupiah(item.originalPrice),
       centerX,
-      origCenterY,
+      curY + origFontSize / 2,
       {
         font: `700 ${origFontSize}px ${FONT_STACK}`,
         color: palette.text3,
         align: 'center',
       }
     );
-    priceBlockTop = origCenterY - origFontSize / 2 - 2;
+    curY += origFontSize;
   }
 
-  if (hasLimit) {
-    const nameBottom =
-      curY + (nameLayout.lines.length - 1) * lineH + nameLayout.fontSize;
-    const pillH = isTightCard ? 22 : h > 420 ? 30 : 25;
-    const pillCenterY = Math.min(
-      nameBottom + (isTightCard ? 6 : 10) + pillH / 2,
-      (nameBottom + priceBlockTop) / 2
-    );
-    drawPurchaseLimitPill(
-      ctx,
-      item.purchaseLimitLabel,
-      centerX,
-      pillCenterY,
-      palette,
-      {
-        fontSize: isTightCard ? 12 : h > 420 ? 15 : 13,
-        minFontSize: 10,
-        height: pillH,
-        padX: isTightCard ? 10 : 14,
-        maxWidth: infoW,
-        align: 'center',
-      }
-    );
-  }
+  curY += gapBeforePrice;
 
-  ctx.save();
-  ctx.fillStyle = palette.primary;
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'top';
-  ctx.font = `800 ${priceSize}px ${FONT_STACK}`;
-  ctx.fillText(priceText, centerX, priceY, infoW);
+  if (inlineUnit) {
+    const unitStr = ` / ${item.unit}`;
+    const unitSize = 13;
+    ctx.save();
+    ctx.font = `800 ${priceSize}px ${FONT_STACK}`;
+    const pW = ctx.measureText(priceText).width;
+    ctx.font = `600 ${unitSize}px ${FONT_STACK}`;
+    const uW = ctx.measureText(unitStr).width;
+    if (pW + uW + 2 <= innerW) {
+      const startX = centerX - (pW + uW) / 2;
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'top';
+      ctx.fillStyle = isOutOfStock ? palette.text3 : palette.primary;
+      ctx.font = `800 ${priceSize}px ${FONT_STACK}`;
+      ctx.fillText(priceText, startX, curY);
+      ctx.fillStyle = palette.text2;
+      ctx.font = `600 ${unitSize}px ${FONT_STACK}`;
+      ctx.fillText(
+        unitStr,
+        startX + pW,
+        curY + Math.max(1, priceSize - unitSize - 2)
+      );
+    } else {
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'top';
+      ctx.fillStyle = isOutOfStock ? palette.text3 : palette.primary;
+      ctx.font = `800 ${priceSize}px ${FONT_STACK}`;
+      ctx.fillText(priceText, centerX, curY, innerW);
+    }
+    ctx.restore();
+  } else {
+    ctx.save();
+    ctx.fillStyle = isOutOfStock ? palette.text3 : palette.primary;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'top';
+    ctx.font = `800 ${priceSize}px ${FONT_STACK}`;
+    ctx.fillText(priceText, centerX, curY, innerW);
 
-  if (item.unit) {
-    ctx.fillStyle = palette.text2;
-    ctx.font = `600 ${isTightCard ? 16 : 19}px ${FONT_STACK}`;
-    ctx.fillText(`per ${item.unit}`, centerX, priceY + priceSize + 4, infoW);
+    if (separateUnitFont > 0) {
+      ctx.fillStyle = palette.text2;
+      ctx.font = `600 ${separateUnitFont}px ${FONT_STACK}`;
+      ctx.fillText(
+        `per ${item.unit}`,
+        centerX,
+        curY + priceSize + gapPriceToUnit,
+        innerW
+      );
+    }
+    ctx.restore();
   }
-  ctx.restore();
 }
 
 function drawBrochureProductCard(ctx, rect, item, image, palette, styleId) {
@@ -1583,17 +2809,29 @@ function drawBrochureProductCard(ctx, rect, item, image, palette, styleId) {
       ? hasLimit
         ? 10
         : 12
-      : 16;
-  const maxThumbByW = Math.round(w * (isWide ? 0.22 : 0.32));
+      : h >= 220
+        ? 20
+        : 16;
+  const thumbRatio = isWide
+    ? h >= 320
+      ? 0.28
+      : h >= 245
+        ? 0.25
+        : 0.22
+    : h >= 245
+      ? 0.37
+      : h >= 195
+        ? 0.35
+        : 0.32;
+  const maxThumbByW = Math.round(w * thumbRatio);
   const thumbSize = Math.max(48, Math.min(maxThumbByW, Math.round(h - pad * 2)));
   const imgX = x + pad;
   const imgY = y + (h - thumbSize) / 2;
 
   fillRoundedRect(ctx, imgX, imgY, thumbSize, thumbSize, isUltraCompact ? 12 : 14, {
     fill: palette.surface,
-    stroke: palette.border,
-    lineWidth: 1,
   });
+  const isOutOfStock = item.stockStatus === 'habis';
   if (image) {
     drawContainImage(
       ctx,
@@ -1602,97 +2840,30 @@ function drawBrochureProductCard(ctx, rect, item, image, palette, styleId) {
       imgY,
       thumbSize,
       thumbSize,
-      isUltraCompact ? 4 : 8
+      isUltraCompact ? 2 : 4,
+      0.5,
+      { grayscale: isOutOfStock }
     );
   } else {
     drawProductPlaceholder(ctx, imgX, imgY, thumbSize, thumbSize, palette);
   }
+  if (isOutOfStock) {
+    drawOutOfStockWatermark(
+      ctx,
+      imgX,
+      imgY,
+      thumbSize,
+      thumbSize,
+      palette,
+      isUltraCompact ? 10 : 12
+    );
+  }
 
-  const dividerX = imgX + thumbSize + (isUltraCompact ? 8 : 12);
-  ctx.save();
-  ctx.strokeStyle = palette.border;
-  ctx.lineWidth = 1.5;
-  ctx.beginPath();
-  ctx.moveTo(dividerX, y + pad);
-  ctx.lineTo(dividerX, y + h - pad);
-  ctx.stroke();
-  ctx.restore();
-
-  const textX = dividerX + (isUltraCompact ? 10 : 14);
+  const textX = imgX + thumbSize + (isUltraCompact ? 16 : 24);
   const textRight = x + w - (isUltraCompact ? 12 : 16);
   const textW = Math.max(80, textRight - textX);
-  let topY = y + pad;
-
-  const showMetaLine =
-    !isUltraCompact && (hasLimit ? h >= 175 : h >= 165 || (isWide && h >= 145));
-  if (showMetaLine) {
-    const metaLabel =
-      item.stockStatus === 'pre-order'
-        ? 'PRE-ORDER'
-        : [item.categoryName, item.unit ? `per ${item.unit}` : '']
-            .filter(Boolean)
-            .join(' · ');
-    if (metaLabel) {
-      ctx.save();
-      ctx.font = `700 ${h >= 180 ? 18 : 16}px ${FONT_STACK}`;
-      ctx.fillStyle = item.stockStatus === 'pre-order' ? palette.warn : palette.text3;
-      ctx.textAlign = 'left';
-      ctx.textBaseline = 'top';
-      ctx.fillText(metaLabel, textX, topY, textW);
-      ctx.restore();
-      topY += h >= 180 ? 24 : 21;
-    }
-  }
-
-  let nameLayout = fitWrappedText(ctx, item.name, {
-    weight: 800,
-    startSize: isUltraCompact
-      ? hasLimit
-        ? 17
-        : 19
-      : h >= 180
-        ? hasLimit
-          ? 23
-          : 26
-        : h >= 145
-          ? hasLimit
-            ? 20
-            : 23
-          : hasLimit
-            ? 17
-            : 21,
-    minSize: isUltraCompact ? (hasLimit ? 13 : 15) : hasLimit ? 14 : 17,
-    maxWidth: textW,
-    maxLines: 2,
-  });
-  if (
-    isUltraCompact &&
-    hasLimit &&
-    nameLayout.lines.length >= 2 &&
-    nameLayout.fontSize > 14 &&
-    h < 105
-  ) {
-    nameLayout = fitWrappedText(ctx, item.name, {
-      weight: 800,
-      startSize: 14,
-      minSize: 13,
-      maxWidth: textW,
-      maxLines: 2,
-    });
-  }
-
-  ctx.save();
-  ctx.fillStyle = palette.text;
-  ctx.textAlign = 'left';
-  ctx.textBaseline = 'top';
-  ctx.font = `800 ${nameLayout.fontSize}px ${FONT_STACK}`;
-  const lineH = Math.round(nameLayout.fontSize * (hasLimit ? 1.08 : 1.12));
-  for (let i = 0; i < nameLayout.lines.length; i += 1) {
-    ctx.fillText(nameLayout.lines[i], textX, topY + i * lineH, textW);
-  }
-  ctx.restore();
-  const nameBottom =
-    topY + (nameLayout.lines.length - 1) * lineH + nameLayout.fontSize;
+  const availTopY = y + pad;
+  const availH = Math.max(40, h - pad * 2);
 
   const priceText = formatRupiah(item.price);
   const unitText = item.unit ? ` / ${item.unit}` : '';
@@ -1700,28 +2871,44 @@ function drawBrochureProductCard(ctx, rect, item, image, palette, styleId) {
   const origText = item.originalPrice > item.price ? formatRupiah(item.originalPrice) : '';
 
   if (isUltraCompact) {
-    const rowBottomY = y + h - pad;
+    let nameLayout = fitWrappedText(ctx, item.name, {
+      weight: 800,
+      startSize: hasLimit ? 17 : 19,
+      minSize: hasLimit ? 13 : 15,
+      maxWidth: textW,
+      maxLines: 2,
+    });
+    if (
+      hasLimit &&
+      nameLayout.lines.length >= 2 &&
+      nameLayout.fontSize > 14 &&
+      h < 105
+    ) {
+      nameLayout = fitWrappedText(ctx, item.name, {
+        weight: 800,
+        startSize: 14,
+        minSize: 13,
+        maxWidth: textW,
+        maxLines: 2,
+      });
+    }
+
+    const lineH = Math.round(nameLayout.fontSize * (hasLimit ? 1.08 : 1.12));
+    const nameH = (nameLayout.lines.length - 1) * lineH + nameLayout.fontSize;
+    const limitPillH = hasLimit ? 18 : 0;
     const pillH = 22;
+    const pillLabel = `-${item.discountPercent}%`;
     let pillW = 0;
     if (hasDiscount) {
-      const pillRes = drawBadgePill(
-        ctx,
-        `-${item.discountPercent}%`,
-        textRight,
-        rowBottomY - pillH / 2,
-        {
-          bg: palette.primarySoft,
-          color: palette.primary,
-          border: palette.primaryTint,
-          fontSize: 13,
-          weight: 800,
-          padX: 9,
-          height: pillH,
-          maxWidth: 96,
-          align: 'right',
-        }
-      );
-      pillW = pillRes.width;
+      ctx.save();
+      pillW = measureBadgePill(ctx, pillLabel, {
+        fontSize: 13,
+        minFontSize: 10,
+        weight: 800,
+        padX: 9,
+        maxWidth: 96,
+      }).pillWidth;
+      ctx.restore();
     }
 
     const availPriceRowW = Math.max(60, textW - (pillW > 0 ? pillW + 8 : 0));
@@ -1731,20 +2918,39 @@ function drawBrochureProductCard(ctx, rect, item, image, palette, styleId) {
       minSize: hasLimit ? 16 : 18,
       maxWidth: availPriceRowW,
     });
-    const priceCenterY = rowBottomY - priceSize / 2 - 1;
-    const priceTop = priceCenterY - priceSize / 2;
+    const priceRowH = Math.max(priceSize, hasDiscount ? pillH : 0);
+
+    let gapNameToLimit = hasLimit ? 3 : 0;
+    let gapBeforePrice = hasLimit ? 3 : 7;
+    const contentH = nameH + limitPillH + priceRowH;
+    const gapsH = gapNameToLimit + gapBeforePrice;
+    if (contentH + gapsH > availH && gapsH > 0) {
+      const scale = Math.max(0, (availH - contentH) / gapsH);
+      gapNameToLimit = Math.floor(gapNameToLimit * scale);
+      gapBeforePrice = Math.floor(gapBeforePrice * scale);
+    }
+
+    const totalH = contentH + gapNameToLimit + gapBeforePrice;
+    let curY = availTopY + Math.max(0, Math.floor((availH - totalH) / 2));
+
+    ctx.save();
+    ctx.fillStyle = palette.text;
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'top';
+    ctx.font = `800 ${nameLayout.fontSize}px ${FONT_STACK}`;
+    for (let i = 0; i < nameLayout.lines.length; i += 1) {
+      ctx.fillText(nameLayout.lines[i], textX, curY + i * lineH, textW);
+    }
+    ctx.restore();
+    curY += nameH;
 
     if (hasLimit) {
-      const limitPillH = 18;
-      const limitCenterY = Math.min(
-        nameBottom + 3 + limitPillH / 2,
-        (nameBottom + priceTop) / 2
-      );
+      curY += gapNameToLimit;
       drawPurchaseLimitPill(
         ctx,
         item.purchaseLimitLabel,
         textX,
-        limitCenterY,
+        curY + limitPillH / 2,
         palette,
         {
           fontSize: 11,
@@ -1755,11 +2961,29 @@ function drawBrochureProductCard(ctx, rect, item, image, palette, styleId) {
           align: 'left',
         }
       );
+      curY += limitPillH;
+    }
+
+    curY += gapBeforePrice;
+    const priceCenterY = curY + priceRowH / 2;
+
+    if (hasDiscount) {
+      drawBadgePill(ctx, pillLabel, textRight, priceCenterY, {
+        bg: isOutOfStock ? palette.surfaceMuted : palette.primarySoft,
+        color: isOutOfStock ? palette.text2 : palette.primary,
+        border: isOutOfStock ? palette.border : palette.primaryTint,
+        fontSize: 13,
+        weight: 800,
+        padX: 9,
+        height: pillH,
+        maxWidth: 96,
+        align: 'right',
+      });
     }
 
     ctx.save();
     ctx.font = `800 ${priceSize}px ${FONT_STACK}`;
-    ctx.fillStyle = palette.primary;
+    ctx.fillStyle = isOutOfStock ? palette.text3 : palette.primary;
     ctx.textAlign = 'left';
     ctx.textBaseline = 'middle';
     ctx.fillText(priceText, textX, priceCenterY, availPriceRowW);
@@ -1790,77 +3014,278 @@ function drawBrochureProductCard(ctx, rect, item, image, palette, styleId) {
     return;
   }
 
-  // Spacious brochure row (h >= 120)
-  const bottomY = y + h - pad;
-  const priceSize = fitTextSize(ctx, priceText, {
-    weight: 800,
-    startSize: h >= 180 ? (hasLimit ? 31 : 34) : h >= 145 ? (hasLimit ? 26 : 29) : hasLimit ? 22 : 25,
-    minSize: hasLimit ? 18 : 20,
-    maxWidth: textW * 0.72,
-  });
-  const priceTopY = bottomY - priceSize;
+  // Spacious brochure row (h >= 120): stack metadata, title, limit, and price cohesively
+  // and center the text stack vertically so tall cards (5-7 items / story) do not leave gaps.
+  const metaLabel =
+    item.stockStatus === 'pre-order'
+      ? 'PRE-ORDER'
+      : item.stockStatus === 'habis'
+        ? 'HABIS'
+        : item.categoryName;
+  let showMetaLine =
+    Boolean(metaLabel) &&
+    (isWide ? h >= 150 : hasLimit ? h >= 200 : h >= 175);
+  const metaFontSize = h >= 245 ? 20 : h >= 180 ? 18 : 16;
 
+  const nameStartSize =
+    h >= 320 && isWide
+      ? hasLimit
+        ? 38
+        : 42
+      : h >= 245
+        ? isWide
+          ? hasLimit
+            ? 34
+            : 38
+          : hasLimit
+            ? 28
+            : 30
+        : h >= 200
+          ? isWide
+            ? hasLimit
+              ? 28
+              : 32
+            : hasLimit
+              ? 24
+              : 27
+          : h >= 180
+            ? hasLimit
+              ? 23
+              : 26
+            : h >= 145
+              ? hasLimit
+                ? 20
+                : 23
+              : hasLimit
+                ? 17
+                : 21;
+  const nameMinSize =
+    h >= 245
+      ? isWide
+        ? hasLimit
+          ? 24
+          : 26
+        : hasLimit
+          ? 19
+          : 21
+      : h >= 200
+        ? isWide
+          ? hasLimit
+            ? 20
+            : 22
+          : hasLimit
+            ? 17
+            : 19
+        : hasLimit
+          ? 14
+          : 17;
+
+  const nameLayout = fitWrappedText(ctx, item.name, {
+    weight: 800,
+    startSize: nameStartSize,
+    minSize: nameMinSize,
+    maxWidth: textW,
+    maxLines: 2,
+  });
+  const lineH = Math.round(
+    nameLayout.fontSize * (hasLimit && h < 175 ? 1.08 : 1.14)
+  );
+  const nameH = (nameLayout.lines.length - 1) * lineH + nameLayout.fontSize;
+
+  const limitPillH = hasLimit ? (h >= 245 ? 28 : h >= 170 ? 24 : 19) : 0;
+  const origFontSize = origText
+    ? h >= 245
+      ? 21
+      : h >= 170
+        ? 18
+        : hasLimit
+          ? 14
+          : 16
+    : 0;
+
+  const pillH = h >= 245 ? 34 : h >= 165 ? 30 : 26;
+  const pillFontSize = h >= 245 ? 17 : h >= 165 ? 16 : 14;
+  const pillLabel = isWide
+    ? `HEMAT ${item.discountPercent}%`
+    : `-${item.discountPercent}%`;
   let pillW = 0;
   if (hasDiscount) {
-    const pillH = h >= 165 ? 30 : 26;
-    const pillRes = drawBadgePill(
-      ctx,
-      isWide ? `HEMAT ${item.discountPercent}%` : `-${item.discountPercent}%`,
-      textRight,
-      bottomY - priceSize / 2,
-      {
-        bg: palette.primarySoft,
-        color: palette.primary,
-        border: palette.primaryTint,
-        fontSize: h >= 165 ? 16 : 14,
-        weight: 800,
-        padX: 12,
-        height: pillH,
-        maxWidth: 150,
-        align: 'right',
-      }
-    );
-    pillW = pillRes.width;
+    ctx.save();
+    pillW = measureBadgePill(ctx, pillLabel, {
+      fontSize: pillFontSize,
+      minFontSize: 11,
+      weight: 800,
+      padX: 12,
+      maxWidth: 150,
+    }).pillWidth;
+    ctx.restore();
   }
 
-  let priceBlockTop = priceTopY;
-  if (origText) {
-    const origFontSize = h >= 170 ? 18 : hasLimit ? 14 : 16;
-    const origCenterY = priceTopY - (h >= 170 ? 12 : hasLimit ? 10 : 12);
-    drawStrikethroughText(ctx, origText, textX, origCenterY, {
-      font: `700 ${origFontSize}px ${FONT_STACK}`,
-      color: palette.text3,
-      align: 'left',
-    });
-    priceBlockTop = origCenterY - origFontSize / 2 - 2;
+  const availPriceW = Math.max(80, textW - (pillW > 0 ? pillW + 10 : 0));
+  const unitReserve = unitText ? Math.min(54, availPriceW * 0.24) : 0;
+  const priceMaxFitW = Math.max(70, availPriceW - unitReserve);
+  const priceStartSize =
+    h >= 320 && isWide
+      ? hasLimit
+        ? 44
+        : 48
+      : h >= 245
+        ? isWide
+          ? hasLimit
+            ? 40
+            : 44
+          : hasLimit
+            ? 34
+            : 38
+        : h >= 200
+          ? isWide
+            ? hasLimit
+              ? 34
+              : 38
+            : hasLimit
+              ? 31
+              : 34
+          : h >= 180
+            ? hasLimit
+              ? 31
+              : 34
+            : h >= 145
+              ? hasLimit
+                ? 26
+                : 29
+              : hasLimit
+                ? 22
+                : 25;
+  const priceMinSize = h >= 245 ? (hasLimit ? 24 : 26) : hasLimit ? 18 : 20;
+  const priceSize = fitTextSize(ctx, priceText, {
+    weight: 800,
+    startSize: priceStartSize,
+    minSize: priceMinSize,
+    maxWidth: priceMaxFitW,
+  });
+  const priceRowH = Math.max(priceSize, hasDiscount ? pillH : 0);
+
+  const baseContentH = nameH + limitPillH + origFontSize + priceRowH;
+  const gapCountWithMeta = 2 + (hasLimit ? 1 : 0) + (origText ? 1 : 0);
+  if (
+    showMetaLine &&
+    baseContentH + metaFontSize + gapCountWithMeta * 3 > availH
+  ) {
+    showMetaLine = false;
   }
+
+  let gapAfterMeta = showMetaLine ? (h >= 245 ? 8 : 5) : 0;
+  let gapBeforeLimit = hasLimit ? (h >= 245 ? 10 : h >= 170 ? 7 : 4) : 0;
+  let gapBeforeOrig = origText
+    ? h >= 245
+      ? 14
+      : h >= 170
+        ? 10
+        : hasLimit
+          ? 5
+          : 7
+    : 0;
+  let gapBeforePrice = origText
+    ? h >= 245
+      ? 6
+      : h >= 170
+        ? 4
+        : 3
+    : h >= 245
+      ? 16
+      : h >= 200
+        ? 12
+        : h >= 170
+          ? 9
+          : 6;
+
+  const contentH = baseContentH + (showMetaLine ? metaFontSize : 0);
+  const gapsH = gapAfterMeta + gapBeforeLimit + gapBeforeOrig + gapBeforePrice;
+  if (contentH + gapsH > availH && gapsH > 0) {
+    const scale = Math.max(0, (availH - contentH) / gapsH);
+    gapAfterMeta = Math.floor(gapAfterMeta * scale);
+    gapBeforeLimit = Math.floor(gapBeforeLimit * scale);
+    gapBeforeOrig = Math.floor(gapBeforeOrig * scale);
+    gapBeforePrice = Math.floor(gapBeforePrice * scale);
+  }
+
+  const totalH =
+    contentH + gapAfterMeta + gapBeforeLimit + gapBeforeOrig + gapBeforePrice;
+  let curY = availTopY + Math.max(0, Math.round((availH - totalH) / 2));
+
+  if (showMetaLine) {
+    ctx.save();
+    ctx.font = `700 ${metaFontSize}px ${FONT_STACK}`;
+    ctx.fillStyle =
+      item.stockStatus === 'pre-order' ? palette.warn : palette.text3;
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'top';
+    ctx.fillText(metaLabel, textX, curY, textW);
+    ctx.restore();
+    curY += metaFontSize + gapAfterMeta;
+  }
+
+  ctx.save();
+  ctx.fillStyle = palette.text;
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'top';
+  ctx.font = `800 ${nameLayout.fontSize}px ${FONT_STACK}`;
+  for (let i = 0; i < nameLayout.lines.length; i += 1) {
+    ctx.fillText(nameLayout.lines[i], textX, curY + i * lineH, textW);
+  }
+  ctx.restore();
+  curY += nameH;
 
   if (hasLimit) {
-    const limitPillH = h >= 170 ? 24 : 19;
-    const limitCenterY = Math.min(
-      nameBottom + (h >= 170 ? 6 : 3) + limitPillH / 2,
-      (nameBottom + priceBlockTop) / 2
-    );
+    curY += gapBeforeLimit;
     drawPurchaseLimitPill(
       ctx,
       item.purchaseLimitLabel,
       textX,
-      limitCenterY,
+      curY + limitPillH / 2,
       palette,
       {
-        fontSize: h >= 170 ? 13 : 11,
+        fontSize: h >= 245 ? 15 : h >= 170 ? 13 : 11,
         minFontSize: 9,
         height: limitPillH,
-        padX: h >= 170 ? 10 : 8,
+        padX: h >= 245 ? 12 : h >= 170 ? 10 : 8,
         maxWidth: textW,
         align: 'left',
       }
     );
+    curY += limitPillH;
   }
 
-  const availPriceW = Math.max(80, textW - (pillW > 0 ? pillW + 10 : 0));
+  if (origText) {
+    curY += gapBeforeOrig;
+    drawStrikethroughText(ctx, origText, textX, curY + origFontSize / 2, {
+      font: `700 ${origFontSize}px ${FONT_STACK}`,
+      color: palette.text3,
+      align: 'left',
+    });
+    curY += origFontSize;
+  }
+
+  curY += gapBeforePrice;
+  const priceRowCenterY = curY + priceRowH / 2;
+  const priceTopY = priceRowCenterY - priceSize / 2;
+
+  if (hasDiscount) {
+    drawBadgePill(ctx, pillLabel, textRight, priceRowCenterY, {
+      bg: isOutOfStock ? palette.surfaceMuted : palette.primarySoft,
+      color: isOutOfStock ? palette.text2 : palette.primary,
+      border: isOutOfStock ? palette.border : palette.primaryTint,
+      fontSize: pillFontSize,
+      weight: 800,
+      padX: 12,
+      height: pillH,
+      maxWidth: 150,
+      align: 'right',
+    });
+  }
+
   ctx.save();
-  ctx.fillStyle = palette.primary;
+  ctx.fillStyle = isOutOfStock ? palette.text3 : palette.primary;
   ctx.textAlign = 'left';
   ctx.textBaseline = 'top';
   ctx.font = `800 ${priceSize}px ${FONT_STACK}`;
@@ -1868,7 +3293,7 @@ function drawBrochureProductCard(ctx, rect, item, image, palette, styleId) {
   const drawnPriceW = Math.min(ctx.measureText(priceText).width, availPriceW);
 
   if (unitText) {
-    const unitFontSize = h >= 170 ? 18 : 15;
+    const unitFontSize = h >= 245 ? 20 : h >= 170 ? 18 : 15;
     ctx.font = `600 ${unitFontSize}px ${FONT_STACK}`;
     const unitW = ctx.measureText(unitText).width;
     if (drawnPriceW + 4 + unitW <= availPriceW) {
@@ -1891,13 +3316,18 @@ function drawPosterProductBody(
   { formatId, styleId, layoutMode, palette, singleBoxRadius = 0, singleBoxBorder = null }
 ) {
   if (products.length <= 1) {
+    const heroRect =
+      products.length === 1
+        ? computeProductCardRects(bodyRect, 1, formatId, layoutMode)[0] ||
+          bodyRect
+        : bodyRect;
     if (singleBoxRadius > 0) {
       fillRoundedRect(
         ctx,
-        bodyRect.x,
-        bodyRect.y,
-        bodyRect.w,
-        bodyRect.h,
+        heroRect.x,
+        heroRect.y,
+        heroRect.w,
+        heroRect.h,
         singleBoxRadius,
         {
           fill: palette.surface,
@@ -1907,7 +3337,7 @@ function drawPosterProductBody(
       );
     }
     if (products.length === 1) {
-      drawHeroProduct(ctx, bodyRect, products[0], productImages[0] || null, palette);
+      drawHeroProduct(ctx, heroRect, products[0], productImages[0] || null, palette);
     }
     return;
   }
@@ -1918,6 +3348,56 @@ function drawPosterProductBody(
     formatId,
     layoutMode
   );
+
+  // Synchronize vertical grid cards within the same row so product photo zones & titles align horizontally
+  const rowAlignmentByIndex = new Map();
+  const verticalRowMap = new Map();
+  for (let i = 0; i < rects.length; i += 1) {
+    const cardRect = rects[i];
+    const isBrochure =
+      cardRect.variant === 'brochure' || cardRect.variant === 'brochure-wide';
+    const isHorizontal =
+      cardRect.variant === 'horizontal' ||
+      (!cardRect.variant && cardRect.w > cardRect.h * 1.3);
+    if (isBrochure || isHorizontal) continue;
+
+    const rowKey = `${Math.round(cardRect.y)}:${Math.round(cardRect.h)}`;
+    if (!verticalRowMap.has(rowKey)) {
+      verticalRowMap.set(rowKey, []);
+    }
+    verticalRowMap.get(rowKey).push(i);
+  }
+
+  for (const rowIndices of verticalRowMap.values()) {
+    const metricsList = rowIndices.map((idx) =>
+      measureVerticalGridCardText(ctx, rects[idx], products[idx])
+    );
+    const rowTextBudget = Math.max(...metricsList.map((m) => m.textStackH));
+    const rowPhotoStageH = Math.max(
+      ...rowIndices.map((idx, pos) => {
+        const m = metricsList[pos];
+        const maxPhotoH = Math.max(
+          48,
+          m.availH - m.photoToTextGap - rowTextBudget
+        );
+        return computeVerticalIdealPhotoStageH(
+          productImages[idx] || null,
+          m.innerW,
+          m.imgPad,
+          maxPhotoH
+        );
+      })
+    );
+
+    for (let pos = 0; pos < rowIndices.length; pos += 1) {
+      rowAlignmentByIndex.set(rowIndices[pos], {
+        metrics: metricsList[pos],
+        rowTextBudget,
+        rowPhotoStageH,
+      });
+    }
+  }
+
   for (let i = 0; i < rects.length; i += 1) {
     const cardRect = rects[i];
     if (
@@ -1939,9 +3419,150 @@ function drawPosterProductBody(
         products[i],
         productImages[i] || null,
         palette,
-        styleId
+        styleId,
+        rowAlignmentByIndex.get(i) || null
       );
     }
+  }
+}
+
+function resolvePromoCooperativeName(village) {
+  return (
+    String(village?.business_name ?? '').trim() ||
+    (formatCooperativeLogoLabel(village)
+      ? `KDKMP ${formatCooperativeLogoLabel(village)}`
+      : 'KDKMP Gresik')
+  );
+}
+
+function resolvePromoScheduleLabel(village) {
+  const rawOpen = String(village?.opening_hour ?? '07:00').trim() || '07:00';
+  const rawClose = String(village?.closing_hour ?? '20:00').trim() || '20:00';
+  const openStr = formatTime(rawOpen);
+  const closeStr = formatTime(rawClose);
+  const safeOpen = openStr && openStr !== '-' ? openStr : '07.00';
+  const safeClose = closeStr && closeStr !== '-' ? closeStr : '20.00';
+  return `Jam Buka: ${safeOpen}–${safeClose} WIB`;
+}
+
+function drawHeaderBar(
+  ctx,
+  headerRect,
+  {
+    village,
+    headline,
+    headlineFontId = 'standard',
+    subtitle,
+    darkMode,
+    palette,
+    padX = 0,
+  }
+) {
+  const { x, y, w, h } = headerRect;
+  const centerX = x + w / 2;
+  const availW = Math.max(240, w - padX * 2);
+
+  const coopName = resolvePromoCooperativeName(village);
+  const cleanHeadline = String(headline ?? '').trim() || 'PROMO SPESIAL';
+  const cleanSubtitle = String(subtitle ?? '').trim();
+
+  const textPrimary = darkMode ? palette.surface : palette.text;
+  const headlineColor = darkMode ? palette.surface : palette.primary;
+
+  // Row 1 (identity): enlarged centered KDKMP cooperative name (without subdistrict/regency suffix)
+  const coopMaxW = Math.max(200, availW - 16);
+  const coopLayout = fitWrappedText(ctx, coopName, {
+    weight: 800,
+    startSize: h >= 156 ? 32 : 28,
+    minSize: 18,
+    maxWidth: coopMaxW,
+    maxLines: 2,
+  });
+  const coopLineH = Math.round(coopLayout.fontSize * 1.14);
+  const coopBlockH =
+    (coopLayout.lines.length - 1) * coopLineH + coopLayout.fontSize;
+
+  // Row 2 (focal point): larger centered promo/catalog headline + optional subtitle pill
+  const subtitleMaxW = Math.max(200, availW - 24);
+  const pillH = cleanSubtitle ? (h >= 156 ? 40 : h >= 138 ? 36 : 32) : 0;
+  const pillFont = h >= 156 ? 21 : h >= 138 ? 19 : 17;
+
+  const gapCoopToHeadline = cleanSubtitle
+    ? h >= 156
+      ? 12
+      : 9
+    : h >= 156
+      ? 16
+      : 12;
+  const gapHeadlineToPill = cleanSubtitle ? (h >= 156 ? 12 : 8) : 0;
+  const maxHeadlineBudget = Math.max(
+    26,
+    h - 10 - coopBlockH - gapCoopToHeadline - gapHeadlineToPill - pillH
+  );
+
+  const headlineFont = getPromoHeadlineFontSpec(headlineFontId);
+  const headlineMaxW = Math.max(220, availW - 16);
+  const baseHeadlineStart = cleanSubtitle
+    ? h >= 156
+      ? 56
+      : 48
+    : h >= 156
+      ? 72
+      : 64;
+  const scaledHeadlineStart = Math.round(
+    baseHeadlineStart * headlineFont.scaleFactor
+  );
+  const headlineStart = Math.min(maxHeadlineBudget, scaledHeadlineStart);
+  const headlineSize = fitTextSize(ctx, cleanHeadline, {
+    weight: headlineFont.fontWeight,
+    startSize: Math.max(26, headlineStart),
+    minSize: 26,
+    maxWidth: headlineMaxW,
+    fontFamily: headlineFont.fontFamily,
+  });
+
+  const totalStackH =
+    coopBlockH +
+    gapCoopToHeadline +
+    headlineSize +
+    (cleanSubtitle ? gapHeadlineToPill + pillH : 0);
+  let curY = y + Math.max(4, Math.round((h - totalStackH) / 2));
+
+  ctx.save();
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'top';
+  ctx.fillStyle = textPrimary;
+  ctx.font = `800 ${coopLayout.fontSize}px ${FONT_STACK}`;
+  for (let i = 0; i < coopLayout.lines.length; i += 1) {
+    ctx.fillText(coopLayout.lines[i], centerX, curY + i * coopLineH, coopMaxW);
+  }
+  ctx.restore();
+
+  curY += coopBlockH + gapCoopToHeadline;
+
+  ctx.save();
+  ctx.fillStyle = headlineColor;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'top';
+  ctx.font = `${headlineFont.fontWeight} ${headlineSize}px ${headlineFont.fontFamily}`;
+  ctx.fillText(cleanHeadline, centerX, curY, headlineMaxW);
+  ctx.restore();
+
+  if (cleanSubtitle) {
+    const pillCenterY = curY + headlineSize + gapHeadlineToPill + pillH / 2;
+    drawBadgePill(ctx, cleanSubtitle, centerX, pillCenterY, {
+      bg: darkMode ? palette.surface : palette.primarySoft,
+      color: palette.primary,
+      border: darkMode ? null : palette.primaryTint,
+      borderWidth: 1.5,
+      fontSize: pillFont,
+      minFontSize: 13,
+      weight: 800,
+      height: pillH,
+      padX: 24,
+      maxWidth: subtitleMaxW,
+      align: 'center',
+    });
   }
 }
 
@@ -1953,7 +3574,6 @@ function drawFooterBar(
     logoImage,
     qrImage,
     showQr,
-    showWhatsapp,
     footerNote,
     catalogUrl,
     darkMode,
@@ -1961,26 +3581,20 @@ function drawFooterBar(
   }
 ) {
   const { x, y, w, h } = footerRect;
-  const padX = 28;
-
-  const hasQr = Boolean(showQr && qrImage);
-  const qrSize = hasQr ? Math.min(136, h - 46) : 0;
-  const qrBoxW = hasQr ? qrSize + 20 : 0;
-  const qrBoxH = hasQr ? qrSize + 40 : 0;
-  const qrX = x + w - padX - qrBoxW;
-  const qrY = y + (h - qrBoxH) / 2;
+  const padX = h < 115 ? 16 : 20;
+  const gapX = 16;
 
   const hasLogo = Boolean(logoImage);
-  const logoH = hasLogo ? Math.min(176, h - 16) : 0;
+  const logoH = hasLogo ? Math.min(116, Math.max(90, h - 12)) : 0;
   const logoW = hasLogo ? Math.round(logoH * 1.22) : 0;
   const logoX = x + padX;
   const logoY = y + (h - logoH) / 2;
 
   if (hasLogo) {
-    fillRoundedRect(ctx, logoX, logoY, logoW, logoH, 16, {
+    fillRoundedRect(ctx, logoX, logoY, logoW, logoH, 14, {
       fill: palette.surface,
       stroke: darkMode ? null : palette.border,
-      lineWidth: 2,
+      lineWidth: 1.5,
     });
     drawCompactCooperativeLogoToCanvas(
       ctx,
@@ -1991,21 +3605,18 @@ function drawFooterBar(
     );
   }
 
-  const infoX = hasLogo ? logoX + logoW + 24 : x + padX;
-  const infoRight = hasQr ? qrX - 24 : x + w - padX;
-  const infoW = Math.max(120, infoRight - infoX);
+  const hasQr = Boolean(showQr && qrImage);
+  const qrSize = hasQr ? Math.min(102, Math.max(88, h - 22)) : 0;
+  const qrBoxW = hasQr ? qrSize + 14 : 0;
+  const qrBoxH = hasQr ? Math.min(h - 4, qrSize + 18) : 0;
+  const qrX = x + w - padX - qrBoxW;
+  const qrY = y + (h - qrBoxH) / 2;
 
-  const coopName =
-    String(village?.business_name ?? '').trim() ||
-    (formatCooperativeLogoLabel(village)
-      ? `KDKMP ${formatCooperativeLogoLabel(village)}`
-      : 'KDKMP Gresik');
+  const infoX = hasLogo ? logoX + logoW + gapX : x + padX;
+  const infoRight = hasQr ? qrX - gapX : x + w - padX;
+  const infoW = Math.max(160, infoRight - infoX);
 
-  const subdistrictName = String(village?.subdistrict_name ?? '').trim();
-  const locationLine = subdistrictName ? `Kec. ${subdistrictName} · Kab. Gresik` : '';
-  const displayWa = showWhatsapp
-    ? formatDisplayWhatsapp(village?.whatsapp_number)
-    : '';
+  const scheduleLine = resolvePromoScheduleLabel(village);
   const cleanNote = String(footerNote ?? '').trim();
   const shortUrl = catalogUrl
     ? catalogUrl.replace(/^https?:\/\//i, '')
@@ -2014,53 +3625,53 @@ function drawFooterBar(
   const textPrimary = darkMode ? palette.surface : palette.text;
   const textSecondary = darkMode ? palette.primarySoft : palette.text2;
 
-  const detailLines = [];
-  if (locationLine) detailLines.push({ text: locationLine, bold: false });
-  if (displayWa) detailLines.push({ text: `WA: ${displayWa}`, bold: true });
+  const footerLines = [{ text: scheduleLine, bold: true }];
+  if (shortUrl) {
+    footerLines.push({ text: `Katalog: ${shortUrl}`, bold: false });
+  }
   if (cleanNote) {
-    detailLines.push({ text: cleanNote, bold: false });
-  } else if (shortUrl) {
-    detailLines.push({ text: shortUrl, bold: false });
+    footerLines.push({ text: cleanNote, bold: false });
   }
 
-  const titleSize = fitTextSize(ctx, coopName, {
-    weight: 800,
-    startSize: h >= 190 ? 34 : 30,
-    minSize: 20,
-    maxWidth: infoW,
-  });
-  const totalBlockH = titleSize + 10 + detailLines.slice(0, 3).length * 30;
-  let curY = y + Math.max(20, (h - totalBlockH) / 2);
+  const lineCount = footerLines.length;
+  const fontSize =
+    lineCount >= 3 ? (h >= 118 ? 18 : 16) : h >= 118 ? 20 : 18;
+  const lineStep = fontSize + (lineCount >= 3 ? 7 : 9);
+  const totalBlockH = (lineCount - 1) * lineStep + fontSize;
+  let curY = y + Math.max(8, Math.round((h - totalBlockH) / 2));
 
   ctx.save();
-  ctx.fillStyle = textPrimary;
   ctx.textAlign = 'left';
   ctx.textBaseline = 'top';
-  ctx.font = `800 ${titleSize}px ${FONT_STACK}`;
-  ctx.fillText(coopName, infoX, curY, infoW);
-  curY += titleSize + 10;
-
-  for (const item of detailLines.slice(0, 3)) {
+  for (const item of footerLines) {
     ctx.fillStyle = item.bold ? textPrimary : textSecondary;
-    ctx.font = `${item.bold ? 700 : 600} 22px ${FONT_STACK}`;
+    ctx.font = `${item.bold ? 700 : 600} ${fontSize}px ${FONT_STACK}`;
     ctx.fillText(item.text, infoX, curY, infoW);
-    curY += 30;
+    curY += lineStep;
   }
   ctx.restore();
 
   if (hasQr) {
-    fillRoundedRect(ctx, qrX, qrY, qrBoxW, qrBoxH, 16, {
+    const qrTopPad = qrSize < 96 ? 3 : 4;
+    fillRoundedRect(ctx, qrX, qrY, qrBoxW, qrBoxH, 12, {
       fill: palette.surface,
       stroke: darkMode ? null : palette.border,
       lineWidth: 2,
     });
-    ctx.drawImage(qrImage, qrX + 10, qrY + 8, qrSize, qrSize);
+    ctx.save();
+    ctx.imageSmoothingEnabled = false;
+    ctx.drawImage(qrImage, qrX + 7, qrY + qrTopPad, qrSize, qrSize);
+    ctx.restore();
     ctx.save();
     ctx.fillStyle = palette.text;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.font = `800 15px ${FONT_STACK}`;
-    ctx.fillText('SCAN KATALOG', qrX + qrBoxW / 2, qrY + qrSize + 24);
+    ctx.font = `800 ${qrSize < 96 ? 9 : 10}px ${FONT_STACK}`;
+    ctx.fillText(
+      'SCAN KATALOG',
+      qrX + qrBoxW / 2,
+      qrY + qrTopPad + qrSize + 7
+    );
     ctx.restore();
   }
 }
@@ -2075,12 +3686,15 @@ export function drawPromoPosterToCanvas(
     products = [],
     formatId = 'feed',
     styleId = 'red-spotlight',
+    posterMode = 'promo',
     layoutMode = 'brochure',
+    pageNumber = 1,
+    totalPages = 1,
     headline = 'PROMO SPESIAL',
+    headlineFontId = 'standard',
     subtitle = '',
     footerNote = '',
     showQr = true,
-    showWhatsapp = true,
     showLogo = true,
     catalogUrl = '',
     logoImage = null,
@@ -2099,8 +3713,14 @@ export function drawPromoPosterToCanvas(
 
   const format = getPromoFormatSpec(formatId);
   const style = getPromoStyleSpec(styleId).id;
-  const resolvedLayoutMode = getPromoLayoutModeSpec(layoutMode).id;
-  const maxProducts = getPromoMaxProducts(resolvedLayoutMode);
+  const resolvedPosterMode = getPosterModeSpec(posterMode).id;
+  const isCatalog = resolvedPosterMode === 'catalog';
+  const resolvedLayoutMode = isCatalog
+    ? 'catalog'
+    : getPromoLayoutModeSpec(layoutMode).id;
+  const maxProducts = isCatalog
+    ? getCatalogMaxProductsPerPage(format.id)
+    : getPromoMaxProducts(resolvedLayoutMode);
   const activeLogoImage = showLogo ? logoImage : null;
   const W = format.width;
   const H = format.height;
@@ -2109,8 +3729,8 @@ export function drawPromoPosterToCanvas(
   canvas.height = H;
 
   const isStory = format.id === 'story';
-  const topSafe = isStory ? 84 : 0;
-  const bottomSafe = isStory ? 68 : 0;
+  const topSafe = isStory ? 76 : 0;
+  const bottomSafe = isStory ? 52 : 0;
   const marginX = 44;
   const innerW = W - marginX * 2;
 
@@ -2118,26 +3738,48 @@ export function drawPromoPosterToCanvas(
     .slice(0, maxProducts)
     .map(resolvePromoProductInfo);
 
-  const cleanHeadline = String(headline ?? '').trim() || 'PROMO SPESIAL';
-  const cleanSubtitle = String(subtitle ?? '').trim();
+  const defaultHeadline = isCatalog ? 'KATALOG PRODUK' : 'PROMO SPESIAL';
+  const cleanHeadline = String(headline ?? '').trim() || defaultHeadline;
+  const rawSubtitle = String(subtitle ?? '').trim();
+  const safeTotalPages = Math.max(1, Math.round(Number(totalPages) || 1));
+  const safePageNumber = Math.min(
+    safeTotalPages,
+    Math.max(1, Math.round(Number(pageNumber) || 1))
+  );
+  const pageBadgeText =
+    isCatalog && safeTotalPages > 1
+      ? `Hal. ${safePageNumber}/${safeTotalPages}`
+      : '';
+  const cleanSubtitle = pageBadgeText
+    ? rawSubtitle
+      ? `${rawSubtitle} · ${pageBadgeText}`
+      : pageBadgeText
+    : rawSubtitle;
   const resolvedCatalogUrl =
     String(catalogUrl ?? '').trim() || buildVillageCatalogUrl(village);
 
-  const headerH = isStory ? 228 : format.id === 'square' ? 164 : 186;
-  const footerH = isStory ? 216 : format.id === 'square' ? 176 : 196;
-  const bodyGap = 22;
+  const headerH = format.id === 'square' ? 178 : 194;
+  const footerH = isStory ? 136 : format.id === 'square' ? 124 : 134;
+  const bodyGap = 18;
 
   if (style === 'red-spotlight') {
-    // Solid red background with crisp geometric blocks
+    // Solid red background with symmetric geometric corner accents
     ctx.fillStyle = palette.primary;
     ctx.fillRect(0, 0, W, H);
 
     ctx.save();
     ctx.fillStyle = palette.primaryDark;
     ctx.beginPath();
-    ctx.moveTo(W - 340, 0);
+    ctx.moveTo(0, 0);
+    ctx.lineTo(180, 0);
+    ctx.lineTo(0, 160);
+    ctx.closePath();
+    ctx.fill();
+
+    ctx.beginPath();
+    ctx.moveTo(W - 180, 0);
     ctx.lineTo(W, 0);
-    ctx.lineTo(W, 290);
+    ctx.lineTo(W, 160);
     ctx.closePath();
     ctx.fill();
 
@@ -2146,39 +3788,28 @@ export function drawPromoPosterToCanvas(
     ctx.fill();
     ctx.restore();
 
-    // Header
-    const headerTop = topSafe + 26;
-    const headerCenterY = headerTop + (headerH - 26) / 2;
-
-    const pillY = cleanSubtitle ? headerCenterY - 34 : headerCenterY;
-    drawBadgePill(ctx, cleanHeadline, W / 2, pillY, {
-      bg: palette.surface,
-      color: palette.primary,
-      fontSize: 34,
-      weight: 800,
-      height: 64,
-      padX: 36,
-      maxWidth: innerW,
-    });
-
-    if (cleanSubtitle) {
-      const subSize = fitTextSize(ctx, cleanSubtitle, {
-        weight: 800,
-        startSize: 38,
-        minSize: 22,
-        maxWidth: innerW,
-      });
-      ctx.save();
-      ctx.fillStyle = palette.surface;
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.font = `800 ${subSize}px ${FONT_STACK}`;
-      ctx.fillText(cleanSubtitle, W / 2, pillY + 62, innerW);
-      ctx.restore();
-    }
+    // Header: top KDKMP identity + large centered promo/catalog title & period
+    const headerTop = topSafe + (isStory ? 14 : 16);
+    drawHeaderBar(
+      ctx,
+      {
+        x: marginX,
+        y: headerTop,
+        w: innerW,
+        h: headerH - (isStory ? 14 : 16) - 6,
+      },
+      {
+        village,
+        headline: cleanHeadline,
+        headlineFontId,
+        subtitle: cleanSubtitle,
+        darkMode: true,
+        palette,
+      }
+    );
 
     const bodyTop = topSafe + headerH;
-    const footerTop = H - bottomSafe - 28 - footerH;
+    const footerTop = H - bottomSafe - 20 - footerH;
     const bodyH = Math.max(240, footerTop - bodyGap - bodyTop);
 
     drawPosterProductBody(
@@ -2195,8 +3826,8 @@ export function drawPromoPosterToCanvas(
       }
     );
 
-    // Crisp white footer card
-    fillRoundedRect(ctx, marginX, footerTop, innerW, footerH, 28, {
+    // Crisp white footer card with logo on the left
+    fillRoundedRect(ctx, marginX, footerTop, innerW, footerH, 24, {
       fill: palette.surface,
     });
     drawFooterBar(
@@ -2207,7 +3838,6 @@ export function drawPromoPosterToCanvas(
         logoImage: activeLogoImage,
         qrImage,
         showQr,
-        showWhatsapp,
         footerNote,
         catalogUrl: resolvedCatalogUrl,
         darkMode: false,
@@ -2223,66 +3853,32 @@ export function drawPromoPosterToCanvas(
 
     // Top red accent bar
     ctx.fillStyle = palette.primary;
-    ctx.fillRect(0, 0, W, 18);
+    ctx.fillRect(0, 0, W, 16);
 
-    const headerTop = topSafe + 34;
-    const labelText =
-      formatCooperativeLogoLabel(village)
-        ? `KDKMP ${formatCooperativeLogoLabel(village)}`
-        : village?.business_name || 'KDKMP Gresik';
-
-    drawBadgePill(ctx, cleanHeadline, marginX, headerTop + 28, {
-      bg: palette.primary,
-      color: palette.surface,
-      fontSize: 28,
-      weight: 800,
-      height: 54,
-      padX: 28,
-      maxWidth: innerW * 0.65,
-      align: 'left',
-    });
-
-    const headlineText = cleanSubtitle || labelText;
-    const headerRightReserve = activeLogoImage ? 186 : 0;
-    const subSize = fitTextSize(ctx, headlineText, {
-      weight: 800,
-      startSize: 42,
-      minSize: 24,
-      maxWidth: innerW - headerRightReserve,
-    });
-    ctx.save();
-    ctx.fillStyle = palette.text;
-    ctx.textAlign = 'left';
-    ctx.textBaseline = 'top';
-    ctx.font = `800 ${subSize}px ${FONT_STACK}`;
-    ctx.fillText(headlineText, marginX, headerTop + 72, innerW - headerRightReserve);
-    ctx.restore();
-
-    const dividerY = topSafe + headerH - 12;
-    if (activeLogoImage) {
-      const miniH = Math.min(126, dividerY - headerTop - 8);
-      const miniW = Math.round(miniH * 1.22);
-      const miniX = W - marginX - miniW;
-      const miniY =
-        headerTop + Math.max(0, (dividerY - headerTop - miniH) / 2 - 4);
-      fillRoundedRect(ctx, miniX, miniY, miniW, miniH, 14, {
-        fill: palette.surface,
-        stroke: palette.border,
-        lineWidth: 1.5,
-      });
-      drawCompactCooperativeLogoToCanvas(
-        ctx,
-        { x: miniX, y: miniY, w: miniW, h: miniH },
-        activeLogoImage,
+    const headerTop = topSafe + 20;
+    const dividerY = topSafe + headerH - 10;
+    drawHeaderBar(
+      ctx,
+      {
+        x: marginX,
+        y: headerTop,
+        w: innerW,
+        h: dividerY - headerTop - 6,
+      },
+      {
         village,
-        { textColor: palette.text }
-      );
-    }
+        headline: cleanHeadline,
+        headlineFontId,
+        subtitle: cleanSubtitle,
+        darkMode: false,
+        palette,
+      }
+    );
 
     ctx.fillStyle = palette.border;
     ctx.fillRect(marginX, dividerY, innerW, 2);
 
-    const bodyTop = dividerY + 20;
+    const bodyTop = dividerY + 18;
     const footerTop = H - bottomSafe - footerH;
     const bodyH = Math.max(240, footerTop - bodyGap - bodyTop);
 
@@ -2316,13 +3912,107 @@ export function drawPromoPosterToCanvas(
         logoImage: activeLogoImage,
         qrImage,
         showQr,
-        showWhatsapp,
         footerNote,
         catalogUrl: resolvedCatalogUrl,
         darkMode: true,
         palette,
       }
     );
+    return;
+  }
+
+  if (style === 'red-banner') {
+    // Style 4: red-banner ("Pita Merah") — full-bleed red header ribbon with symmetric dark-red wings + light product canvas
+    ctx.fillStyle = palette.surfaceMuted;
+    ctx.fillRect(0, 0, W, H);
+
+    const bannerH = topSafe + headerH;
+    ctx.fillStyle = palette.primary;
+    ctx.fillRect(0, 0, W, bannerH);
+
+    // Symmetric dark-red side ribbon wings framing centered promo headline + bottom anchor stripe
+    ctx.save();
+    ctx.fillStyle = palette.primaryDark;
+    ctx.beginPath();
+    ctx.moveTo(0, 0);
+    ctx.lineTo(150, 0);
+    ctx.lineTo(95, bannerH - 6);
+    ctx.lineTo(0, bannerH - 6);
+    ctx.closePath();
+    ctx.fill();
+
+    ctx.beginPath();
+    ctx.moveTo(W - 150, 0);
+    ctx.lineTo(W, 0);
+    ctx.lineTo(W, bannerH - 6);
+    ctx.lineTo(W - 95, bannerH - 6);
+    ctx.closePath();
+    ctx.fill();
+
+    ctx.fillRect(0, bannerH - 6, W, 6);
+    ctx.restore();
+
+    const headerTop = topSafe + (isStory ? 14 : 16);
+    drawHeaderBar(
+      ctx,
+      {
+        x: marginX,
+        y: headerTop,
+        w: innerW,
+        h: bannerH - 6 - headerTop - 6,
+      },
+      {
+        village,
+        headline: cleanHeadline,
+        headlineFontId,
+        subtitle: cleanSubtitle,
+        darkMode: true,
+        palette,
+      }
+    );
+
+    const bodyTop = bannerH + 18;
+    const footerTop = H - bottomSafe - 22 - footerH;
+    const bodyH = Math.max(240, footerTop - bodyGap - bodyTop);
+
+    drawPosterProductBody(
+      ctx,
+      { x: marginX, y: bodyTop, w: innerW, h: bodyH },
+      safeProducts,
+      productImages,
+      {
+        formatId: format.id,
+        styleId: style,
+        layoutMode: resolvedLayoutMode,
+        palette,
+        singleBoxRadius: 28,
+        singleBoxBorder: palette.border,
+      }
+    );
+
+    fillRoundedRect(ctx, marginX, footerTop, innerW, footerH, 24, {
+      fill: palette.surface,
+      stroke: palette.border,
+      lineWidth: 2,
+    });
+    drawFooterBar(
+      ctx,
+      { x: marginX, y: footerTop, w: innerW, h: footerH },
+      {
+        village,
+        logoImage: activeLogoImage,
+        qrImage,
+        showQr,
+        footerNote,
+        catalogUrl: resolvedCatalogUrl,
+        darkMode: false,
+        palette,
+      }
+    );
+
+    // Bottom red anchor bar
+    ctx.fillStyle = palette.primary;
+    ctx.fillRect(0, H - 10, W, 10);
     return;
   }
 
@@ -2352,8 +4042,8 @@ export function drawPromoPosterToCanvas(
   });
 
   // Top coupon header band
-  const couponHeaderY = cardY + 34;
-  const couponHeaderH = cleanSubtitle ? 132 : 96;
+  const couponHeaderY = cardY + 32;
+  const couponHeaderH = format.id === 'square' ? 154 : 172;
   const contentX = cardX + 36;
   const contentW = cardW - 72;
 
@@ -2361,39 +4051,24 @@ export function drawPromoPosterToCanvas(
     fill: palette.primary,
   });
 
-  const headCenterY = cleanSubtitle
-    ? couponHeaderY + 44
-    : couponHeaderY + couponHeaderH / 2;
-  const titleFontSize = fitTextSize(ctx, cleanHeadline, {
-    weight: 800,
-    startSize: 40,
-    minSize: 24,
-    maxWidth: contentW - 48,
-  });
-  ctx.save();
-  ctx.fillStyle = palette.surface;
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.font = `800 ${titleFontSize}px ${FONT_STACK}`;
-  ctx.fillText(cleanHeadline, cardX + cardW / 2, headCenterY, contentW - 48);
+  drawHeaderBar(
+    ctx,
+    { x: contentX, y: couponHeaderY, w: contentW, h: couponHeaderH },
+    {
+      village,
+      headline: cleanHeadline,
+      headlineFontId,
+      subtitle: cleanSubtitle,
+      darkMode: true,
+      palette,
+      padX: 22,
+    }
+  );
 
-  if (cleanSubtitle) {
-    const subSize = fitTextSize(ctx, cleanSubtitle, {
-      weight: 700,
-      startSize: 28,
-      minSize: 18,
-      maxWidth: contentW - 48,
-    });
-    ctx.fillStyle = palette.primarySoft;
-    ctx.font = `700 ${subSize}px ${FONT_STACK}`;
-    ctx.fillText(cleanSubtitle, cardX + cardW / 2, couponHeaderY + 96, contentW - 48);
-  }
-  ctx.restore();
-
-  const stubH = isStory ? 210 : format.id === 'square' ? 172 : 190;
-  const stubTop = cardY + cardH - 28 - stubH;
-  const bodyTop = couponHeaderY + couponHeaderH + 20;
-  const bodyH = Math.max(220, stubTop - 24 - bodyTop);
+  const stubH = isStory ? 134 : format.id === 'square' ? 120 : 130;
+  const stubTop = cardY + cardH - 22 - stubH;
+  const bodyTop = couponHeaderY + couponHeaderH + 18;
+  const bodyH = Math.max(220, stubTop - 18 - bodyTop);
 
   drawPosterProductBody(
     ctx,
@@ -2437,7 +4112,6 @@ export function drawPromoPosterToCanvas(
       logoImage: activeLogoImage,
       qrImage,
       showQr,
-      showWhatsapp,
       footerNote,
       catalogUrl: resolvedCatalogUrl,
       darkMode: false,
@@ -2457,17 +4131,21 @@ export async function renderPromoPoster(
     products = [],
     formatId = 'feed',
     styleId = 'red-spotlight',
+    posterMode = 'promo',
     layoutMode = 'brochure',
+    pageNumber = 1,
+    totalPages = 1,
     headline = 'PROMO SPESIAL',
+    headlineFontId = 'standard',
     subtitle = '',
     footerNote = '',
     showQr = true,
-    showWhatsapp = true,
     showLogo = true,
     localPhotoOverrides = {},
     imageCache = null,
   } = {}
 ) {
+  await ensurePromoHeadlineFontsLoaded(headlineFontId);
   if (typeof document !== 'undefined' && document.fonts?.ready) {
     await Promise.race([
       document.fonts.ready.catch(() => {}),
@@ -2488,8 +4166,14 @@ export async function renderPromoPoster(
   };
 
   const catalogUrl = buildVillageCatalogUrl(village);
-  const resolvedLayoutMode = getPromoLayoutModeSpec(layoutMode).id;
-  const maxProducts = getPromoMaxProducts(resolvedLayoutMode);
+  const resolvedPosterMode = getPosterModeSpec(posterMode).id;
+  const isCatalog = resolvedPosterMode === 'catalog';
+  const resolvedLayoutMode = isCatalog
+    ? 'catalog'
+    : getPromoLayoutModeSpec(layoutMode).id;
+  const maxProducts = isCatalog
+    ? getCatalogMaxProductsPerPage(formatId)
+    : getPromoMaxProducts(resolvedLayoutMode);
   const selectedProducts = (Array.isArray(products) ? products : []).slice(
     0,
     maxProducts
@@ -2512,6 +4196,7 @@ export async function renderPromoPoster(
             const dataUrl = await generateCatalogQrDataUrl(catalogUrl, {
               width: 320,
               margin: 1,
+              errorCorrectionLevel: catalogUrl.length > 45 ? 'L' : 'M',
             });
             const img = dataUrl ? await loadImageElement(dataUrl) : null;
             return { image: img, objectUrl: '', corsError: false };
@@ -2549,12 +4234,15 @@ export async function renderPromoPoster(
     products: selectedProducts,
     formatId,
     styleId,
+    posterMode: resolvedPosterMode,
     layoutMode: resolvedLayoutMode,
+    pageNumber,
+    totalPages,
     headline,
+    headlineFontId,
     subtitle,
     footerNote,
     showQr,
-    showWhatsapp,
     showLogo,
     catalogUrl,
     logoImage: logoResult?.image || null,

@@ -36,7 +36,7 @@ import { AdminPurchaseOrdersPage } from './AdminPurchaseOrdersPage';
 import { PurchaseOrderFormPage } from './PurchaseOrderFormPage';
 import { SuppliersSheet } from './SuppliersSheet';
 import { AdminReportsPage } from './AdminReportsPage';
-import { AdminPromoPage } from './AdminPromoPage';
+import { AdminPromoPage, PromoFontSelect } from './AdminPromoPage';
 import { buildOperationalReportCsv } from '../lib/reportCsv';
 import { getJakartaTodayDateString, shiftIsoDate } from '../lib/inventory';
 import { computeOrderItemsCount } from './adminOrderUtils';
@@ -5841,6 +5841,7 @@ describe('AdminPromoPage & Poster Promo IG/WA', () => {
     expect(managerHtml).toContain('Sorotan Merah');
     expect(managerHtml).toContain('Katalog Bersih');
     expect(managerHtml).toContain('Kupon Hemat');
+    expect(managerHtml).toContain('Pita Merah');
     expect(managerHtml).toContain('Logo Kopdes');
     expect(managerHtml).toContain('QR Katalog');
     expect(managerHtml).toContain('Nomor WhatsApp');
@@ -6163,6 +6164,210 @@ describe('AdminPromoPage & Poster Promo IG/WA', () => {
 
     expect(html).toContain('Maks. 1 / KK / 7 hari');
     expect(html).toContain('Maks. 2 / KTP / hari');
+  });
+
+  it('supports Katalog Produk (all products, multi-page) mode on desktop and mobile with shared format, style, and footer controls', () => {
+    const catalog25 = Array.from({ length: 25 }, (_, idx) => ({
+      id: `cat-p${idx + 1}`,
+      village_id: GOLOKAN.id,
+      category_id: idx % 2 === 0 ? 'cat-sembako' : 'cat-minuman',
+      category_name: idx % 2 === 0 ? 'Sembako' : 'Minuman',
+      name: `Produk Katalog ${idx + 1}`,
+      price: 12000 + idx * 1500,
+      original_price: idx % 3 === 0 ? 15000 + idx * 1500 : null,
+      unit: 'pcs',
+      stock_status: idx === 24 ? 'habis' : 'ready',
+      is_featured: idx < 3,
+    }));
+
+    const authState = {
+      isLoading: false,
+      session: {
+        is_demo: true,
+        user: { id: ADMIN_GOLOKAN_ID, email: 'golokan@kdkmp-gresik.id' },
+      },
+      admin: {
+        user_id: ADMIN_GOLOKAN_ID,
+        role: 'village_admin',
+        village_id: GOLOKAN.id,
+      },
+      villages: [GOLOKAN],
+    };
+
+    const desktopCatalogHtml = renderToStaticMarkup(
+      <MemoryRouter initialEntries={['/admin/promosi?mode=katalog']}>
+        <AuthProvider initialState={authState}>
+          <AdminPromoPage
+            initialProducts={catalog25}
+            initialVillage={GOLOKAN}
+            initialIsDesktopLg={true}
+          />
+        </AuthProvider>
+      </MemoryRouter>
+    );
+
+    expect(desktopCatalogHtml).toContain('aria-label="Jenis poster"');
+    expect(desktopCatalogHtml).toContain('Poster Promo');
+    expect(desktopCatalogHtml).toContain('Katalog Produk');
+    expect(desktopCatalogHtml).toContain('Semua Produk (');
+    expect(desktopCatalogHtml).toContain('25');
+    expect(desktopCatalogHtml).toContain('3');
+    expect(desktopCatalogHtml).toContain('Poster');
+    expect(desktopCatalogHtml).toContain('Filter kategori katalog');
+    expect(desktopCatalogHtml).toContain('Urutan produk katalog');
+    expect(desktopCatalogHtml).toContain('Urutan Bawaan');
+    expect(desktopCatalogHtml).toContain('Harga Termurah');
+    expect(desktopCatalogHtml).toContain('Sembunyikan produk habis');
+    expect(desktopCatalogHtml).toContain('Atur Urutan Produk &amp; Foto Lokal');
+    expect(desktopCatalogHtml).toContain('aria-label="Halaman poster katalog"');
+    expect(desktopCatalogHtml).toContain('Poster sebelumnya');
+    expect(desktopCatalogHtml).toContain('Poster berikutnya');
+    expect(desktopCatalogHtml).toContain('Unduh Hal.');
+    expect(desktopCatalogHtml).toContain('Unduh Semua PNG');
+    expect(desktopCatalogHtml).toContain('Unduh Semua JPG');
+    expect(desktopCatalogHtml).toContain('Salin Caption');
+    expect(desktopCatalogHtml).toContain('KATALOG PRODUK');
+    expect(desktopCatalogHtml).toContain('DAFTAR HARGA');
+    // Shared format, style, and text/footer controls
+    expect(desktopCatalogHtml).toContain('Ukuran Gambar');
+    expect(desktopCatalogHtml).toContain('Gaya Desain');
+    expect(desktopCatalogHtml).toContain('Logo Kopdes');
+    expect(desktopCatalogHtml).toContain('QR Katalog');
+    expect(desktopCatalogHtml).toContain('Nomor WhatsApp');
+    expect((desktopCatalogHtml.match(/<canvas/g) || []).length).toBe(1);
+    expect(desktopCatalogHtml).not.toMatch(/gradient|bg-linear|bg-radial|bg-conic/i);
+    expect(desktopCatalogHtml).not.toMatch(/\b(Toko|BUMDes)\b/);
+
+    // Expanded custom ordering controls across pages
+    const customOrderedCatalogHtml = renderToStaticMarkup(
+      <MemoryRouter initialEntries={['/admin/promosi?mode=katalog']}>
+        <AuthProvider initialState={authState}>
+          <AdminPromoPage
+            initialProducts={catalog25}
+            initialVillage={GOLOKAN}
+            initialIsDesktopLg={true}
+            initialShowCatalogProducts={true}
+            initialCatalogOrderIds={['cat-p25', 'cat-p2', 'cat-p1']}
+          />
+        </AuthProvider>
+      </MemoryRouter>
+    );
+    expect(customOrderedCatalogHtml).toContain('Reset Urutan');
+    expect(customOrderedCatalogHtml).toContain('Urutan Sendiri');
+    expect(customOrderedCatalogHtml).toContain('Posisi urutan Produk Katalog 25');
+    expect(customOrderedCatalogHtml).toContain('Naikkan Produk Katalog 25');
+    expect(customOrderedCatalogHtml).toContain('Turunkan Produk Katalog 25');
+    expect(customOrderedCatalogHtml).toContain(
+      'Halaman <span class="tabular-nums">1</span>'
+    );
+    expect(customOrderedCatalogHtml).toContain(
+      'Halaman <span class="tabular-nums">3</span>'
+    );
+    expect(customOrderedCatalogHtml).not.toContain('Lewat batas');
+    expect(
+      customOrderedCatalogHtml.indexOf('>Produk Katalog 25<')
+    ).toBeLessThan(customOrderedCatalogHtml.indexOf('>Produk Katalog 2<'));
+    expect(
+      customOrderedCatalogHtml.indexOf('>Produk Katalog 2<')
+    ).toBeLessThan(customOrderedCatalogHtml.indexOf('>Produk Katalog 1<'));
+
+    // Mobile (< lg) closed + open modal
+    const mobileCatalogClosed = renderToStaticMarkup(
+      <MemoryRouter initialEntries={['/admin/promosi']}>
+        <AuthProvider initialState={authState}>
+          <AdminPromoPage
+            initialProducts={catalog25}
+            initialVillage={GOLOKAN}
+            initialPosterMode="catalog"
+            initialIsDesktopLg={false}
+            initialPreviewOpen={false}
+          />
+        </AuthProvider>
+      </MemoryRouter>
+    );
+    expect(mobileCatalogClosed).toContain('Ringkasan pratinjau poster');
+    expect(mobileCatalogClosed).toContain('25');
+    expect(mobileCatalogClosed).toContain('poster · Feed IG 4:5');
+    expect(mobileCatalogClosed).not.toContain('<canvas');
+
+    const mobileCatalogOpen = renderToStaticMarkup(
+      <MemoryRouter initialEntries={['/admin/promosi']}>
+        <AuthProvider initialState={authState}>
+          <AdminPromoPage
+            initialProducts={catalog25}
+            initialVillage={GOLOKAN}
+            initialPosterMode="catalog"
+            initialIsDesktopLg={false}
+            initialPreviewOpen={true}
+          />
+        </AuthProvider>
+      </MemoryRouter>
+    );
+    const dialogStart = mobileCatalogOpen.indexOf('role="dialog"');
+    const modalHtml = mobileCatalogOpen.slice(dialogStart);
+    expect((mobileCatalogOpen.match(/<canvas/g) || []).length).toBe(1);
+    expect(modalHtml).toContain('aria-label="Halaman poster katalog"');
+    expect(modalHtml).toContain('Semua PNG');
+    expect(modalHtml).toContain('Semua JPG');
+    expect(modalHtml).toContain('Salin Caption');
+  });
+
+  it('renders PromoFontSelect dropdown with curated font styles and live font-family preview', () => {
+    const authState = {
+      isLoading: false,
+      session: {
+        is_demo: true,
+        user: { id: ADMIN_GOLOKAN_ID, email: 'golokan@kdkmp-gresik.id' },
+      },
+      admin: {
+        user_id: ADMIN_GOLOKAN_ID,
+        role: 'village_admin',
+        village_id: GOLOKAN.id,
+      },
+      villages: [GOLOKAN],
+    };
+
+    const pageHtml = renderToStaticMarkup(
+      <MemoryRouter initialEntries={['/admin/promosi']}>
+        <AuthProvider initialState={authState}>
+          <AdminPromoPage
+            initialProducts={promoProducts}
+            initialVillage={GOLOKAN}
+          />
+        </AuthProvider>
+      </MemoryRouter>
+    );
+
+    const labelIdx = pageHtml.indexOf('Label Promo');
+    const fontPickerIdx = pageHtml.indexOf('Gaya Huruf Label Promo');
+    const subtitleIdx = pageHtml.indexOf('Subjudul / Periode');
+    expect(fontPickerIdx).toBeGreaterThan(labelIdx);
+    expect(subtitleIdx).toBeGreaterThan(fontPickerIdx);
+    expect(pageHtml).toContain('role="combobox"');
+    expect(pageHtml).toContain('Standar KDKMP');
+
+    const openDropdownHtml = renderToStaticMarkup(
+      <PromoFontSelect
+        value="impact"
+        previewText="TEBUS MURAH"
+        initialOpen={true}
+        onChange={() => {}}
+      />
+    );
+
+    expect(openDropdownHtml).toContain('role="listbox"');
+    expect((openDropdownHtml.match(/role="option"/g) || []).length).toBe(4);
+    expect(openDropdownHtml).toContain('TEBUS MURAH');
+    expect(openDropdownHtml).toContain('Standar KDKMP (Plus Jakarta Sans)');
+    expect(openDropdownHtml).toContain('Tebal Promo (Anton)');
+    expect(openDropdownHtml).toContain('Bulat Pop (Fredoka)');
+    expect(openDropdownHtml).toContain('Klasik Elegan (Playfair Display)');
+    expect(openDropdownHtml).toMatch(/font-family:[^"]*Anton/);
+    expect(openDropdownHtml).toMatch(/font-family:[^"]*Fredoka/);
+    expect(openDropdownHtml).toMatch(/font-family:[^"]*Playfair Display/);
+    expect(openDropdownHtml).toContain('min-h-11');
+    expect(openDropdownHtml).not.toMatch(/gradient|bg-linear|bg-radial|bg-conic/i);
+    expect(openDropdownHtml).not.toMatch(/\b(Toko|BUMDes)\b/);
   });
 });
 
