@@ -10,6 +10,10 @@ import {
   computePoPaymentStatus,
   getPoDueStatus,
   shiftIsoDate,
+  getProductPackOption,
+  resolveProductSaleUnit,
+  getAvailableStockForUnit,
+  computeOrderItemBaseQty,
 } from './inventory';
 
 describe('inventory.js pure helpers', () => {
@@ -317,6 +321,66 @@ describe('inventory.js pure helpers', () => {
       expect(shiftIsoDate('2026-12-30', 5)).toBe('2027-01-04');
       expect(shiftIsoDate('2026-01-01', -1)).toBe('2025-12-31');
       expect(shiftIsoDate('invalid-date', -1)).toBeNull();
+    });
+  });
+
+  describe('multi-unit pack & shared stock helpers', () => {
+    const cleo220 = {
+      id: 'cleo-220',
+      name: 'Cleo 220ml',
+      price: 2500,
+      original_price: 3000,
+      unit: 'botol',
+      pack_unit: 'ctn',
+      pack_qty: 24,
+      stock_status: 'ready',
+      track_stock: true,
+      stock_qty: 30,
+      purchase_limit_enabled: false,
+    };
+
+    it('derives direct-multiple pack pricing and blocks pack option on subsidized products', () => {
+      expect(getProductPackOption(cleo220)).toEqual({
+        unit: 'ctn',
+        baseUnit: 'botol',
+        conversionFactor: 24,
+        price: 60000,
+        originalPrice: 72000,
+      });
+
+      expect(
+        getProductPackOption({ ...cleo220, purchase_limit_enabled: true })
+      ).toBeNull();
+    });
+
+    it('resolves retail and carton sale units cleanly and enforces shared stock pool', () => {
+      expect(resolveProductSaleUnit(cleo220, 'CTN')).toEqual({
+        unit: 'ctn',
+        baseUnit: 'botol',
+        conversionFactor: 24,
+        price: 60000,
+        originalPrice: 72000,
+        isPack: true,
+      });
+
+      // Subsidized falls back strictly to retail base unit
+      expect(
+        resolveProductSaleUnit({ ...cleo220, purchase_limit_enabled: true }, 'ctn')
+      ).toEqual({
+        unit: 'botol',
+        baseUnit: 'botol',
+        conversionFactor: 1,
+        price: 2500,
+        originalPrice: 3000,
+        isPack: false,
+      });
+
+      expect(getAvailableStockForUnit(cleo220, { unit: 'ctn', usedBaseQty: 0 })).toBe(1);
+      expect(getAvailableStockForUnit(cleo220, { unit: 'ctn', usedBaseQty: 10 })).toBe(0);
+      expect(getAvailableStockForUnit(cleo220, { unit: 'botol', usedBaseQty: 24 })).toBe(6);
+
+      expect(computeOrderItemBaseQty({ qty: 2, conversion_factor: 24 })).toBe(48);
+      expect(computeOrderItemBaseQty({ qty: 3 })).toBe(3);
     });
   });
 });

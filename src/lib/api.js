@@ -683,12 +683,94 @@ export const MASTER_LOCKED_PRODUCT_FIELDS = [
   'image_url',
   'category_id',
   'unit',
+  'pack_unit',
+  'pack_qty',
   'barcode',
   'description',
   'price',
   'original_price',
   'cost_price',
 ];
+
+function parsePackUnitFields(
+  payload,
+  { isPartial = false, baseUnit = '', purchaseLimitEnabled = false } = {}
+) {
+  const hasPackUnit = payload.pack_unit !== undefined;
+  const hasPackQty = payload.pack_qty !== undefined;
+  if (isPartial && !hasPackUnit && !hasPackQty) {
+    return {};
+  }
+
+  const rawPackUnit = String(payload.pack_unit ?? '').trim();
+  const rawPackQty = payload.pack_qty;
+  const isQtyBlank =
+    rawPackQty === null || rawPackQty === undefined || rawPackQty === '';
+
+  if (!rawPackUnit && isQtyBlank) {
+    return { pack_unit: null, pack_qty: null };
+  }
+
+  if (isPartial && !hasPackUnit && hasPackQty) {
+    const qtyNum = Number(rawPackQty);
+    if (!Number.isFinite(qtyNum) || !Number.isInteger(qtyNum) || qtyNum < 2) {
+      throw new Error('Isi per kemasan harus bilangan bulat minimal 2.');
+    }
+    if (purchaseLimitEnabled) {
+      throw new Error(
+        'Produk dengan batas pembelian KTP/KK hanya dapat dijual eceran.'
+      );
+    }
+    return { pack_qty: qtyNum };
+  }
+
+  if (isPartial && hasPackUnit && !hasPackQty) {
+    if (!rawPackUnit) {
+      return { pack_unit: null, pack_qty: null };
+    }
+    if (rawPackUnit.length > 30) {
+      throw new Error('Satuan kemasan maksimal 30 karakter.');
+    }
+    const cleanBase = String(baseUnit ?? '').trim().toLowerCase();
+    if (cleanBase && rawPackUnit.toLowerCase() === cleanBase) {
+      throw new Error('Satuan kemasan harus berbeda dari satuan eceran.');
+    }
+    if (purchaseLimitEnabled) {
+      throw new Error(
+        'Produk dengan batas pembelian KTP/KK hanya dapat dijual eceran.'
+      );
+    }
+    return { pack_unit: rawPackUnit };
+  }
+
+  if (!rawPackUnit) {
+    throw new Error('Satuan kemasan wajib dipilih.');
+  }
+  if (rawPackUnit.length > 30) {
+    throw new Error('Satuan kemasan maksimal 30 karakter.');
+  }
+
+  const cleanBase = String(baseUnit ?? '').trim().toLowerCase();
+  if (cleanBase && rawPackUnit.toLowerCase() === cleanBase) {
+    throw new Error('Satuan kemasan harus berbeda dari satuan eceran.');
+  }
+
+  const qtyNum = Number(rawPackQty);
+  if (!Number.isFinite(qtyNum) || !Number.isInteger(qtyNum) || qtyNum < 2) {
+    throw new Error('Isi per kemasan harus bilangan bulat minimal 2.');
+  }
+
+  if (purchaseLimitEnabled) {
+    throw new Error(
+      'Produk dengan batas pembelian KTP/KK hanya dapat dijual eceran.'
+    );
+  }
+
+  return {
+    pack_unit: rawPackUnit,
+    pack_qty: qtyNum,
+  };
+}
 
 function normalizeProductRow(row) {
   if (!row) return null;
@@ -719,6 +801,11 @@ function normalizeProductRow(row) {
         ? Number(row.original_price)
         : null,
     unit: row.unit || 'pcs',
+    pack_unit: row.pack_unit ? String(row.pack_unit).trim() : null,
+    pack_qty:
+      row.pack_qty !== null && row.pack_qty !== undefined && row.pack_qty !== ''
+        ? Number(row.pack_qty)
+        : null,
     stock_status: row.stock_status || 'ready',
     stock_qty: Number(row.stock_qty ?? 0),
     min_stock: Number(row.min_stock ?? 5),
@@ -1205,7 +1292,7 @@ export async function getAdminProducts(
   let query = supabase
     .from('products')
     .select(
-      'id, village_id, master_product_id, category_id, name, barcode, description, price, original_price, unit, stock_status, stock_qty, min_stock, cost_price, track_stock, image_url, is_featured, sort_order, purchase_limit_enabled, purchase_limit_identity, purchase_limit_max_qty, purchase_limit_period, updated_at, categories(id, name), villages(id, name, business_name)'
+      'id, village_id, master_product_id, category_id, name, barcode, description, price, original_price, unit, pack_unit, pack_qty, stock_status, stock_qty, min_stock, cost_price, track_stock, image_url, is_featured, sort_order, purchase_limit_enabled, purchase_limit_identity, purchase_limit_max_qty, purchase_limit_period, updated_at, categories(id, name), villages(id, name, business_name)'
     );
 
   if (vid) {
@@ -1560,6 +1647,15 @@ function validateAndSanitizeProductInput(payload, { isPartial = false } = {}) {
     out.purchase_limit_period = 'daily';
   }
 
+  Object.assign(
+    out,
+    parsePackUnitFields(payload, {
+      isPartial,
+      baseUnit: out.unit,
+      purchaseLimitEnabled: Boolean(out.purchase_limit_enabled),
+    })
+  );
+
   return out;
 }
 
@@ -1619,6 +1715,8 @@ export async function createAdminProduct(
       original_price: sanitized.original_price,
       cost_price: sanitized.cost_price,
       unit: sanitized.unit,
+      pack_unit: sanitized.pack_unit ?? null,
+      pack_qty: sanitized.pack_qty ?? null,
       stock_status: sanitized.stock_status,
       stock_qty: sanitized.stock_qty,
       min_stock: sanitized.min_stock,
@@ -1647,6 +1745,8 @@ export async function createAdminProduct(
     original_price: sanitized.original_price,
     cost_price: sanitized.cost_price,
     unit: sanitized.unit,
+    pack_unit: sanitized.pack_unit ?? null,
+    pack_qty: sanitized.pack_qty ?? null,
     stock_status: sanitized.stock_status,
     stock_qty: sanitized.stock_qty,
     min_stock: sanitized.min_stock,
@@ -1666,7 +1766,7 @@ export async function createAdminProduct(
     .from('products')
     .insert(insertPayload)
     .select(
-      'id, village_id, master_product_id, category_id, name, barcode, description, price, original_price, unit, stock_status, stock_qty, min_stock, cost_price, track_stock, image_url, is_featured, sort_order, purchase_limit_enabled, purchase_limit_identity, purchase_limit_max_qty, purchase_limit_period, updated_at, categories(id, name), villages(id, name, business_name)'
+      'id, village_id, master_product_id, category_id, name, barcode, description, price, original_price, unit, pack_unit, pack_qty, stock_status, stock_qty, min_stock, cost_price, track_stock, image_url, is_featured, sort_order, purchase_limit_enabled, purchase_limit_identity, purchase_limit_max_qty, purchase_limit_period, updated_at, categories(id, name), villages(id, name, business_name)'
     )
     .single();
 
@@ -1770,9 +1870,41 @@ export async function updateAdminProduct(
     const nextImageUrl =
       sanitized.image_url !== undefined ? sanitized.image_url : oldImageUrl;
 
+    const nextLimitEnabled =
+      sanitized.purchase_limit_enabled !== undefined
+        ? sanitized.purchase_limit_enabled
+        : Boolean(existing.purchase_limit_enabled);
+    const nextUnit = sanitized.unit !== undefined ? sanitized.unit : existing.unit;
+    const resolvedPackUnit =
+      !existing.master_product_id && nextLimitEnabled
+        ? null
+        : sanitized.pack_unit !== undefined
+          ? sanitized.pack_unit
+          : existing.pack_unit ?? null;
+    const resolvedPackQty =
+      !existing.master_product_id && nextLimitEnabled
+        ? null
+        : sanitized.pack_qty !== undefined
+          ? sanitized.pack_qty
+          : existing.pack_qty ?? null;
+
+    if ((resolvedPackUnit && !resolvedPackQty) || (!resolvedPackUnit && resolvedPackQty)) {
+      throw new Error('Satuan kemasan dan isi per kemasan harus diisi bersamaan.');
+    }
+
+    if (
+      resolvedPackUnit &&
+      nextUnit &&
+      resolvedPackUnit.toLowerCase() === String(nextUnit).trim().toLowerCase()
+    ) {
+      throw new Error('Satuan kemasan harus berbeda dari satuan eceran.');
+    }
+
     const updated = syncDemoProductStockStatus({
       ...existing,
       ...sanitized,
+      pack_unit: resolvedPackUnit,
+      pack_qty: resolvedPackQty,
       price: nextPrice,
       original_price: nextOrig,
       category_id: nextCategoryId,
@@ -1841,7 +1973,7 @@ export async function updateAdminProduct(
 
   const { data, error } = await query
     .select(
-      'id, village_id, master_product_id, category_id, name, barcode, description, price, original_price, unit, stock_status, stock_qty, min_stock, cost_price, track_stock, image_url, is_featured, sort_order, purchase_limit_enabled, purchase_limit_identity, purchase_limit_max_qty, purchase_limit_period, updated_at, categories(id, name), villages(id, name, business_name)'
+      'id, village_id, master_product_id, category_id, name, barcode, description, price, original_price, unit, pack_unit, pack_qty, stock_status, stock_qty, min_stock, cost_price, track_stock, image_url, is_featured, sort_order, purchase_limit_enabled, purchase_limit_identity, purchase_limit_max_qty, purchase_limit_period, updated_at, categories(id, name), villages(id, name, business_name)'
     )
     .single();
 
@@ -2250,6 +2382,11 @@ function normalizeMasterProductRow(row) {
         : null,
     cost_price: Number(row.cost_price ?? 0),
     unit: row.unit || 'pcs',
+    pack_unit: row.pack_unit ? String(row.pack_unit).trim() : null,
+    pack_qty:
+      row.pack_qty !== null && row.pack_qty !== undefined && row.pack_qty !== ''
+        ? Number(row.pack_qty)
+        : null,
     image_url: row.image_url ?? null,
     is_active: row.is_active === undefined ? true : Boolean(row.is_active),
     sort_order: Number(row.sort_order ?? 0),
@@ -2350,6 +2487,15 @@ function validateAndSanitizeMasterProductInput(payload, { isPartial = false } = 
     out.sort_order = Math.round(Number(payload.sort_order));
   }
 
+  Object.assign(
+    out,
+    parsePackUnitFields(payload, {
+      isPartial,
+      baseUnit: out.unit,
+      purchaseLimitEnabled: false,
+    })
+  );
+
   return out;
 }
 
@@ -2372,7 +2518,7 @@ export async function getMasterProducts({
       let query = supabase
         .from('master_products')
         .select(
-          'id, category_id, name, barcode, description, price, original_price, cost_price, unit, image_url, is_active, sort_order, created_by, created_at, updated_at, categories(id, name)'
+          'id, category_id, name, barcode, description, price, original_price, cost_price, unit, pack_unit, pack_qty, image_url, is_active, sort_order, created_by, created_at, updated_at, categories(id, name)'
         )
         .order('sort_order', { ascending: true })
         .order('name', { ascending: true });
@@ -2436,12 +2582,14 @@ export async function createMasterProduct(
       original_price: sanitized.original_price,
       cost_price: sanitized.cost_price,
       unit: sanitized.unit,
+      pack_unit: sanitized.pack_unit ?? null,
+      pack_qty: sanitized.pack_qty ?? null,
       image_url: sanitized.image_url,
       is_active: sanitized.is_active,
       ...(sanitized.sort_order !== undefined ? { sort_order: sanitized.sort_order } : {}),
     })
     .select(
-      'id, category_id, name, barcode, description, price, original_price, cost_price, unit, image_url, is_active, sort_order, created_by, created_at, updated_at, categories(id, name)'
+      'id, category_id, name, barcode, description, price, original_price, cost_price, unit, pack_unit, pack_qty, image_url, is_active, sort_order, created_by, created_at, updated_at, categories(id, name)'
     )
     .single();
 
@@ -2544,7 +2692,7 @@ export async function updateMasterProduct(
     .update(sanitized)
     .eq('id', mid)
     .select(
-      'id, category_id, name, barcode, description, price, original_price, cost_price, unit, image_url, is_active, sort_order, created_by, created_at, updated_at, categories(id, name)'
+      'id, category_id, name, barcode, description, price, original_price, cost_price, unit, pack_unit, pack_qty, image_url, is_active, sort_order, created_by, created_at, updated_at, categories(id, name)'
     )
     .single();
 
@@ -4167,10 +4315,19 @@ export async function checkAdminPurchaseLimit(
   const cleanKk = sanitizeDigitId(kkNumber, 16);
   const safeItems = Array.isArray(items)
     ? items
-        .map((it) => ({
-          product_id: String(it.product_id ?? it.productId ?? it.id ?? '').trim(),
-          qty: Math.max(1, Math.round(Number(it.qty) || 1)),
-        }))
+        .map((it) => {
+          const factor = Math.max(
+            1,
+            Math.round(Number(it.conversion_factor ?? it.conversionFactor ?? 1) || 1)
+          );
+          const unit = String(it.unit || '').trim();
+          return {
+            product_id: String(it.product_id ?? it.productId ?? it.id ?? '').trim(),
+            qty: Math.max(1, Math.round(Number(it.qty) || 1)),
+            ...(factor > 1 ? { conversion_factor: factor } : {}),
+            ...(unit ? { unit } : {}),
+          };
+        })
         .filter((it) => it.product_id)
     : [];
 
@@ -4242,13 +4399,28 @@ export async function saveAdminOrderWithLimits(
   }
 
   const safeItems = Array.isArray(payload.items)
-    ? payload.items.map((it) => ({
-        product_id: String(it.product_id ?? it.productId ?? it.id ?? '').trim(),
-        name: String(it.name || 'Produk').trim(),
-        qty: Math.max(1, Math.round(Number(it.qty) || 1)),
-        price: Math.max(0, Math.round(Number(it.price) || 0)),
-        unit: String(it.unit || 'pcs').trim(),
-      }))
+    ? payload.items.map((it) => {
+        const qty = Math.max(1, Math.round(Number(it.qty) || 1));
+        const factor = Math.max(
+          1,
+          Math.round(Number(it.conversion_factor ?? it.conversionFactor ?? 1) || 1)
+        );
+        const baseUnit = String(it.base_unit ?? it.baseUnit ?? '').trim();
+        return {
+          product_id: String(it.product_id ?? it.productId ?? it.id ?? '').trim(),
+          name: String(it.name || 'Produk').trim(),
+          qty,
+          price: Math.max(0, Math.round(Number(it.price) || 0)),
+          unit: String(it.unit || 'pcs').trim(),
+          ...(factor > 1
+            ? {
+                conversion_factor: factor,
+                base_qty: qty * factor,
+                ...(baseUnit ? { base_unit: baseUnit } : {}),
+              }
+            : {}),
+        };
+      })
     : [];
 
   const totalQty = safeItems.reduce((sum, it) => sum + it.qty, 0);
@@ -4325,8 +4497,8 @@ const PO_LIVE_SELECT = `
   villages(id, name, business_name),
   supplier:suppliers(id, village_id, name, phone, address, payment_term_days, is_po_agrinas, is_active),
   items:purchase_order_items(
-    id, po_id, product_id, qty_ordered, qty_received, qty_returned, unit_cost, subtotal,
-    product:products(id, name, unit, barcode, stock_qty, cost_price)
+    id, po_id, product_id, unit, conversion_factor, qty_ordered, qty_received, qty_returned, unit_cost, subtotal,
+    product:products(id, name, unit, pack_unit, pack_qty, barcode, stock_qty, cost_price)
   )
 `;
 
@@ -4336,16 +4508,32 @@ function normalizePurchaseOrderRow(row) {
   const items = Array.isArray(row.items)
     ? row.items.map((it) => {
         const prod = it.product || null;
+        const baseUnit = prod?.unit || it.product_unit || 'pcs';
+        const factor = Math.max(
+          1,
+          Math.round(Number(it.conversion_factor ?? 1) || 1)
+        );
+        const qtyOrdered = Number(it.qty_ordered ?? 0);
         return {
           id: it.id,
           po_id: it.po_id || row.id,
           product_id: it.product_id,
           product_name: prod?.name || it.product_name || 'Produk',
-          product_unit: prod?.unit || it.product_unit || 'pcs',
+          product_unit: baseUnit,
+          product_pack_unit: prod?.pack_unit ?? it.product_pack_unit ?? null,
+          product_pack_qty:
+            prod?.pack_qty !== null && prod?.pack_qty !== undefined
+              ? Number(prod.pack_qty)
+              : it.product_pack_qty !== null && it.product_pack_qty !== undefined
+                ? Number(it.product_pack_qty)
+                : null,
+          unit: String(it.unit || '').trim() || baseUnit,
+          conversion_factor: factor,
+          base_qty: Number(it.base_qty ?? qtyOrdered * factor),
           product_barcode: prod?.barcode ?? it.product_barcode ?? null,
           current_stock_qty: Number(prod?.stock_qty ?? it.current_stock_qty ?? 0),
           current_cost_price: Number(prod?.cost_price ?? it.current_cost_price ?? 0),
-          qty_ordered: Number(it.qty_ordered ?? 0),
+          qty_ordered: qtyOrdered,
           qty_received: Number(it.qty_received ?? 0),
           qty_returned: Number(it.qty_returned ?? 0),
           unit_cost: Number(it.unit_cost ?? 0),
@@ -4867,12 +5055,16 @@ export async function updateAdminPurchaseOrder(poId, payload = {}, options = {})
     const normalizedItems = payload.items.map((it) => {
       const qty = Math.round(Number(it.qty_ordered ?? it.qty ?? 0));
       const unitCost = Math.round(Number(it.unit_cost ?? 0));
+      const factor = Math.max(1, Math.round(Number(it.conversion_factor ?? 1) || 1));
+      const unit = String(it.unit || '').trim();
       if (!it.product_id || !Number.isFinite(qty) || qty <= 0 || !Number.isFinite(unitCost) || unitCost < 0) {
         throw new Error('Item PO harus memiliki produk, jumlah > 0, dan harga beli >= 0.');
       }
       return {
         po_id: poId,
         product_id: it.product_id,
+        ...(unit ? { unit } : {}),
+        ...(factor > 1 ? { conversion_factor: factor } : {}),
         qty_ordered: qty,
         unit_cost: unitCost,
         subtotal: qty * unitCost,
@@ -5003,12 +5195,16 @@ export async function createPoNote(
 
   const cleanItems = rawItems.map((it) => {
     const qty = Math.round(Number(it.qty ?? it.qty_ordered ?? 0));
+    const factor = Math.max(1, Math.round(Number(it.conversion_factor ?? 1) || 1));
+    const unit = String(it.unit || '').trim();
     if (!it.product_id || !Number.isFinite(qty) || qty <= 0) {
       throw new Error('Setiap item wajib memilih produk dari katalog dengan jumlah > 0.');
     }
     return {
       product_id: it.product_id,
       qty,
+      ...(unit ? { unit } : {}),
+      ...(factor > 1 ? { conversion_factor: factor } : {}),
     };
   });
 

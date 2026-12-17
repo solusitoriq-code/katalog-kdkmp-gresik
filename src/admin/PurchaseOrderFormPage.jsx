@@ -36,11 +36,16 @@ import {
   getAdminSuppliers,
   updateAdminPurchaseOrder,
 } from '../lib/api';
-import { getJakartaTodayDateString } from '../lib/inventory';
+import {
+  getJakartaTodayDateString,
+  getProductPackOption,
+  resolveProductSaleUnit,
+} from '../lib/inventory';
 import { formatDigitsInput, parseFormattedInt } from '../lib/format';
 import { useAuth } from './AuthContext';
 import { BarcodeScannerModal } from './BarcodeScannerModal';
 import { SuppliersSheet } from './SuppliersSheet';
+import { ProductUnitToggle } from '../features/catalog/ProductUnitToggle';
 
 const PO_STATUS_CONFIG = {
   draft: { label: 'Menunggu POS Asli', variant: 'warn' },
@@ -54,14 +59,33 @@ function isPendingPosStatus(status) {
   return status === 'draft' || status === 'ordered' || status === 'partial';
 }
 
+function buildDraftPoItemFromProduct(prod, qty = 1) {
+  const baseUnit = String(prod.unit || 'pcs').trim() || 'pcs';
+  return {
+    product_id: prod.id,
+    product_name: prod.name,
+    product_unit: baseUnit,
+    unit: baseUnit,
+    conversion_factor: 1,
+    current_stock_qty: Number(prod.stock_qty ?? 0),
+    qtyDigits: String(Math.max(1, Number(qty) || 1)),
+  };
+}
+
 function mapPoItemsToDraft(items = []) {
-  return items.map((it) => ({
-    product_id: it.product_id,
-    product_name: it.product_name || 'Produk',
-    product_unit: it.product_unit || 'pcs',
-    current_stock_qty: Number(it.current_stock_qty ?? 0),
-    qtyDigits: String(Math.max(1, Number(it.qty_ordered ?? it.qty ?? 1))),
-  }));
+  return items.map((it) => {
+    const baseUnit = String(it.product_unit || 'pcs').trim() || 'pcs';
+    const factor = Math.max(1, Math.round(Number(it.conversion_factor ?? 1) || 1));
+    return {
+      product_id: it.product_id,
+      product_name: it.product_name || 'Produk',
+      product_unit: baseUnit,
+      unit: String(it.unit || baseUnit).trim() || baseUnit,
+      conversion_factor: factor,
+      current_stock_qty: Number(it.current_stock_qty ?? 0),
+      qtyDigits: String(Math.max(1, Number(it.qty_ordered ?? it.qty ?? 1))),
+    };
+  });
 }
 
 const EMPTY_SEARCH_PARAMS = new URLSearchParams();
@@ -147,15 +171,7 @@ function PurchaseOrderFormBody({
     if (!isDetailRoute && preselectProductId && Array.isArray(initialProducts)) {
       const match = initialProducts.find((p) => p.id === preselectProductId);
       if (match) {
-        return [
-          {
-            product_id: match.id,
-            product_name: match.name,
-            product_unit: match.unit || 'pcs',
-            current_stock_qty: Number(match.stock_qty ?? 0),
-            qtyDigits: '1',
-          },
-        ];
+        return [buildDraftPoItemFromProduct(match, 1)];
       }
     }
     return [];
@@ -233,16 +249,7 @@ function PurchaseOrderFormBody({
           if (match) {
             setDraftItems((prev) => {
               if (prev.some((it) => it.product_id === match.id)) return prev;
-              return [
-                ...prev,
-                {
-                  product_id: match.id,
-                  product_name: match.name,
-                  product_unit: match.unit || 'pcs',
-                  current_stock_qty: Number(match.stock_qty ?? 0),
-                  qtyDigits: '1',
-                },
-              ];
+              return [...prev, buildDraftPoItemFromProduct(match, 1)];
             });
           }
         }
@@ -325,16 +332,7 @@ function PurchaseOrderFormBody({
             : it
         );
       }
-      return [
-        ...prev,
-        {
-          product_id: prod.id,
-          product_name: prod.name,
-          product_unit: prod.unit || 'pcs',
-          current_stock_qty: Number(prod.stock_qty ?? 0),
-          qtyDigits: '1',
-        },
-      ];
+      return [...prev, buildDraftPoItemFromProduct(prod, 1)];
     });
   };
 
@@ -360,6 +358,23 @@ function PurchaseOrderFormBody({
     );
   };
 
+  const handleUpdateUnit = (productId, targetUnit) => {
+    const prod = products.find((p) => p.id === productId);
+    if (!prod) return;
+    const sale = resolveProductSaleUnit(prod, targetUnit, { allowWhenLimited: false });
+    setDraftItems((prev) =>
+      prev.map((it) =>
+        it.product_id === productId
+          ? {
+              ...it,
+              unit: sale.unit,
+              conversion_factor: sale.conversionFactor,
+            }
+          : it
+      )
+    );
+  };
+
   const handleRemoveItem = (productId) => {
     setDraftItems((prev) => prev.filter((it) => it.product_id !== productId));
   };
@@ -380,12 +395,18 @@ function PurchaseOrderFormBody({
         setError(`Jumlah untuk "${it.product_name}" harus lebih dari 0.`);
         return null;
       }
-      items.push({
+      const factor = Math.max(1, Math.round(Number(it.conversion_factor ?? 1) || 1));
+      const itemPayload = {
         product_id: it.product_id,
         qty,
         qty_ordered: qty,
         unit_cost: 0,
-      });
+      };
+      if (factor > 1) {
+        itemPayload.unit = it.unit;
+        itemPayload.conversion_factor = factor;
+      }
+      items.push(itemPayload);
     }
     return items;
   };
@@ -847,6 +868,13 @@ function PurchaseOrderFormBody({
           <div className="divide-y divide-border rounded-lg border border-border">
             {draftItems.map((it) => {
               const qty = parseFormattedInt(it.qtyDigits) ?? 0;
+              const prod = products.find((p) => p.id === it.product_id);
+              const packOption = prod
+                ? getProductPackOption(prod, { allowWhenLimited: false })
+                : null;
+              const factor = Math.max(1, Math.round(Number(it.conversion_factor ?? 1) || 1));
+              const activeUnit = it.unit || it.product_unit;
+              const baseAddQty = qty * factor;
 
               return (
                 <div
@@ -856,8 +884,24 @@ function PurchaseOrderFormBody({
                   <div className="min-w-0 flex-1">
                     <div className="font-semibold text-sm text-text">{it.product_name}</div>
                     <div className="mt-0.5 text-xs text-text-3 tabular-nums">
-                      Satuan: {it.product_unit} · Stok saat ini: <Num value={it.current_stock_qty} />
+                      Satuan: {activeUnit}
+                      {factor > 1 ? (
+                        <>
+                          {' '}· Masuk stok: +<Num value={baseAddQty} /> {it.product_unit}
+                        </>
+                      ) : null}{' '}
+                      · Stok saat ini: <Num value={it.current_stock_qty} />
                     </div>
+                    {canEditFields && packOption && (
+                      <ProductUnitToggle
+                        baseUnit={prod.unit || it.product_unit}
+                        packOption={packOption}
+                        selectedUnit={activeUnit}
+                        onChange={(nextUnit) => handleUpdateUnit(it.product_id, nextUnit)}
+                        size="sm"
+                        className="mt-2 max-w-[220px]"
+                      />
+                    )}
                   </div>
 
                   <div className="flex items-center gap-2 sm:shrink-0">
@@ -873,7 +917,12 @@ function PurchaseOrderFormBody({
                       </div>
                     ) : (
                       <div className="text-right text-sm font-bold text-text tabular-nums">
-                        <Num value={qty} /> {it.product_unit}
+                        <Num value={qty} /> {activeUnit}
+                        {factor > 1 ? (
+                          <div className="text-xs font-normal text-text-3">
+                            +<Num value={baseAddQty} /> {it.product_unit}
+                          </div>
+                        ) : null}
                       </div>
                     )}
 

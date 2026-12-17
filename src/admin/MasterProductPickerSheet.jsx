@@ -335,6 +335,14 @@ export function MasterProductPickerSheet({
                       className="text-sm font-bold text-primary-700"
                     />
                     <span className="text-text-2">/ {selectedMaster.unit}</span>
+                    {!purchaseLimitEnabled &&
+                      selectedMaster.pack_unit &&
+                      Number(selectedMaster.pack_qty) >= 2 && (
+                        <span className="text-text-3">
+                          · <Money value={selectedMaster.price * selectedMaster.pack_qty} />/
+                          {selectedMaster.pack_unit} (×<Num value={selectedMaster.pack_qty} />)
+                        </span>
+                      )}
                   </div>
                   {selectedMaster.original_price > selectedMaster.price && (
                     <Money
@@ -452,6 +460,12 @@ export function MasterProductPickerSheet({
                   {purchaseLimitEnabled ? 'Aktif' : 'Nonaktif'}
                 </button>
               </div>
+              {purchaseLimitEnabled && selectedMaster.pack_unit && (
+                <p className="text-xs font-medium text-warn-700">
+                  Produk subsidi hanya dijual eceran ({selectedMaster.unit}); kemasan{' '}
+                  {selectedMaster.pack_unit} dinonaktifkan.
+                </p>
+              )}
 
               {purchaseLimitEnabled && (
                 <div className="grid grid-cols-1 gap-3 border-t border-border pt-3 md:grid-cols-3">
@@ -645,6 +659,12 @@ export function MasterProductPickerSheet({
                                 className="font-bold text-primary-700"
                               />
                               <span className="text-text-2">/ {item.unit}</span>
+                              {item.pack_unit && Number(item.pack_qty) >= 2 && (
+                                <span className="text-text-3">
+                                  · <Money value={item.price * item.pack_qty} />/{item.pack_unit} (×
+                                  <Num value={item.pack_qty} />)
+                                </span>
+                              )}
                               <span className="text-text-3">
                                 HPP <Money value={item.cost_price ?? 0} />
                               </span>

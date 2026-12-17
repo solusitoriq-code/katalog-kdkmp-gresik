@@ -898,5 +898,101 @@ describe('Checkout & WhatsApp (S07)', () => {
     expect(allowedLogRecorder).toHaveBeenCalledTimes(1);
     expect(allowedOpenWa).toHaveBeenCalledTimes(1);
   });
+
+  it('renders pack unit summary lines and submits conversion_factor/base_qty cleanly to submitPublicOrder & WA', async () => {
+    const items = [
+      {
+        productId: 'cleo-220',
+        name: 'Cleo 220ml',
+        unit: 'botol',
+        price: 2500,
+        qty: 4,
+      },
+      {
+        productId: 'cleo-220',
+        name: 'Cleo 220ml',
+        unit: 'ctn',
+        baseUnit: 'botol',
+        conversionFactor: 24,
+        price: 60000,
+        qty: 1,
+      },
+    ];
+
+    const summaryHtml = renderToStaticMarkup(
+      <CheckoutOrderSummary
+        items={items}
+        village={{ id: 'v-golokan', delivery_fee: 0, free_delivery_min: 0 }}
+        deliveryMethod="Ambil di Koperasi"
+      />
+    );
+    expect(summaryHtml).toContain('>4<');
+    expect(summaryHtml).toContain('ctn');
+    expect(summaryHtml).toContain('>24<');
+    expect(summaryHtml).toContain('Rp 70.000');
+
+    let capturedSubmitPayload = null;
+    const submitRes = await submitCheckoutOrderWithLimits({
+      village: {
+        id: '00000000-0000-4000-8000-352509200800',
+        business_name: 'KDKMP Desa Golokan',
+        whatsapp_number: '6281234567801',
+        delivery_fee: 0,
+        free_delivery_min: 0,
+      },
+      items,
+      products: [
+        {
+          id: 'cleo-220',
+          name: 'Cleo 220ml',
+          unit: 'botol',
+          pack_unit: 'ctn',
+          pack_qty: 24,
+          price: 2500,
+          stock_qty: 40,
+          track_stock: true,
+          stock_status: 'ready',
+          purchase_limit_enabled: false,
+        },
+      ],
+      buyer: {
+        name: 'Pak Rofi',
+        address: '',
+        deliveryMethod: 'Ambil di Koperasi',
+        paymentMethod: 'COD',
+        nik: '',
+        kkNumber: '',
+      },
+      now: '2026-12-01T10:00:00+07:00',
+      onSubmitPublicOrder: async (payload) => {
+        capturedSubmitPayload = payload;
+        return { id: 'ord-cleo-1', order_number: 'ORD-CLEO-1', ...payload };
+      },
+      onRecordOrderLog: async () => ({ id: 'log-1' }),
+      onOpenWa: () => true,
+    });
+
+    expect(capturedSubmitPayload.items).toEqual([
+      {
+        product_id: 'cleo-220',
+        name: 'Cleo 220ml',
+        qty: 4,
+        price: 2500,
+        unit: 'botol',
+      },
+      {
+        product_id: 'cleo-220',
+        name: 'Cleo 220ml',
+        qty: 1,
+        price: 60000,
+        unit: 'ctn',
+        conversion_factor: 24,
+        base_qty: 24,
+        base_unit: 'botol',
+      },
+    ]);
+    expect(submitRes.message).toContain('Cleo 220ml (4x)');
+    expect(submitRes.message).toContain('Cleo 220ml (1 ctn @24 botol)');
+  });
 });
 

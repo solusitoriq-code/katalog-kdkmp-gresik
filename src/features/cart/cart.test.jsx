@@ -307,4 +307,81 @@ describe('Cart utilities & CartContext (S06)', () => {
     expect(html).toContain('Gratis ongkir terpenuhi');
     expect(html).toContain('Rp 144.000');
   });
+
+  it('supports retail + carton lines sharing stock_qty and enforces retail-only downgrade if product becomes limited', () => {
+    const cleo = {
+      id: 'cleo-220',
+      name: 'Cleo 220ml',
+      unit: 'botol',
+      pack_unit: 'ctn',
+      pack_qty: 24,
+      price: 2500,
+      stock_status: 'ready',
+      track_stock: true,
+      stock_qty: 30,
+      purchase_limit_enabled: false,
+    };
+
+    const revalMixed = revalidateCartItems(
+      [
+        {
+          productId: 'cleo-220',
+          name: 'Cleo 220ml',
+          unit: 'ctn',
+          baseUnit: 'botol',
+          conversionFactor: 24,
+          price: 60000,
+          qty: 1,
+        },
+        {
+          productId: 'cleo-220',
+          name: 'Cleo 220ml',
+          unit: 'botol',
+          price: 2500,
+          qty: 10,
+        },
+      ],
+      [cleo]
+    );
+    expect(revalMixed.items).toHaveLength(2);
+    expect(revalMixed.items[0]).toMatchObject({ unit: 'ctn', qty: 1, conversionFactor: 24 });
+    // Remaining stock is 30 - 24 = 6 botol
+    expect(revalMixed.items[1]).toMatchObject({ unit: 'botol', qty: 6 });
+
+    // When product becomes subsidized, carton item falls back strictly to retail base unit
+    const revalSubsidized = revalidateCartItems(
+      [
+        {
+          productId: 'cleo-220',
+          name: 'Cleo 220ml',
+          unit: 'ctn',
+          conversionFactor: 24,
+          price: 60000,
+          qty: 1,
+        },
+      ],
+      [{ ...cleo, purchase_limit_enabled: true, purchase_limit_max_qty: 3 }]
+    );
+    expect(revalSubsidized.items).toEqual([
+      {
+        productId: 'cleo-220',
+        name: 'Cleo 220ml',
+        unit: 'botol',
+        price: 2500,
+        qty: 1,
+      },
+    ]);
+
+    const panelHtml = renderToStaticMarkup(
+      <CartPanel
+        items={revalMixed.items}
+        village={{ id: 'v1', free_delivery_min: 100000 }}
+        onCheckout={() => {}}
+      />
+    );
+    expect(panelHtml).toContain('/ ctn');
+    expect(panelHtml).toContain('Isi');
+    expect(panelHtml).toContain('24');
+    expect(panelHtml).toContain('/ botol');
+  });
 });

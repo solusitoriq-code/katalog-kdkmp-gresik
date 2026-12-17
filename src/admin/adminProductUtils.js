@@ -67,6 +67,96 @@ export function getInitialUnitState(unit, standardUnits = []) {
   return { unitSelect: 'lainnya', customUnit: clean };
 }
 
+export const DEFAULT_PACK_UNIT_SUGGESTIONS = ['karton', 'ctn', 'dus', 'pack', 'lusin'];
+
+export function resolvePackUnitOptions(availableUnitNames = [], baseUnit = '') {
+  const baseKey = String(baseUnit || '').trim().toLowerCase();
+  const seen = new Set();
+  const merged = [];
+  for (const candidate of [...DEFAULT_PACK_UNIT_SUGGESTIONS, ...(availableUnitNames || [])]) {
+    const clean = String(candidate || '').trim();
+    if (!clean || clean === 'lainnya') continue;
+    const key = clean.toLowerCase();
+    if (key === baseKey || seen.has(key)) continue;
+    seen.add(key);
+    merged.push(clean);
+  }
+  return [
+    { value: '', label: 'Tidak ada (eceran saja)' },
+    ...merged.map((u) => ({ value: u, label: u })),
+    { value: 'lainnya', label: 'Lainnya' },
+  ];
+}
+
+export function getInitialPackUnitState(packUnit, packQty, packUnitOptions = []) {
+  const cleanUnit = String(packUnit ?? '').trim();
+  const cleanQty =
+    packUnit && packQty !== null && packQty !== undefined && Number(packQty) >= 2
+      ? String(Math.round(Number(packQty)))
+      : '';
+  if (!cleanUnit) {
+    return { packUnitSelect: '', customPackUnit: '', packQty: cleanQty };
+  }
+  const knownValues = (packUnitOptions || [])
+    .map((opt) => (typeof opt === 'string' ? opt : opt?.value))
+    .filter((v) => v && v !== 'lainnya');
+  const match = knownValues.find((v) => v.toLowerCase() === cleanUnit.toLowerCase());
+  if (match) {
+    return { packUnitSelect: match, customPackUnit: '', packQty: cleanQty };
+  }
+  return { packUnitSelect: 'lainnya', customPackUnit: cleanUnit, packQty: cleanQty };
+}
+
+export function validatePackUnitFields({
+  unit = 'pcs',
+  packUnitSelect = '',
+  customPackUnit = '',
+  packQty = '',
+  purchaseLimitEnabled = false,
+} = {}) {
+  if (purchaseLimitEnabled) {
+    return { ok: true, errors: {}, pack_unit: null, pack_qty: null };
+  }
+
+  const rawUnit =
+    packUnitSelect === 'lainnya'
+      ? String(customPackUnit ?? '').trim()
+      : String(packUnitSelect ?? '').trim();
+  const rawQtyStr = String(packQty ?? '').trim();
+  const hasQty = rawQtyStr !== '';
+
+  if (!rawUnit && !hasQty) {
+    return { ok: true, errors: {}, pack_unit: null, pack_qty: null };
+  }
+
+  const errors = {};
+  if (!rawUnit) {
+    errors.pack_unit = 'Satuan kemasan wajib dipilih.';
+  } else if (rawUnit.toLowerCase() === String(unit || '').trim().toLowerCase()) {
+    errors.pack_unit = 'Satuan kemasan harus berbeda dari satuan eceran.';
+  }
+
+  if (!hasQty) {
+    errors.pack_qty = 'Isi per kemasan wajib diisi.';
+  } else {
+    const parsedQty = Number(rawQtyStr);
+    if (!Number.isFinite(parsedQty) || !Number.isInteger(parsedQty) || parsedQty < 2) {
+      errors.pack_qty = 'Isi per kemasan minimal 2.';
+    }
+  }
+
+  if (Object.keys(errors).length > 0) {
+    return { ok: false, errors, pack_unit: null, pack_qty: null };
+  }
+
+  return {
+    ok: true,
+    errors: {},
+    pack_unit: rawUnit,
+    pack_qty: Math.round(Number(rawQtyStr)),
+  };
+}
+
 export function applyOptimisticProductPatch(products, productId, patch) {
   return (products || []).map((item) =>
     item.id === productId ? { ...item, ...patch } : item

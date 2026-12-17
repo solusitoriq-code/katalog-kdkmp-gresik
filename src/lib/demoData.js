@@ -2,7 +2,9 @@ import { isReservedSlug } from '../config/reservedSlugs';
 import { isValidPhone, normalizePhone } from './whatsapp';
 import { SUPER_ADMIN_USER_ID, ORDER_STATUSES } from './demoConstants';
 import {
+  computeOrderItemBaseQty,
   getJakartaTodayDateString,
+  resolveProductSaleUnit,
   shiftIsoDate,
 } from './inventory';
 import {
@@ -52,6 +54,8 @@ export const INITIAL_DEMO_PRODUCT_UNITS = [
   { id: 'unit-8', name: 'dus', sort_order: 8, created_at: '2026-11-09T00:00:00Z' },
   { id: 'unit-9', name: 'gram', sort_order: 9, created_at: '2026-11-09T00:00:00Z' },
   { id: 'unit-10', name: 'lusin', sort_order: 10, created_at: '2026-11-09T00:00:00Z' },
+  { id: 'unit-11', name: 'karton', sort_order: 11, created_at: '2026-11-09T00:00:00Z' },
+  { id: 'unit-12', name: 'ctn', sort_order: 12, created_at: '2026-11-09T00:00:00Z' },
 ];
 
 const GOLOKAN_VILLAGE_ID = '00000000-0000-4000-8000-352509200800';
@@ -664,6 +668,15 @@ function toCatalogProductShape(p, categoryName = p.category_name ?? null) {
         ? Number(p.original_price)
         : null,
     unit: p.unit || 'pcs',
+    pack_unit: normalizePurchaseLimitConfig(p).enabled
+      ? null
+      : p.pack_unit
+        ? String(p.pack_unit).trim()
+        : null,
+    pack_qty:
+      !normalizePurchaseLimitConfig(p).enabled && p.pack_unit && Number(p.pack_qty) >= 2
+        ? Math.round(Number(p.pack_qty))
+        : null,
     stock_status: p.stock_status || 'ready',
     stock_qty: Math.max(0, Math.floor(Number(p.stock_qty ?? 0) || 0)),
     track_stock: p.track_stock !== false,
@@ -1831,6 +1844,8 @@ export function getDemoAdminProductsByVillageId(villageId) {
         category_name: p.category_id ? (catMap.get(p.category_id) ?? null) : null,
         kdkmp_name: kdkmpName,
         village_name: villageName,
+        pack_unit: !limitCfg.enabled && p.pack_unit ? String(p.pack_unit).trim() : null,
+        pack_qty: !limitCfg.enabled && p.pack_unit && Number(p.pack_qty) >= 2 ? Math.round(Number(p.pack_qty)) : null,
         purchase_limit_enabled: limitCfg.enabled,
         purchase_limit_identity: limitCfg.identity,
         purchase_limit_max_qty: limitCfg.maxQty,
@@ -1858,6 +1873,8 @@ export function getAllDemoAdminProducts() {
         category_name: p.category_id ? (catMap.get(p.category_id) ?? p.category_name ?? null) : null,
         kdkmp_name: kdkmpName,
         village_name: villageName,
+        pack_unit: !limitCfg.enabled && p.pack_unit ? String(p.pack_unit).trim() : null,
+        pack_qty: !limitCfg.enabled && p.pack_unit && Number(p.pack_qty) >= 2 ? Math.round(Number(p.pack_qty)) : null,
         purchase_limit_enabled: limitCfg.enabled,
         purchase_limit_identity: limitCfg.identity,
         purchase_limit_max_qty: limitCfg.maxQty,
@@ -1911,6 +1928,39 @@ export function findDemoMasterProductById(masterProductId) {
   };
 }
 
+function normalizeDemoPackUnit({
+  unit = 'pcs',
+  pack_unit = null,
+  pack_qty = null,
+  purchase_limit_enabled = false,
+} = {}) {
+  const cleanUnit = String(unit || 'pcs').trim() || 'pcs';
+  const rawPackUnit = pack_unit === undefined || pack_unit === null ? '' : String(pack_unit).trim();
+  const hasPackQty = pack_qty !== undefined && pack_qty !== null && String(pack_qty).trim() !== '';
+
+  if (purchase_limit_enabled) {
+    if (rawPackUnit || hasPackQty) {
+      throw new Error('Produk dengan batas pembelian KTP/KK hanya dapat dijual eceran.');
+    }
+    return { pack_unit: null, pack_qty: null };
+  }
+
+  if (!rawPackUnit && !hasPackQty) {
+    return { pack_unit: null, pack_qty: null };
+  }
+  if (!rawPackUnit || !hasPackQty) {
+    throw new Error('Satuan kemasan dan isi per kemasan harus diisi bersamaan.');
+  }
+  const parsedQty = Number(pack_qty);
+  if (!Number.isFinite(parsedQty) || !Number.isInteger(parsedQty) || parsedQty < 2) {
+    throw new Error('Isi per kemasan minimal 2.');
+  }
+  if (rawPackUnit.toLowerCase() === cleanUnit.toLowerCase()) {
+    throw new Error('Satuan kemasan harus berbeda dari satuan eceran.');
+  }
+  return { pack_unit: rawPackUnit, pack_qty: parsedQty };
+}
+
 export function createDemoMasterProduct(payload = {}, { actorUserId = null } = {}) {
   const cleanBarcode = payload.barcode ? String(payload.barcode).trim() : null;
   if (cleanBarcode) {
@@ -1951,6 +2001,12 @@ export function createDemoMasterProduct(payload = {}, { actorUserId = null } = {
         : null,
     cost_price: Math.max(0, Math.round(Number(payload.cost_price ?? 0))),
     unit: String(payload.unit ?? 'pcs').trim() || 'pcs',
+    ...normalizeDemoPackUnit({
+      unit: payload.unit ?? 'pcs',
+      pack_unit: payload.pack_unit,
+      pack_qty: payload.pack_qty,
+      purchase_limit_enabled: false,
+    }),
     image_url: payload.image_url ? String(payload.image_url).trim() : null,
     is_active: payload.is_active === undefined ? true : Boolean(payload.is_active),
     sort_order: Number.isFinite(Number(payload.sort_order))
@@ -2035,6 +2091,21 @@ export function updateDemoMasterProduct(masterProductId, patch = {}) {
     nextOriginalPrice = null;
   }
 
+  const nextUnit =
+    patch.unit !== undefined ? String(patch.unit || 'pcs').trim() || 'pcs' : current.unit;
+  const normalizedPack =
+    patch.pack_unit !== undefined || patch.pack_qty !== undefined || patch.unit !== undefined
+      ? normalizeDemoPackUnit({
+          unit: nextUnit,
+          pack_unit: patch.pack_unit !== undefined ? patch.pack_unit : current.pack_unit,
+          pack_qty: patch.pack_qty !== undefined ? patch.pack_qty : current.pack_qty,
+          purchase_limit_enabled: false,
+        })
+      : {
+          pack_unit: current.pack_unit ?? null,
+          pack_qty: current.pack_qty ?? null,
+        };
+
   const nowIso = new Date().toISOString();
   const updated = {
     ...current,
@@ -2042,7 +2113,9 @@ export function updateDemoMasterProduct(masterProductId, patch = {}) {
     ...(patch.description !== undefined
       ? { description: patch.description ? String(patch.description).trim() : null }
       : {}),
-    ...(patch.unit !== undefined ? { unit: String(patch.unit || 'pcs').trim() || 'pcs' } : {}),
+    unit: nextUnit,
+    pack_unit: normalizedPack.pack_unit,
+    pack_qty: normalizedPack.pack_qty,
     ...(patch.cost_price !== undefined
       ? { cost_price: Math.max(0, Math.round(Number(patch.cost_price))) }
       : {}),
@@ -2077,6 +2150,8 @@ export function updateDemoMasterProduct(masterProductId, patch = {}) {
         category_id: updated.category_id,
         category_name: updated.category_name,
         unit: updated.unit,
+        pack_unit: updated.pack_unit ?? null,
+        pack_qty: updated.pack_qty ?? null,
         barcode: updated.barcode,
         description: updated.description,
         price: updated.price,
@@ -2166,6 +2241,8 @@ export function adoptDemoMasterProduct({
     original_price: master.original_price,
     cost_price: master.cost_price,
     unit: master.unit,
+    pack_unit: master.pack_unit ?? null,
+    pack_qty: master.pack_qty ?? null,
     stock_status: resolvedStatus,
     stock_qty: parsedStockQty,
     min_stock: parsedMinStock,
@@ -3186,6 +3263,69 @@ export function getDemoOrders({
   return list.sort((a, b) => new Date(b.created_at) - new Date(a.created_at));
 }
 
+function normalizeDemoOrderItemsWithPacks(villageId, rawItems = []) {
+  const vid = String(villageId || '').trim();
+  const prods = demoProductsByVillage[vid] || [];
+  const prodById = new Map(prods.map((p) => [p.id, p]));
+  if (!Array.isArray(rawItems)) return [];
+
+  return rawItems.map((it) => {
+    const pid = String(it.product_id ?? it.productId ?? it.id ?? '').trim();
+    const qty = Math.max(1, Math.round(Number(it.qty) || 1));
+    const prod = prodById.get(pid) || null;
+    if (!prod) {
+      const factor = Math.max(1, Math.round(Number(it.conversion_factor ?? 1) || 1));
+      const cleanUnit = String(it.unit || 'pcs').trim() || 'pcs';
+      const baseUnit = String(it.base_unit || cleanUnit).trim() || cleanUnit;
+      const item = {
+        product_id: pid,
+        name: String(it.name || 'Produk').trim(),
+        qty,
+        price: Math.max(0, Math.round(Number(it.price) || 0)),
+        unit: cleanUnit,
+      };
+      if (factor > 1) {
+        item.conversion_factor = factor;
+        item.base_qty = qty * factor;
+        item.base_unit = baseUnit;
+      }
+      return item;
+    }
+
+    const limitCfg = normalizePurchaseLimitConfig(prod);
+    const reqUnit = String(it.unit || '').trim();
+    const prodPackUnit = String(prod.pack_unit || '').trim();
+    if (
+      limitCfg.enabled &&
+      ((prodPackUnit && reqUnit && reqUnit.toLowerCase() === prodPackUnit.toLowerCase()) ||
+        Number(it.conversion_factor) > 1)
+    ) {
+      throw new Error(
+        `Produk bersubsidi ${prod.name} hanya dapat dibeli secara eceran (${prod.unit || 'pcs'}).`
+      );
+    }
+
+    const sale = resolveProductSaleUnit(prod, reqUnit, { allowWhenLimited: false });
+    const baseItem = {
+      product_id: pid,
+      name: String(it.name || prod.name || 'Produk').trim(),
+      qty,
+      price: sale.isPack
+        ? sale.price
+        : it.price !== undefined && it.price !== null && Number.isFinite(Number(it.price))
+          ? Math.max(0, Math.round(Number(it.price)))
+          : sale.price,
+      unit: sale.isPack ? sale.unit : (reqUnit || sale.baseUnit),
+    };
+    if (sale.conversionFactor > 1) {
+      baseItem.conversion_factor = sale.conversionFactor;
+      baseItem.base_qty = qty * sale.conversionFactor;
+      baseItem.base_unit = sale.baseUnit;
+    }
+    return baseItem;
+  });
+}
+
 export function createDemoOrder({
   villageId,
   customerName,
@@ -3214,15 +3354,7 @@ export function createDemoOrder({
   const cleanKk = sanitizeDigitId(customerKk, 16);
   const resolvedCreatedAt = createdAt ? new Date(createdAt).toISOString() : new Date().toISOString();
 
-  const safeItems = Array.isArray(items)
-    ? items.map((it) => ({
-        product_id: String(it.product_id ?? it.productId ?? it.id ?? '').trim(),
-        name: String(it.name || 'Produk').trim(),
-        qty: Math.max(1, Math.round(Number(it.qty) || 1)),
-        price: Math.max(0, Math.round(Number(it.price) || 0)),
-        unit: String(it.unit || 'pcs').trim(),
-      }))
-    : [];
+  const safeItems = normalizeDemoOrderItemsWithPacks(villageId, items);
 
   const computedTotal = total !== undefined
     ? Math.max(0, Math.round(Number(total) || 0))
@@ -3364,7 +3496,7 @@ export function updateDemoOrderStatus(
     const qtyByProd = new Map();
     for (const item of existing.items || []) {
       const pid = String(item.product_id ?? item.productId ?? item.id ?? '').trim();
-      const qty = Math.max(0, Math.round(Number(item.qty) || 0));
+      const qty = computeOrderItemBaseQty(item);
       if (!pid || qty <= 0) continue;
       qtyByProd.set(pid, (qtyByProd.get(pid) || 0) + qty);
     }
@@ -4059,13 +4191,7 @@ export function saveDemoAdminOrderWithLimits(
       note: String(payload.note ?? '').trim(),
     };
     if (!existing.stock_deducted) {
-      const safeItems = itemsToCheck.map((it) => ({
-        product_id: String(it.product_id ?? it.productId ?? it.id ?? '').trim(),
-        name: String(it.name || 'Produk').trim(),
-        qty: Math.max(1, Math.round(Number(it.qty) || 1)),
-        price: Math.max(0, Math.round(Number(it.price) || 0)),
-        unit: String(it.unit || 'pcs').trim(),
-      }));
+      const safeItems = normalizeDemoOrderItemsWithPacks(vid, itemsToCheck);
       const totalQty = safeItems.reduce((sum, it) => sum + it.qty, 0);
       patch.items = safeItems;
       patch.items_count = Math.max(1, Math.round(Number(payload.itemsCount ?? payload.items_count) || totalQty || 1));
@@ -4328,6 +4454,24 @@ function findDemoProductRef(villageId, productId) {
   return list.find((p) => p.id === productId) || null;
 }
 
+function resolveDemoPoItemUnit(prod, raw = {}) {
+  const reqUnit = String(raw?.unit || '').trim();
+  const limitCfg = normalizePurchaseLimitConfig(prod || {});
+  if (
+    limitCfg.enabled &&
+    ((prod?.pack_unit && reqUnit && reqUnit.toLowerCase() === String(prod.pack_unit).trim().toLowerCase()) ||
+      Number(raw?.conversion_factor) > 1)
+  ) {
+    throw new Error(
+      `Produk bersubsidi ${prod.name} hanya dapat dibeli secara eceran (${prod.unit || 'pcs'}).`
+    );
+  }
+  const sale = resolveProductSaleUnit(prod, reqUnit, { allowWhenLimited: false });
+  const factor = sale.conversionFactor;
+  const unit = reqUnit ? sale.unit : (prod?.unit || 'pcs');
+  return { unit, conversionFactor: factor };
+}
+
 function enrichDemoPo(po) {
   if (!po) return null;
   const suppliersList = ensureDemoSuppliers();
@@ -4335,11 +4479,22 @@ function enrichDemoPo(po) {
   const villageObj = demoVillages.find((v) => v.id === po.village_id) || null;
   const enrichedItems = (po.items || []).map((it) => {
     const prod = findDemoProductRef(po.village_id, it.product_id);
+    const factor = Math.max(1, Math.round(Number(it.conversion_factor ?? 1) || 1));
+    const limitCfg = normalizePurchaseLimitConfig(prod || {});
     return {
       ...it,
       product_name: prod?.name || it.product_name || 'Produk',
       product_unit: prod?.unit || it.product_unit || 'pcs',
+      product_pack_unit:
+        !limitCfg.enabled && prod?.pack_unit ? String(prod.pack_unit).trim() : null,
+      product_pack_qty:
+        !limitCfg.enabled && prod?.pack_unit && Number(prod.pack_qty) >= 2
+          ? Math.round(Number(prod.pack_qty))
+          : null,
       product_barcode: prod?.barcode || it.product_barcode || null,
+      unit: String(it.unit || prod?.unit || it.product_unit || 'pcs').trim(),
+      conversion_factor: factor,
+      base_qty: Math.max(0, Math.round(Number(it.qty_ordered ?? 0))) * factor,
       current_stock_qty: prod ? Number(prod.stock_qty ?? 0) : Number(it.current_stock_qty ?? 0),
       current_cost_price: prod ? Number(prod.cost_price ?? 0) : Number(it.current_cost_price ?? 0),
     };
@@ -4622,6 +4777,20 @@ export function createDemoPurchaseOrder(
     if (!Number.isFinite(unitCost) || unitCost < 0) {
       throw new Error(`Harga beli ${prod.name} tidak valid.`);
     }
+    const sale = resolveProductSaleUnit(prod, raw.unit, { allowWhenLimited: false });
+    const reqUnit = String(raw.unit || '').trim();
+    const limitCfg = normalizePurchaseLimitConfig(prod);
+    if (
+      limitCfg.enabled &&
+      ((prod.pack_unit && reqUnit && reqUnit.toLowerCase() === String(prod.pack_unit).trim().toLowerCase()) ||
+        Number(raw.conversion_factor) > 1)
+    ) {
+      throw new Error(
+        `Produk bersubsidi ${prod.name} hanya dapat dibeli secara eceran (${prod.unit || 'pcs'}).`
+      );
+    }
+    const factor = sale.conversionFactor;
+    const unit = reqUnit ? sale.unit : (prod.unit || 'pcs');
     const subtotal = qtyOrdered * unitCost;
     totalAmount += subtotal;
     items.push({
@@ -4632,6 +4801,9 @@ export function createDemoPurchaseOrder(
       qty_received: 0,
       qty_returned: 0,
       unit_cost: unitCost,
+      unit,
+      conversion_factor: factor,
+      base_qty: qtyOrdered * factor,
       subtotal,
     });
   }
@@ -4728,6 +4900,7 @@ export function updateDemoPurchaseOrder(
       if (!Number.isFinite(unitCost) || unitCost < 0) {
         throw new Error(`Harga beli ${prod.name} tidak valid.`);
       }
+      const { unit, conversionFactor } = resolveDemoPoItemUnit(prod, raw);
       const subtotal = qtyOrdered * unitCost;
       totalAmount += subtotal;
       nextItems.push({
@@ -4738,6 +4911,9 @@ export function updateDemoPurchaseOrder(
         qty_received: 0,
         qty_returned: 0,
         unit_cost: unitCost,
+        unit,
+        conversion_factor: conversionFactor,
+        base_qty: qtyOrdered * conversionFactor,
         subtotal,
       });
     }
@@ -4851,6 +5027,9 @@ export function createDemoPoNote(
       throw new Error(`Jumlah ${prod.name} harus lebih dari 0.`);
     }
 
+    const { unit, conversionFactor } = resolveDemoPoItemUnit(prod, raw);
+    const baseQty = qty * conversionFactor;
+
     poItems.push({
       id: `00000000-0000-4000-8610-${String(++demoPoSeq).padStart(12, '0')}`,
       po_id: poId,
@@ -4859,12 +5038,15 @@ export function createDemoPoNote(
       qty_received: shouldApprove ? qty : 0,
       qty_returned: 0,
       unit_cost: 0,
+      unit,
+      conversion_factor: conversionFactor,
+      base_qty: baseQty,
       subtotal: 0,
     });
 
     if (shouldApprove) {
       const oldQty = Math.max(0, Math.floor(Number(prod.stock_qty ?? 0) || 0));
-      const newQty = oldQty + qty;
+      const newQty = oldQty + baseQty;
       const updatedProd = syncDemoProductStockStatus({
         ...prod,
         stock_qty: newQty,
@@ -4879,7 +5061,7 @@ export function createDemoPoNote(
         product: updatedProd,
         movementType: 'po_receive',
         qtyBefore: oldQty,
-        qtyDelta: qty,
+        qtyDelta: baseQty,
         qtyAfter: newQty,
         unitCost: Number(prod.cost_price ?? 0),
         refTable: 'purchase_orders',
@@ -4946,8 +5128,10 @@ export function approveDemoPoNote(
       if (!prod) {
         throw new Error('Produk tidak ditemukan.');
       }
+      const factor = Math.max(1, Math.round(Number(poi.conversion_factor ?? 1) || 1));
+      const baseDelta = remaining * factor;
       const oldQty = Math.max(0, Math.floor(Number(prod.stock_qty ?? 0) || 0));
-      const newQty = oldQty + remaining;
+      const newQty = oldQty + baseDelta;
 
       const updatedProd = syncDemoProductStockStatus({
         ...prod,
@@ -4963,7 +5147,7 @@ export function approveDemoPoNote(
         product: updatedProd,
         movementType: 'po_receive',
         qtyBefore: oldQty,
-        qtyDelta: remaining,
+        qtyDelta: baseDelta,
         qtyAfter: newQty,
         unitCost: Number(prod.cost_price ?? 0),
         refTable: 'purchase_orders',

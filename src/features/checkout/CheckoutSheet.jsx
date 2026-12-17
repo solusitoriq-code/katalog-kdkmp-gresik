@@ -19,7 +19,7 @@ import {
 } from '../../lib/purchaseLimit';
 import { getStoreStatus } from '../../lib/storeHours';
 import { useOptionalCart } from '../cart/CartContext';
-import { calculateCartTotals } from '../cart/cartUtils';
+import { calculateCartTotals, getCartItemKey } from '../cart/cartUtils';
 import {
   DELIVERY_OPTIONS,
   PAYMENT_OPTIONS,
@@ -71,8 +71,12 @@ export function CheckoutOrderSummary({
         {items.map((item, idx) => {
           const qty = Math.max(1, Math.round(Number(item?.qty) || 1));
           const price = Math.max(0, Math.round(Number(item?.price) || 0));
+          const factor = Math.max(
+            1,
+            Math.round(Number(item?.conversionFactor ?? item?.conversion_factor ?? 1) || 1)
+          );
           const subtotal = qty * price;
-          const key = item.productId || item.id || `${item.name}-${idx}`;
+          const key = getCartItemKey(item) || `${item.name}-${idx}`;
 
           return (
             <li
@@ -82,8 +86,15 @@ export function CheckoutOrderSummary({
               <span className="min-w-0 flex-1 text-text">
                 <span className="font-medium">{item.name}</span>{' '}
                 <span className="text-text-2">
-                  (<Num value={qty} />
-                  x)
+                  {factor > 1 ? (
+                    <>
+                      (<Num value={qty} /> {item.unit} · ×<Num value={factor} />)
+                    </>
+                  ) : (
+                    <>
+                      (<Num value={qty} />x)
+                    </>
+                  )}
                 </span>
               </span>
               <Money
@@ -365,6 +376,8 @@ export function CheckoutSheet({
           items: limitedItems.map((it) => ({
             product_id: it.product_id,
             qty: it.qty,
+            ...(it.unit ? { unit: it.unit } : {}),
+            ...(it.conversion_factor > 1 ? { conversion_factor: it.conversion_factor } : {}),
           })),
           now,
         });

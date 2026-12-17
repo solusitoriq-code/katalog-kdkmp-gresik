@@ -47,6 +47,8 @@ import {
   createAdminCustomer,
   updateAdminCustomer,
   deleteAdminCustomer,
+  createPoNote,
+  approvePoNote,
   validateAndSanitizeVillageSettings,
   updateAdminVillageSettings,
   SUPER_ADMIN_USER_ID as API_SUPER_ADMIN_USER_ID,
@@ -1971,5 +1973,184 @@ describe('Per-KDKMP Product Purchase Limits (Demo & Live RPC)', () => {
       { isDemo: true, actorUserId: ADMIN_GOLOKAN_ID }
     );
     expect(afterDelete.customers).toHaveLength(1);
+  });
+
+  it('supports Cleo multi-unit master->KDKMP sync, mixed retail+carton stock deduction/cancel restore, Catatan PO carton conversion, and subsidized retail-only enforcement', async () => {
+    resetDemoAdminData();
+    resetDemoOrders();
+
+    // 1. Super Admin creates Master Cleo 220ml (botol + ctn x24) and adopts into Golokan
+    const masterCleo = await createMasterProduct(
+      {
+        name: 'Cleo 220ml Master',
+        price: 2500,
+        cost_price: 2000,
+        unit: 'botol',
+        pack_unit: 'ctn',
+        pack_qty: 24,
+        is_active: true,
+      },
+      { isDemo: true, actorUserId: SUPER_ADMIN_USER_ID, isSuperAdmin: true }
+    );
+    expect(masterCleo.pack_unit).toBe('ctn');
+    expect(masterCleo.pack_qty).toBe(24);
+
+    const adoptedCleo = await adoptMasterProduct(
+      {
+        master_product_id: masterCleo.id,
+        village_id: GOLOKAN_VILLAGE_ID,
+        stock_qty: 50,
+        track_stock: true,
+      },
+      { isDemo: true, villageId: GOLOKAN_VILLAGE_ID, actorUserId: ADMIN_GOLOKAN_ID }
+    );
+    expect(adoptedCleo.pack_unit).toBe('ctn');
+    expect(adoptedCleo.pack_qty).toBe(24);
+
+    // 2. Super Admin updates pack_qty -> cascades to adopted KDKMP child
+    await updateMasterProduct(
+      masterCleo.id,
+      { pack_qty: 12 },
+      { isDemo: true, actorUserId: SUPER_ADMIN_USER_ID, isSuperAdmin: true }
+    );
+    const catalogAfterUpdate = await apiGetVillageCatalog('sidayu', 'golokan', { demo: true });
+    const cleoInCatalog = catalogAfterUpdate.products.find((p) => p.id === adoptedCleo.id);
+    expect(cleoInCatalog.pack_unit).toBe('ctn');
+    expect(cleoInCatalog.pack_qty).toBe(12);
+
+    // 3. Catatan PO restock in carton: draft first (no stock change), then approvePoNote adds +24 botol
+    const poDraft = await createPoNote(
+      GOLOKAN_VILLAGE_ID,
+      {
+        purchaseDate: '2026-12-01',
+        approve: false,
+        items: [{ product_id: adoptedCleo.id, qty: 1, unit: 'ctn' }],
+      },
+      { isDemo: true, actorUserId: ADMIN_GOLOKAN_ID }
+    );
+    expect(poDraft.items[0]).toMatchObject({ unit: 'ctn', conversion_factor: 12, base_qty: 12 });
+
+    let golokanProducts = await getAdminProducts(GOLOKAN_VILLAGE_ID, { isDemo: true });
+    expect(golokanProducts.find((p) => p.id === adoptedCleo.id).stock_qty).toBe(50);
+
+    await approvePoNote(poDraft.id, { note: 'Masuk gudang' }, { isDemo: true, villageId: GOLOKAN_VILLAGE_ID, actorUserId: ADMIN_GOLOKAN_ID });
+
+    const poDirect = await createPoNote(
+      GOLOKAN_VILLAGE_ID,
+      {
+        purchaseDate: '2026-12-01',
+        approve: true,
+        items: [{ product_id: adoptedCleo.id, qty: 1, unit: 'ctn' }],
+      },
+      { isDemo: true, actorUserId: ADMIN_GOLOKAN_ID }
+    );
+    expect(poDirect.items[0]).toMatchObject({ unit: 'ctn', conversion_factor: 12, base_qty: 12 });
+
+    golokanProducts = await getAdminProducts(GOLOKAN_VILLAGE_ID, { isDemo: true });
+    let refreshedCleo = golokanProducts.find((p) => p.id === adoptedCleo.id);
+    expect(refreshedCleo.stock_qty).toBe(74); // 50 + 12 + 12
+
+    // 4. Public order buying both 4 botol + 2 ctn (24 botol) = 28 base units from shared stock
+    const pubOrder = await submitPublicOrder(
+      {
+        villageId: GOLOKAN_VILLAGE_ID,
+        customerName: 'Ibu Nina',
+        deliveryMethod: 'Ambil di Koperasi',
+        paymentMethod: 'COD',
+        items: [
+          { product_id: adoptedCleo.id, name: refreshedCleo.name, qty: 4, price: 2500, unit: 'botol' },
+          { product_id: adoptedCleo.id, name: refreshedCleo.name, qty: 2, price: 999999, unit: 'ctn' },
+        ],
+      },
+      { demo: true }
+    );
+    // Server/demo normalizes pack price to direct multiple (2500 * 12 = 30000)
+    expect(pubOrder.items[1]).toMatchObject({
+      unit: 'ctn',
+      price: 30000,
+      conversion_factor: 12,
+      base_qty: 24,
+      base_unit: 'botol',
+    });
+
+    await transitionOrderStatus(
+      pubOrder.id,
+      'processing',
+      { isDemo: true, villageId: GOLOKAN_VILLAGE_ID, actorUserId: ADMIN_GOLOKAN_ID }
+    );
+    golokanProducts = await getAdminProducts(GOLOKAN_VILLAGE_ID, { isDemo: true });
+    refreshedCleo = golokanProducts.find((p) => p.id === adoptedCleo.id);
+    expect(refreshedCleo.stock_qty).toBe(46); // 74 - 28
+
+    // Cancelling from processing restores +28 base units cleanly
+    await transitionOrderStatus(
+      pubOrder.id,
+      'cancelled',
+      { isDemo: true, villageId: GOLOKAN_VILLAGE_ID, actorUserId: ADMIN_GOLOKAN_ID }
+    );
+    golokanProducts = await getAdminProducts(GOLOKAN_VILLAGE_ID, { isDemo: true });
+    refreshedCleo = golokanProducts.find((p) => p.id === adoptedCleo.id);
+    expect(refreshedCleo.stock_qty).toBe(74);
+
+    // 5. Subsidized (KTP/KK limited) product rejects pack_unit on CRUD & blocks pack orders
+    await expect(
+      createAdminProduct(
+        {
+          village_id: GOLOKAN_VILLAGE_ID,
+          name: 'Minyak Subsidi Kita',
+          price: 15500,
+          unit: 'liter',
+          pack_unit: 'ctn',
+          pack_qty: 12,
+          stock_status: 'ready',
+          track_stock: true,
+          stock_qty: 24,
+          purchase_limit_enabled: true,
+          purchase_limit_identity: 'ktp',
+          purchase_limit_max_qty: 2,
+          purchase_limit_period: 'daily',
+        },
+        { villageId: GOLOKAN_VILLAGE_ID, isDemo: true }
+      )
+    ).rejects.toThrow(/hanya dapat dijual eceran/i);
+
+    const limitedRetail = await createAdminProduct(
+      {
+        village_id: GOLOKAN_VILLAGE_ID,
+        name: 'Minyak Subsidi Kita',
+        price: 15500,
+        unit: 'liter',
+        stock_status: 'ready',
+        track_stock: true,
+        stock_qty: 24,
+        purchase_limit_enabled: true,
+        purchase_limit_identity: 'ktp',
+        purchase_limit_max_qty: 2,
+        purchase_limit_period: 'daily',
+      },
+      { villageId: GOLOKAN_VILLAGE_ID, isDemo: true }
+    );
+    await expect(
+      submitPublicOrder(
+        {
+          villageId: GOLOKAN_VILLAGE_ID,
+          customerName: 'Pak Tono',
+          customerNik: '3525090101900001',
+          deliveryMethod: 'Ambil di Koperasi',
+          paymentMethod: 'COD',
+          items: [
+            {
+              product_id: limitedRetail.id,
+              name: limitedRetail.name,
+              qty: 1,
+              price: 186000,
+              unit: 'ctn',
+              conversion_factor: 12,
+            },
+          ],
+        },
+        { demo: true }
+      )
+    ).rejects.toThrow(/hanya dapat dibeli eceran/i);
   });
 });

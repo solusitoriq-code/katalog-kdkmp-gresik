@@ -1,4 +1,8 @@
-import { getAvailableStockLimit } from '../../lib/inventory';
+import {
+  getAvailableStockLimit,
+  getProductPackOption,
+  resolveProductSaleUnit,
+} from '../../lib/inventory';
 import { getMaxOrderableQty } from '../../lib/purchaseLimit';
 import { resolveStockStatus } from '../catalog/productUtils';
 
@@ -7,6 +11,28 @@ export const CART_STORAGE_PREFIX = 'cart:';
 export function getCartStorageKey(villageId) {
   const id = String(villageId ?? '').trim();
   return id ? `${CART_STORAGE_PREFIX}${id}` : '';
+}
+
+export function getCartItemKey(productIdOrItem, unit = '') {
+  if (productIdOrItem && typeof productIdOrItem === 'object') {
+    const pid = String(
+      productIdOrItem.productId ?? productIdOrItem.product_id ?? productIdOrItem.id ?? ''
+    ).trim();
+    const u = String(productIdOrItem.unit ?? '').trim().toLowerCase();
+    return u ? `${pid}::${u}` : pid;
+  }
+  const pid = String(productIdOrItem ?? '').trim();
+  const u = String(unit ?? '').trim().toLowerCase();
+  return u ? `${pid}::${u}` : pid;
+}
+
+export function sameCartItemLine(item, targetProductId, targetUnit = '') {
+  if (!item) return false;
+  const pid = String(targetProductId ?? '').trim();
+  if (!pid || item.productId !== pid) return false;
+  const u = String(targetUnit ?? '').trim().toLowerCase();
+  if (!u) return true;
+  return String(item.unit ?? '').trim().toLowerCase() === u;
 }
 
 export function normalizeCartItem(raw) {
@@ -21,13 +47,24 @@ export function normalizeCartItem(raw) {
   const priceNum = Math.round(Number(raw.price ?? 0));
   const price = Number.isFinite(priceNum) && priceNum >= 0 ? priceNum : 0;
 
-  return {
+  const item = {
     productId,
     name: String(raw.name ?? '').trim(),
     unit: String(raw.unit ?? '').trim(),
     price,
     qty,
   };
+
+  const factor = Math.round(Number(raw.conversionFactor ?? raw.conversion_factor ?? 1));
+  if (Number.isFinite(factor) && factor > 1) {
+    item.conversionFactor = factor;
+    const baseUnit = String(raw.baseUnit ?? raw.base_unit ?? '').trim();
+    if (baseUnit) {
+      item.baseUnit = baseUnit;
+    }
+  }
+
+  return item;
 }
 
 export function readCartFromStorage(villageId, storage = globalThis?.localStorage) {
@@ -92,6 +129,8 @@ export function revalidateCartItems(cartItems = [], catalogProducts = []) {
   }
 
   const nextItems = [];
+  const mergedIndexByKey = new Map();
+  const remainingLimitByProduct = new Map();
   let removedCount = 0;
   let priceChangedCount = 0;
   let qtyAdjustedCount = 0;
@@ -112,30 +151,77 @@ export function revalidateCartItems(cartItems = [], catalogProducts = []) {
       continue;
     }
 
+    if (!remainingLimitByProduct.has(item.productId)) {
+      remainingLimitByProduct.set(item.productId, orderLimit);
+    }
+    const remainingBase = remainingLimitByProduct.get(item.productId);
+
+    // Subsidized products enforce retail-only; non-limited products match requested unit or fall back to base unit
+    const reqUnit = String(item.unit || '').trim();
+    const packOpt = getProductPackOption(catalogProduct, { allowWhenLimited: false });
+    const sale = resolveProductSaleUnit(catalogProduct, reqUnit, { allowWhenLimited: false });
+    const factor = sale.conversionFactor;
+
+    const maxQtyForLine = Number.isFinite(remainingBase)
+      ? Math.floor(Math.max(0, remainingBase) / factor)
+      : Infinity;
+
+    if (Number.isFinite(maxQtyForLine) && maxQtyForLine <= 0) {
+      removedCount += 1;
+      continue;
+    }
+
     let nextQty = item.qty;
-    if (Number.isFinite(orderLimit) && nextQty > orderLimit) {
-      nextQty = orderLimit;
+    if (Number.isFinite(maxQtyForLine) && nextQty > maxQtyForLine) {
+      nextQty = maxQtyForLine;
       qtyAdjustedCount += 1;
     }
 
-    const latestPrice = Math.max(0, Math.round(Number(catalogProduct.price ?? 0)));
+    if (Number.isFinite(remainingBase)) {
+      remainingLimitByProduct.set(item.productId, Math.max(0, remainingBase - nextQty * factor));
+    }
+
+    const latestPrice = sale.price;
     const latestName = String(catalogProduct.name ?? item.name).trim();
-    const latestUnit = String(catalogProduct.unit ?? item.unit).trim();
+    const latestUnit = sale.unit || String(catalogProduct.unit ?? item.unit).trim();
 
     if (latestPrice !== item.price) {
       priceChangedCount += 1;
     }
-    if (latestName !== item.name || latestUnit !== item.unit) {
+    const prevFactor = Math.round(Number(item.conversionFactor ?? 1)) || 1;
+    if (
+      latestName !== item.name ||
+      latestUnit !== item.unit ||
+      factor !== prevFactor ||
+      (!packOpt && prevFactor > 1)
+    ) {
       metaChanged = true;
     }
 
-    nextItems.push({
+    const nextEntry = {
       productId: item.productId,
       name: latestName,
       unit: latestUnit,
       price: latestPrice,
       qty: nextQty,
-    });
+    };
+    if (factor > 1) {
+      nextEntry.conversionFactor = factor;
+      nextEntry.baseUnit = sale.baseUnit;
+    }
+
+    const lineKey = getCartItemKey(nextEntry);
+    if (mergedIndexByKey.has(lineKey)) {
+      const idx = mergedIndexByKey.get(lineKey);
+      nextItems[idx] = {
+        ...nextItems[idx],
+        qty: nextItems[idx].qty + nextQty,
+      };
+      metaChanged = true;
+    } else {
+      mergedIndexByKey.set(lineKey, nextItems.length);
+      nextItems.push(nextEntry);
+    }
   }
 
   const changed =

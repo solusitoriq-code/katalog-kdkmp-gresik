@@ -327,4 +327,24 @@ describe('purchaseLimit pure helpers', () => {
       full_name: 'Ibu Rahma',
     });
   });
+
+  it('rejects pack/carton requests on subsidized limited products (retail-only)', () => {
+    const nik = '3525090101900001';
+    const limitedWithStalePack = {
+      ...PRODUCT_SPHP,
+      pack_unit: 'ctn',
+      pack_qty: 12,
+    };
+    const rejected = evaluatePurchaseLimits({
+      villageId: VILLAGE_ID,
+      nik,
+      items: [{ product_id: PRODUCT_SPHP.id, qty: 1, unit: 'ctn', conversion_factor: 12 }],
+      products: [limitedWithStalePack],
+      orders: [],
+      customers: [],
+    });
+    expect(rejected.allowed).toBe(false);
+    expect(rejected.reason).toMatch(/hanya dapat dibeli eceran/i);
+    expect(rejected.items[0].allowed).toBe(false);
+  });
 });

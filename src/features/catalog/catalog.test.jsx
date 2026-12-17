@@ -418,5 +418,75 @@ describe('Catalog components (S05)', () => {
     expect(lpgDetailHtml).toContain('Maks. 1 / KK / 7 hari');
     expect(lpgDetailHtml).toMatch(/disabled=""[^>]*aria-label="Tambah Gas LPG 3 Kg"/);
   });
+
+  it('supports Cleo multi-unit pack display, shared stock clamping, and hides pack selector on subsidized products', () => {
+    const cleo = {
+      id: 'cleo-220',
+      name: 'Cleo 220ml',
+      price: 2500,
+      unit: 'botol',
+      pack_unit: 'ctn',
+      pack_qty: 24,
+      stock_status: 'ready',
+      track_stock: true,
+      stock_qty: 30,
+      purchase_limit_enabled: false,
+    };
+
+    const ctnState = getProductDisplayState(cleo, 0, {
+      selectedUnit: 'ctn',
+      usedOtherBaseQty: 0,
+    });
+    expect(ctnState).toMatchObject({
+      price: 60000,
+      unit: 'ctn',
+      conversionFactor: 24,
+      maxStockLimit: 1,
+      packUnavailableDueToStock: false,
+    });
+
+    const partialUsedState = getProductDisplayState(cleo, 0, {
+      selectedUnit: 'ctn',
+      usedOtherBaseQty: 10,
+    });
+    expect(partialUsedState).toMatchObject({
+      remainingBaseForUnit: 20,
+      maxStockLimit: 0,
+      packUnavailableDueToStock: true,
+    });
+
+    const limitedCleo = {
+      ...cleo,
+      purchase_limit_enabled: true,
+      purchase_limit_identity: 'ktp',
+      purchase_limit_max_qty: 2,
+      purchase_limit_period: 'daily',
+    };
+    const forcedRetailState = getProductDisplayState(limitedCleo, 0, {
+      selectedUnit: 'ctn',
+    });
+    expect(forcedRetailState.packOption).toBeNull();
+    expect(forcedRetailState.unit).toBe('botol');
+    expect(forcedRetailState.price).toBe(2500);
+    expect(forcedRetailState.conversionFactor).toBe(1);
+
+    const cardHtml = renderToStaticMarkup(
+      <ProductCard product={cleo} onSelectProduct={() => {}} />
+    );
+    expect(cardHtml).toContain('aria-label="Pilih satuan pembelian"');
+    expect(cardHtml).toContain('>botol<');
+    expect(cardHtml).toContain('>ctn<');
+    expect(cardHtml).toContain('24');
+
+    const limitedCardHtml = renderToStaticMarkup(
+      <ProductCard product={limitedCleo} onSelectProduct={() => {}} />
+    );
+    expect(limitedCardHtml).not.toContain('aria-label="Pilih satuan pembelian"');
+
+    const detailHtml = renderToStaticMarkup(
+      <ProductDetailSheet product={cleo} open onClose={() => {}} />
+    );
+    expect(detailHtml).toContain('aria-label="Pilih satuan pembelian"');
+  });
 });
 

@@ -1,4 +1,5 @@
 import {
+  computeOrderItemBaseQty,
   getAvailableStockLimit,
   getJakartaTodayDateString,
   shiftIsoDate,
@@ -95,15 +96,25 @@ export function getLimitedItemsInCart(items = [], products = []) {
 
     const cfg = normalizePurchaseLimitConfig(merged);
     const qty = Math.max(1, Math.floor(Number(rawItem.qty ?? 1) || 1));
+    const baseQty = computeOrderItemBaseQty(rawItem) || qty;
+    const rawFactor = Number(
+      rawItem.conversion_factor ?? rawItem.conversionFactor ?? 1
+    );
+    const factor =
+      Number.isFinite(rawFactor) && rawFactor >= 1 ? Math.floor(rawFactor) : 1;
     const existing = aggregated.get(pid);
     if (existing) {
-      existing.qty += qty;
+      existing.qty += baseQty;
+      if (factor > 1) {
+        existing.conversion_factor = factor;
+      }
     } else {
       aggregated.set(pid, {
         product_id: pid,
         name: String(merged.name || rawItem.name || 'Produk').trim(),
         unit: String(merged.unit || rawItem.unit || 'pcs').trim(),
-        qty,
+        qty: baseQty,
+        ...(factor > 1 ? { conversion_factor: factor } : {}),
         purchase_limit_enabled: true,
         purchase_limit_identity: cfg.identity,
         purchase_limit_max_qty: cfg.maxQty,
@@ -190,13 +201,26 @@ export function evaluatePurchaseLimits({
     const prod = productMap.get(pid);
     if (!prod || !prod.purchase_limit_enabled) continue;
     const qty = Math.max(1, Math.floor(Number(rawItem.qty ?? 1) || 1));
+    const rawFactor = Number(
+      rawItem.conversion_factor ?? rawItem.conversionFactor ?? 1
+    );
+    const factor =
+      Number.isFinite(rawFactor) && rawFactor >= 1 ? Math.floor(rawFactor) : 1;
+    const reqUnit = String(rawItem.unit ?? '').trim().toLowerCase();
+    const packUnit = String(prod.pack_unit ?? '').trim().toLowerCase();
+    const isPackReq =
+      factor > 1 || (Boolean(packUnit) && reqUnit === packUnit);
+    const baseQty = computeOrderItemBaseQty(rawItem) || qty * factor;
+
     const current = aggregatedReq.get(pid);
     if (current) {
-      current.requestedQty += qty;
+      current.requestedQty += baseQty;
+      current.hasPackReq = current.hasPackReq || isPackReq;
     } else {
       aggregatedReq.set(pid, {
         product: prod,
-        requestedQty: qty,
+        requestedQty: baseQty,
+        hasPackReq: isPackReq,
       });
     }
   }
@@ -268,7 +292,7 @@ export function evaluatePurchaseLimits({
             it?.product_id ?? it?.productId ?? it?.id ?? ''
           ).trim();
           if (itPid === pid) {
-            orderProdQty += Math.max(0, Math.floor(Number(it?.qty ?? 0) || 0));
+            orderProdQty += computeOrderItemBaseQty(it);
           }
         }
 
@@ -286,7 +310,10 @@ export function evaluatePurchaseLimits({
     let itemReason = null;
     let nextAvailableDate = null;
 
-    if (!nikValid) {
+    if (entry.hasPackReq) {
+      itemAllowed = false;
+      itemReason = `Produk ${prod.name} dengan pembatasan pembelian hanya dapat dibeli eceran (${prod.unit || 'pcs'}).`;
+    } else if (!nikValid) {
       itemAllowed = false;
       itemReason = 'NIK wajib 16 digit angka.';
     } else if (cfg.identity === 'kk' && !effectiveKk) {

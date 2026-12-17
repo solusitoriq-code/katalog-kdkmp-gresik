@@ -268,11 +268,18 @@ export function OrderDetailsSheet({
                   const price = Math.max(0, Math.round(Number(it.price) || 0));
                   const itemDisc = Math.max(0, Math.round(Number(it.discount_amount ?? 0) || 0));
                   const subtotal = Math.max(0, qty * price - itemDisc);
+                  const factor = Math.max(1, Math.round(Number(it.conversion_factor ?? 1) || 1));
                   return (
-                    <tr key={it.product_id || idx} className="hover:bg-surface-3/30">
+                    <tr key={`${it.product_id || idx}::${it.unit || ''}`} className="hover:bg-surface-3/30">
                       <td className="py-2.5 px-3 font-medium text-text">
                         {it.name || 'Produk'}
                         {it.unit ? <span className="text-text-3"> /{it.unit}</span> : null}
+                        {factor > 1 ? (
+                          <span className="ml-1 text-[11px] font-medium text-text-3 tabular-nums">
+                            (×<Num value={factor} /> = <Num value={qty * factor} />{' '}
+                            {it.base_unit || ''})
+                          </span>
+                        ) : null}
                         {itemDisc > 0 ? (
                           <div className="text-[11px] text-text-3">
                             Diskon: -<Money value={itemDisc} />

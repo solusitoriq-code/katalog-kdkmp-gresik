@@ -124,5 +124,32 @@ describe('whatsapp.js', () => {
     expect(pickupMsg).not.toContain('Ongkir');
     expect(pickupMsg).not.toContain('Total Akhir');
   });
+
+  it('formats carton pack items with conversion factor while keeping retail lines intact', () => {
+    const msg = buildOrderMessage({
+      village: { business_name: 'KDKMP Desa Golokan' },
+      items: [
+        { name: 'Cleo 220ml', unit: 'botol', qty: 4, price: 2500 },
+        {
+          name: 'Cleo 220ml',
+          unit: 'ctn',
+          baseUnit: 'botol',
+          conversionFactor: 24,
+          qty: 1,
+          price: 60000,
+        },
+      ],
+      buyer: {
+        name: 'Pak Dani',
+        deliveryMethod: 'Ambil di Koperasi',
+        paymentMethod: 'COD',
+      },
+      now: '2026-12-01T09:00:00+07:00',
+    });
+
+    expect(msg).toContain('1. Cleo 220ml (4x)');
+    expect(msg).toContain('2. Cleo 220ml (1 ctn @24 botol)');
+    expect(msg).toContain('Rp 70.000');
+  });
 });
 

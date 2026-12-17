@@ -143,6 +143,114 @@ export function getAvailableStockLimit(product) {
   return Math.max(0, Math.floor(qty));
 }
 
+/**
+ * Resolve pack/carton unit option for a product.
+ * Products with KTP/KK purchase limits (subsidized) are strictly retail-only.
+ */
+export function getProductPackOption(product, { allowWhenLimited = false } = {}) {
+  if (!product || typeof product !== 'object') return null;
+  if (!allowWhenLimited && Boolean(product.purchase_limit_enabled)) {
+    return null;
+  }
+
+  const baseUnit = String(product.unit ?? 'pcs').trim() || 'pcs';
+  const packUnit = String(product.pack_unit ?? '').trim();
+  const rawPackQty = Number(product.pack_qty ?? 0);
+  const packQty = Number.isFinite(rawPackQty) ? Math.floor(rawPackQty) : 0;
+
+  if (!packUnit || packQty < 2) {
+    return null;
+  }
+  if (packUnit.toLowerCase() === baseUnit.toLowerCase()) {
+    return null;
+  }
+
+  const basePrice = Math.max(0, Math.round(Number(product.price ?? 0) || 0));
+  const rawOrig =
+    product.original_price !== null &&
+    product.original_price !== undefined &&
+    product.original_price !== ''
+      ? Math.max(0, Math.round(Number(product.original_price) || 0))
+      : null;
+
+  return {
+    unit: packUnit,
+    baseUnit,
+    conversionFactor: packQty,
+    price: basePrice * packQty,
+    originalPrice: rawOrig !== null ? rawOrig * packQty : null,
+  };
+}
+
+/**
+ * Resolve active selling unit spec ('base' or 'pack' / unit string) for a product.
+ */
+export function resolveProductSaleUnit(
+  product,
+  requestedUnit = '',
+  { allowWhenLimited = false } = {}
+) {
+  const baseUnit = String(product?.unit ?? 'pcs').trim() || 'pcs';
+  const basePrice = Math.max(0, Math.round(Number(product?.price ?? 0) || 0));
+  const rawOrig =
+    product?.original_price !== null &&
+    product?.original_price !== undefined &&
+    product?.original_price !== ''
+      ? Math.max(0, Math.round(Number(product.original_price) || 0))
+      : null;
+
+  const packOpt = getProductPackOption(product, { allowWhenLimited });
+  const req = String(requestedUnit ?? '').trim().toLowerCase();
+
+  if (packOpt && (req === '__pack__' || req === packOpt.unit.toLowerCase())) {
+    return {
+      ...packOpt,
+      isPack: true,
+    };
+  }
+
+  return {
+    unit: baseUnit,
+    baseUnit,
+    conversionFactor: 1,
+    price: basePrice,
+    originalPrice: rawOrig,
+    isPack: false,
+  };
+}
+
+/**
+ * Compute max orderable quantity in the requested unit after subtracting base units already reserved.
+ */
+export function getAvailableStockForUnit(
+  product,
+  { unit = '', usedBaseQty = 0, allowWhenLimited = false } = {}
+) {
+  const baseLimit = getAvailableStockLimit(product);
+  if (!Number.isFinite(baseLimit)) {
+    return Infinity;
+  }
+  const reserved = Math.max(0, Math.floor(Number(usedBaseQty) || 0));
+  const remainingBase = Math.max(0, baseLimit - reserved);
+  const spec = resolveProductSaleUnit(product, unit, { allowWhenLimited });
+  return Math.floor(remainingBase / spec.conversionFactor);
+}
+
+/**
+ * Compute base-unit quantity from an order/cart item (supports legacy items without conversion_factor).
+ */
+export function computeOrderItemBaseQty(item) {
+  if (!item || typeof item !== 'object') return 0;
+  const rawBase = Number(item.base_qty ?? item.baseQty);
+  if (Number.isFinite(rawBase) && rawBase > 0) {
+    return Math.floor(rawBase);
+  }
+  const qty = Math.max(0, Math.floor(Number(item.qty ?? 0) || 0));
+  const rawFactor = Number(item.conversion_factor ?? item.conversionFactor ?? 1);
+  const factor = Number.isFinite(rawFactor) && rawFactor >= 1 ? Math.floor(rawFactor) : 1;
+  return qty * factor;
+}
+
 function parseIsoDateUtcMs(dateStr) {
   const match = String(dateStr || '').trim().match(/^(\d{4})-(\d{2})-(\d{2})$/);
   if (!match) return null;

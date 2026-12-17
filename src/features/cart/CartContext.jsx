@@ -6,13 +6,22 @@ import {
   useMemo,
   useCallback,
 } from 'react';
-import { getMaxOrderableQty } from '../../lib/purchaseLimit';
+import {
+  computeOrderItemBaseQty,
+  resolveProductSaleUnit,
+} from '../../lib/inventory';
+import {
+  getMaxOrderableQty,
+  normalizePurchaseLimitConfig,
+} from '../../lib/purchaseLimit';
 import { resolveStockStatus } from '../catalog/productUtils';
 import {
+  getCartItemKey,
   readCartFromStorage,
   writeCartToStorage,
   revalidateCartItems,
   calculateCartTotals,
+  sameCartItemLine,
 } from './cartUtils';
 
 const CartContext = createContext(null);
@@ -140,105 +149,186 @@ export function CartProvider({ villageId: propVillageId, products, children }) {
     [productMap]
   );
 
+  const getUsedBaseQty = useCallback(
+    (productOrId, excludeUnit = '') => {
+      const pid =
+        typeof productOrId === 'object' && productOrId !== null
+          ? String(productOrId.id ?? productOrId.productId ?? '').trim()
+          : String(productOrId ?? '').trim();
+      if (!pid) return 0;
+      const excl = String(excludeUnit ?? '').trim().toLowerCase();
+      return items.reduce((sum, item) => {
+        if (item.productId !== pid) return sum;
+        if (excl && String(item.unit ?? '').trim().toLowerCase() === excl) return sum;
+        return sum + computeOrderItemBaseQty(item);
+      }, 0);
+    },
+    [items]
+  );
+
   const getItemMaxQty = useCallback(
-    (productOrId) => {
+    (productOrId, unitOverride = '') => {
       const target = resolveCatalogProduct(productOrId);
       if (!target) return Infinity;
-      return getMaxOrderableQty(target);
+      const baseMax = getMaxOrderableQty(target);
+      if (!Number.isFinite(baseMax)) return Infinity;
+      const reqUnit = String(
+        unitOverride ||
+          (typeof productOrId === 'object' && productOrId !== null
+            ? (productOrId.selectedUnit ?? productOrId.unit ?? '')
+            : '')
+      ).trim();
+      const sale = resolveProductSaleUnit(target, reqUnit, { allowWhenLimited: false });
+      const usedOther = reqUnit ? getUsedBaseQty(target.id, sale.unit) : 0;
+      const remainingBase = Math.max(0, baseMax - usedOther);
+      return Math.floor(remainingBase / sale.conversionFactor);
     },
-    [resolveCatalogProduct]
+    [getUsedBaseQty, resolveCatalogProduct]
   );
 
   const getItemQty = useCallback(
-    (productId) => {
+    (productId, unitOverride = '') => {
       const pid = String(productId ?? '').trim();
       if (!pid) return 0;
-      const found = items.find((item) => item.productId === pid);
-      return found ? found.qty : 0;
+      const unit = String(unitOverride ?? '').trim();
+      if (unit) {
+        const found = items.find((item) => sameCartItemLine(item, pid, unit));
+        return found ? found.qty : 0;
+      }
+      return items.reduce((sum, item) => (item.productId === pid ? sum + item.qty : sum), 0);
     },
     [items]
   );
 
   const addItem = useCallback(
-    (product, addQty = 1) => {
+    (product, addQty = 1, unitOverride = '') => {
       if (!activeVillageId || !product) return false;
 
       const targetProduct = resolveCatalogProduct(product);
       if (!targetProduct) return false;
 
       const stockKey = resolveStockStatus(targetProduct.stock_status);
-      const maxLimit = getMaxOrderableQty(targetProduct);
-      if (stockKey === 'habis' || maxLimit <= 0) return false;
+      const baseMaxLimit = getMaxOrderableQty(targetProduct);
+      if (stockKey === 'habis' || baseMaxLimit <= 0) return false;
 
       const pid = String(
         targetProduct.id ?? product.id ?? product.productId ?? ''
       ).trim();
       if (!pid) return false;
 
-      const currentQty = getItemQty(pid);
-      if (Number.isFinite(maxLimit) && currentQty >= maxLimit) {
+      const reqUnit = String(
+        unitOverride ||
+          (typeof product === 'object' && product !== null
+            ? (product.selectedUnit ?? product.unit ?? '')
+            : '')
+      ).trim();
+      const limitCfg = normalizePurchaseLimitConfig(targetProduct);
+      if (
+        limitCfg.enabled &&
+        ((targetProduct.pack_unit &&
+          reqUnit &&
+          reqUnit.toLowerCase() === String(targetProduct.pack_unit).trim().toLowerCase()) ||
+          Number(product?.conversionFactor ?? product?.conversion_factor) > 1)
+      ) {
+        return false;
+      }
+
+      const sale = resolveProductSaleUnit(targetProduct, reqUnit, {
+        allowWhenLimited: false,
+      });
+      const factor = sale.conversionFactor;
+      const unit = sale.unit || String(targetProduct.unit ?? product.unit ?? '').trim();
+      const usedOtherBase = getUsedBaseQty(pid, unit);
+      const maxLineLimit = Number.isFinite(baseMaxLimit)
+        ? Math.floor(Math.max(0, baseMaxLimit - usedOtherBase) / factor)
+        : Infinity;
+
+      const currentQty = getItemQty(pid, unit);
+      if (maxLineLimit <= 0 || (Number.isFinite(maxLineLimit) && currentQty >= maxLineLimit)) {
         return false;
       }
 
       const delta = Math.max(1, Math.floor(Number(addQty ?? 1)));
       const name = String(targetProduct.name ?? product.name ?? '').trim();
-      const unit = String(targetProduct.unit ?? product.unit ?? '').trim();
       const price = Math.max(
         0,
-        Math.round(Number(targetProduct.price ?? product.price ?? 0))
+        Math.round(Number(sale.isPack ? sale.price : (targetProduct.price ?? product.price ?? 0)))
       );
 
       updateVillageItems((prevItems) => {
-        const existingIndex = prevItems.findIndex(
-          (item) => item.productId === pid
+        const innerUsedOther = prevItems.reduce((sum, item) => {
+          if (item.productId !== pid) return sum;
+          if (unit && String(item.unit ?? '').trim().toLowerCase() === unit.toLowerCase()) {
+            return sum;
+          }
+          if (!unit && !item.unit) return sum;
+          return sum + computeOrderItemBaseQty(item);
+        }, 0);
+        const innerMaxLimit = Number.isFinite(baseMaxLimit)
+          ? Math.floor(Math.max(0, baseMaxLimit - innerUsedOther) / factor)
+          : Infinity;
+
+        const existingIndex = prevItems.findIndex((item) =>
+          sameCartItemLine(item, pid, unit)
         );
         if (existingIndex === -1) {
-          const initialQty = Number.isFinite(maxLimit)
-            ? Math.min(delta, maxLimit)
+          const initialQty = Number.isFinite(innerMaxLimit)
+            ? Math.min(delta, innerMaxLimit)
             : delta;
           if (initialQty <= 0) return prevItems;
-          return [
-            ...prevItems,
-            {
-              productId: pid,
-              name,
-              unit,
-              price,
-              qty: initialQty,
-            },
-          ];
+          const nextEntry = {
+            productId: pid,
+            name,
+            unit,
+            price,
+            qty: initialQty,
+          };
+          if (factor > 1) {
+            nextEntry.conversionFactor = factor;
+            nextEntry.baseUnit = sale.baseUnit;
+          }
+          return [...prevItems, nextEntry];
         }
 
         return prevItems.map((item, idx) => {
           if (idx !== existingIndex) return item;
-          const nextQty = Number.isFinite(maxLimit)
-            ? Math.min(item.qty + delta, maxLimit)
+          const nextQty = Number.isFinite(innerMaxLimit)
+            ? Math.min(item.qty + delta, innerMaxLimit)
             : item.qty + delta;
-          return {
+          const nextEntry = {
             ...item,
             name: name || item.name,
             unit: unit || item.unit,
             price,
             qty: nextQty,
           };
+          if (factor > 1) {
+            nextEntry.conversionFactor = factor;
+            nextEntry.baseUnit = sale.baseUnit;
+          } else {
+            delete nextEntry.conversionFactor;
+            delete nextEntry.baseUnit;
+          }
+          return nextEntry;
         });
       });
 
       return true;
     },
-    [activeVillageId, getItemQty, resolveCatalogProduct, updateVillageItems]
+    [activeVillageId, getItemQty, getUsedBaseQty, resolveCatalogProduct, updateVillageItems]
   );
 
   const incrementItem = useCallback(
-    (productOrId) => {
+    (productOrId, unitOverride = '') => {
       if (!activeVillageId || !productOrId) return false;
 
       if (typeof productOrId === 'object') {
-        return addItem(productOrId, 1);
+        return addItem(productOrId, 1, unitOverride);
       }
 
       const pid = String(productOrId).trim();
       if (!pid) return false;
+      const reqUnit = String(unitOverride ?? '').trim();
 
       const catalogProduct = resolveCatalogProduct(pid);
       if (
@@ -248,43 +338,73 @@ export function CartProvider({ villageId: propVillageId, products, children }) {
         return false;
       }
 
-      const maxLimit = catalogProduct
+      const existingLine = items.find((item) => sameCartItemLine(item, pid, reqUnit)) || null;
+      const targetUnit = reqUnit || existingLine?.unit || '';
+      const factor = catalogProduct
+        ? resolveProductSaleUnit(catalogProduct, targetUnit, { allowWhenLimited: false })
+            .conversionFactor
+        : Math.max(1, Math.round(Number(existingLine?.conversionFactor ?? 1) || 1));
+
+      const baseMaxLimit = catalogProduct
         ? getMaxOrderableQty(catalogProduct)
         : Infinity;
-      if (maxLimit <= 0) return false;
+      const usedOther = targetUnit ? getUsedBaseQty(pid, targetUnit) : 0;
+      const maxLineLimit = Number.isFinite(baseMaxLimit)
+        ? Math.floor(Math.max(0, baseMaxLimit - usedOther) / factor)
+        : Infinity;
+      if (maxLineLimit <= 0) return false;
 
-      const currentQty = getItemQty(pid);
-      if (Number.isFinite(maxLimit) && currentQty >= maxLimit) {
+      const currentQty = existingLine ? existingLine.qty : 0;
+      if (Number.isFinite(maxLineLimit) && currentQty >= maxLineLimit) {
         return false;
       }
 
-      updateVillageItems((prevItems) =>
-        prevItems.map((item) => {
-          if (item.productId !== pid) return item;
-          const nextQty = Number.isFinite(maxLimit)
-            ? Math.min(item.qty + 1, maxLimit)
+      updateVillageItems((prevItems) => {
+        const innerUsedOther = targetUnit
+          ? prevItems.reduce((sum, item) => {
+              if (item.productId !== pid) return sum;
+              if (String(item.unit ?? '').trim().toLowerCase() === targetUnit.toLowerCase()) {
+                return sum;
+              }
+              return sum + computeOrderItemBaseQty(item);
+            }, 0)
+          : 0;
+        const innerMaxLimit = Number.isFinite(baseMaxLimit)
+          ? Math.floor(Math.max(0, baseMaxLimit - innerUsedOther) / factor)
+          : Infinity;
+
+        return prevItems.map((item) => {
+          if (!sameCartItemLine(item, pid, targetUnit)) return item;
+          const nextQty = Number.isFinite(innerMaxLimit)
+            ? Math.min(item.qty + 1, innerMaxLimit)
             : item.qty + 1;
           return { ...item, qty: nextQty };
-        })
-      );
+        });
+      });
       return true;
     },
-    [activeVillageId, addItem, getItemQty, resolveCatalogProduct, updateVillageItems]
+    [activeVillageId, addItem, getUsedBaseQty, items, resolveCatalogProduct, updateVillageItems]
   );
 
   const decrementItem = useCallback(
-    (productOrId) => {
+    (productOrId, unitOverride = '') => {
       if (!activeVillageId || !productOrId) return;
       const pid =
         typeof productOrId === 'object'
           ? String(productOrId.id ?? productOrId.productId ?? '').trim()
           : String(productOrId).trim();
       if (!pid) return;
+      const unit = String(
+        unitOverride ||
+          (typeof productOrId === 'object' && productOrId !== null
+            ? (productOrId.selectedUnit ?? productOrId.unit ?? '')
+            : '')
+      ).trim();
 
       updateVillageItems((prevItems) =>
         prevItems
           .map((item) =>
-            item.productId === pid ? { ...item, qty: item.qty - 1 } : item
+            sameCartItemLine(item, pid, unit) ? { ...item, qty: item.qty - 1 } : item
           )
           .filter((item) => item.qty > 0)
       );
@@ -293,27 +413,52 @@ export function CartProvider({ villageId: propVillageId, products, children }) {
   );
 
   const setItemQty = useCallback(
-    (productId, nextQty) => {
+    (productId, nextQty, unitOverride = '') => {
       if (!activeVillageId) return;
       const pid = String(productId ?? '').trim();
       if (!pid) return;
+      const unit = String(unitOverride ?? '').trim();
 
       const catalogProduct = resolveCatalogProduct(pid);
-      const maxLimit = catalogProduct
+      const baseMaxLimit = catalogProduct
         ? getMaxOrderableQty(catalogProduct)
         : Infinity;
 
       const parsedQty = Math.floor(Number(nextQty ?? 0));
-      const clampedQty = Number.isFinite(maxLimit)
-        ? Math.min(parsedQty, maxLimit)
-        : parsedQty;
 
       updateVillageItems((prevItems) => {
+        const targetItem =
+          prevItems.find((item) => sameCartItemLine(item, pid, unit)) || null;
+        if (!targetItem) return prevItems;
+
+        const targetUnitKey = String(targetItem.unit || unit).trim().toLowerCase();
+        const factor = catalogProduct
+          ? resolveProductSaleUnit(catalogProduct, targetItem.unit || unit, {
+              allowWhenLimited: false,
+            }).conversionFactor
+          : Math.max(1, Math.round(Number(targetItem.conversionFactor ?? 1) || 1));
+
+        const usedOtherBase = prevItems.reduce((sum, item) => {
+          if (item.productId !== pid) return sum;
+          if (String(item.unit ?? '').trim().toLowerCase() === targetUnitKey) return sum;
+          return sum + computeOrderItemBaseQty(item);
+        }, 0);
+
+        const maxLineLimit = Number.isFinite(baseMaxLimit)
+          ? Math.floor(Math.max(0, baseMaxLimit - usedOtherBase) / factor)
+          : Infinity;
+
+        const clampedQty = Number.isFinite(maxLineLimit)
+          ? Math.min(parsedQty, maxLineLimit)
+          : parsedQty;
+
         if (!Number.isFinite(clampedQty) || clampedQty <= 0) {
-          return prevItems.filter((item) => item.productId !== pid);
+          return prevItems.filter((item) => getCartItemKey(item) !== getCartItemKey(targetItem));
         }
         return prevItems.map((item) =>
-          item.productId === pid ? { ...item, qty: clampedQty } : item
+          getCartItemKey(item) === getCartItemKey(targetItem)
+            ? { ...item, qty: clampedQty }
+            : item
         );
       });
     },
@@ -321,13 +466,14 @@ export function CartProvider({ villageId: propVillageId, products, children }) {
   );
 
   const removeItem = useCallback(
-    (productId) => {
+    (productId, unitOverride = '') => {
       if (!activeVillageId) return;
       const pid = String(productId ?? '').trim();
       if (!pid) return;
+      const unit = String(unitOverride ?? '').trim();
 
       updateVillageItems((prevItems) =>
-        prevItems.filter((item) => item.productId !== pid)
+        prevItems.filter((item) => !sameCartItemLine(item, pid, unit))
       );
     },
     [activeVillageId, updateVillageItems]
@@ -379,6 +525,7 @@ export function CartProvider({ villageId: propVillageId, products, children }) {
       dismissNotice,
       getItemQty,
       getItemMaxQty,
+      getUsedBaseQty,
       addItem,
       incrementItem,
       decrementItem,
@@ -397,6 +544,7 @@ export function CartProvider({ villageId: propVillageId, products, children }) {
       dismissNotice,
       getItemQty,
       getItemMaxQty,
+      getUsedBaseQty,
       addItem,
       incrementItem,
       decrementItem,

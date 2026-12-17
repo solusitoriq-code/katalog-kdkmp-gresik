@@ -1,9 +1,11 @@
+import { useState } from 'react';
 import { Plus } from 'lucide-react';
 import { Badge, Button, Money, Num, Sheet } from '../../components/ui';
 import { ProductImage } from '../../components/ProductImage';
 import { useOptionalCart } from '../cart/CartContext';
 import { QtyStepper } from '../cart/QtyStepper';
 import { getProductDisplayState } from './productUtils';
+import { ProductUnitToggle } from './ProductUnitToggle';
 
 export function ProductDetailSheet({
   product,
@@ -15,46 +17,70 @@ export function ProductDetailSheet({
   onDecrement,
 }) {
   const cart = useOptionalCart();
+  const [unitSelection, setUnitSelection] = useState({ productId: null, unit: '' });
+  const selectedUnit =
+    product && unitSelection.productId === product.id ? unitSelection.unit : '';
+
+  const baseUnitForLookup = selectedUnit || String(product?.unit ?? '').trim();
+  const usedOtherBaseQty =
+    cart && product && cart.getUsedBaseQty
+      ? cart.getUsedBaseQty(product.id, baseUnitForLookup)
+      : 0;
 
   const rawQty =
     propQty !== undefined
       ? Number(propQty)
       : cart && product
-        ? cart.getItemQty(product.id)
+        ? cart.getItemQty(product.id, baseUnitForLookup)
         : 0;
-  const state = getProductDisplayState(product, rawQty);
+  const state = getProductDisplayState(product, rawQty, {
+    selectedUnit,
+    usedOtherBaseQty,
+  });
 
   const isOpen = Boolean(open && state);
 
+  const buildOrderPayload = () =>
+    state?.isPack
+      ? {
+          ...product,
+          unit: state.unit,
+          price: state.price,
+          selectedUnit: state.unit,
+          conversionFactor: state.conversionFactor,
+          baseUnit: state.baseUnit,
+        }
+      : product;
+
   const handleAdd = () => {
-    if (!state || state.soldOut) return;
+    if (!state || state.soldOut || state.packUnavailableDueToStock) return;
     if (onAdd) {
-      onAdd(product);
+      onAdd(buildOrderPayload());
       return;
     }
-    cart?.addItem(product, 1);
+    cart?.addItem(product, 1, state.unit);
   };
 
   const handleIncrement = () => {
     if (!state || state.soldOut || state.atOrderLimit) return;
     if (onIncrement) {
-      onIncrement(product);
+      onIncrement(buildOrderPayload());
       return;
     }
     if (onAdd && !cart) {
-      onAdd(product);
+      onAdd(buildOrderPayload());
       return;
     }
-    cart?.incrementItem(product);
+    cart?.incrementItem(product.id, state.unit);
   };
 
   const handleDecrement = () => {
-    if (!product) return;
+    if (!product || !state) return;
     if (onDecrement) {
-      onDecrement(product);
+      onDecrement(buildOrderPayload());
       return;
     }
-    cart?.decrementItem(product.id);
+    cart?.decrementItem(product.id, state.unit);
   };
 
   return (
@@ -88,14 +114,20 @@ export function ProductDetailSheet({
               />
             ) : (
               <Button
-                variant={state.soldOut ? 'secondary' : 'primary'}
+                variant={state.soldOut || state.packUnavailableDueToStock ? 'secondary' : 'primary'}
                 size="md"
-                disabled={state.soldOut}
+                disabled={state.soldOut || state.packUnavailableDueToStock}
                 onClick={handleAdd}
                 className="min-h-11 w-full"
               >
                 <Plus className="h-4 w-4" aria-hidden="true" />
-                <span>{state.soldOut ? 'Stok Habis' : 'Tambah ke Keranjang'}</span>
+                <span>
+                  {state.soldOut
+                    ? 'Stok Habis'
+                    : state.packUnavailableDueToStock
+                      ? `Stok kurang 1 ${state.unit}`
+                      : 'Tambah ke Keranjang'}
+                </span>
               </Button>
             )}
           </div>
@@ -159,6 +191,18 @@ export function ProductDetailSheet({
                 </div>
               )}
             </div>
+
+            {state.packOption && (
+              <ProductUnitToggle
+                baseUnit={state.baseUnit}
+                packOption={state.packOption}
+                selectedUnit={state.unit}
+                onChange={(nextUnit) =>
+                  setUnitSelection({ productId: product.id, unit: nextUnit })
+                }
+                size="md"
+              />
+            )}
 
             {state.hasTrackedStock && !state.soldOut && (
               <p className="text-xs text-text-2">

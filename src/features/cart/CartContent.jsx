@@ -6,6 +6,7 @@ import { QtyStepper } from './QtyStepper';
 import {
   calculateCartTotals,
   calculateFreeDeliveryProgress,
+  getCartItemKey,
 } from './cartUtils';
 
 export function CartFreeDeliveryBar({ totalPrice = 0, freeDeliveryMin = 0 }) {
@@ -130,7 +131,7 @@ export function CartContent({
       onIncrement(item);
       return;
     }
-    cart?.incrementItem(item.productId);
+    cart?.incrementItem(item.productId, item.unit);
   };
 
   const handleDecrement = (item) => {
@@ -138,7 +139,7 @@ export function CartContent({
       onDecrement(item);
       return;
     }
-    cart?.decrementItem(item.productId);
+    cart?.decrementItem(item.productId, item.unit);
   };
 
   const handleConfirmClear = () => {
@@ -223,11 +224,12 @@ export function CartContent({
             {items.map((item) => {
               const subtotal = item.price * item.qty;
               const maxQty = cart?.getItemMaxQty
-                ? cart.getItemMaxQty(item.productId)
+                ? cart.getItemMaxQty(item.productId, item.unit)
                 : Infinity;
               const atStockLimit = Number.isFinite(maxQty) && item.qty >= maxQty;
+              const factor = Math.max(1, Math.round(Number(item.conversionFactor ?? 1) || 1));
               return (
-                <li key={item.productId} className="py-3 first:pt-0 last:pb-0">
+                <li key={getCartItemKey(item)} className="py-3 first:pt-0 last:pb-0">
                   <div className="min-w-0">
                     <p className="truncate text-sm font-semibold text-text">
                       {item.name}
@@ -236,6 +238,11 @@ export function CartContent({
                       <Money value={item.price} />
                       {item.unit ? (
                         <span className="text-text-3"> / {item.unit}</span>
+                      ) : null}
+                      {factor > 1 ? (
+                        <span className="text-text-3">
+                          {' '}· Isi <Num value={factor} />{item.baseUnit ? ` ${item.baseUnit}` : ''}
+                        </span>
                       ) : null}
                     </p>
                   </div>

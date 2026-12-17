@@ -87,7 +87,17 @@ export function buildOrderMessage({
     total += subtotal;
 
     const name = String(item?.name || 'Produk').trim();
-    const left = `${idx + 1}. ${name} (${qty}x)`;
+    const factor = Math.max(
+      1,
+      Math.round(Number(item?.conversionFactor ?? item?.conversion_factor ?? 1) || 1)
+    );
+    const unit = String(item?.unit || '').trim();
+    const baseUnit = String(item?.baseUnit ?? item?.base_unit ?? '').trim();
+    const qtyLabel =
+      factor > 1 && unit
+        ? `${qty} ${unit} @${factor}${baseUnit ? ` ${baseUnit}` : ''}`
+        : `${qty}x`;
+    const left = `${idx + 1}. ${name} (${qtyLabel})`;
     return {
       left,
       subtotal,

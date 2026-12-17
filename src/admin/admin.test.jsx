@@ -16,6 +16,8 @@ import {
   computeQuickPriceChanges,
   shouldLoadMasterProductsOnMount,
   swapCategoryOrder,
+  resolvePackUnitOptions,
+  validatePackUnitFields,
 } from './adminProductUtils';
 import { ProductFormSheet } from './ProductFormSheet';
 import { MasterProductFormSheet } from './MasterProductFormSheet';
@@ -6630,6 +6632,233 @@ describe('Pembatasan Pembelian Produk per KDKMP Desa', () => {
     const bottomNavMatch = routeHtml.match(/<nav[^>]*aria-label="Navigasi Bawah Admin"[^>]*>([\s\S]*?)<\/nav>/);
     const bottomItems = bottomNavMatch?.[1]?.match(/<(?:a|button)\b/g) || [];
     expect(bottomItems.length).toBeLessThanOrEqual(5);
+  });
+
+  it('supports Cleo multi-unit pack config, subsidized retail-only lock, OrderDetailsSheet pack badge, and PurchaseOrderFormPage carton restock UI', () => {
+    // 1. adminProductUtils pack validation
+    const packOpts = resolvePackUnitOptions(['botol', 'karton', 'ctn'], 'botol');
+    expect(packOpts.some((o) => o.value === 'karton')).toBe(true);
+    expect(packOpts.some((o) => o.value === 'ctn')).toBe(true);
+    expect(packOpts.some((o) => o.value === 'botol')).toBe(false);
+
+    expect(
+      validatePackUnitFields({
+        unit: 'botol',
+        packUnitSelect: 'ctn',
+        packQty: '24',
+        purchaseLimitEnabled: false,
+      })
+    ).toEqual({ ok: true, errors: {}, pack_unit: 'ctn', pack_qty: 24 });
+
+    expect(
+      validatePackUnitFields({
+        unit: 'botol',
+        packUnitSelect: 'botol',
+        packQty: '24',
+        purchaseLimitEnabled: false,
+      }).ok
+    ).toBe(false);
+
+    expect(
+      validatePackUnitFields({
+        unit: 'botol',
+        packUnitSelect: 'ctn',
+        packQty: '24',
+        purchaseLimitEnabled: true,
+      })
+    ).toEqual({ ok: true, errors: {}, pack_unit: null, pack_qty: null });
+
+    const cleoMaster = {
+      id: 'master-cleo-1',
+      name: 'Cleo 220ml',
+      price: 2500,
+      cost_price: 2000,
+      unit: 'botol',
+      pack_unit: 'ctn',
+      pack_qty: 24,
+      is_active: true,
+    };
+
+    const masterFormHtml = renderToStaticMarkup(
+      <MasterProductFormSheet
+        open={true}
+        onClose={() => {}}
+        initialMasterProduct={cleoMaster}
+        categories={[{ id: 'cat-m', name: 'Minuman' }]}
+        isDemo={true}
+      />
+    );
+    expect(masterFormHtml).toContain('Satuan Kemasan / Karton (Opsional)');
+    expect(masterFormHtml).toContain('Rp 60.000');
+
+    const subsidizedProductFormHtml = renderToStaticMarkup(
+      <ProductFormSheet
+        open={true}
+        onClose={() => {}}
+        villageId={GOLOKAN.id}
+        initialProduct={{
+          id: 'p-sub',
+          village_id: GOLOKAN.id,
+          name: 'Minyak Subsidi',
+          price: 15500,
+          unit: 'liter',
+          purchase_limit_enabled: true,
+          purchase_limit_identity: 'ktp',
+          purchase_limit_max_qty: 2,
+          purchase_limit_period: 'daily',
+        }}
+        categories={[]}
+        isDemo={true}
+      />
+    );
+    expect(subsidizedProductFormHtml).toContain('Produk subsidi hanya dijual eceran (liter)');
+
+    const adminProductsHtml = renderToStaticMarkup(
+      <MemoryRouter initialEntries={['/admin/produk']}>
+        <AuthProvider
+          initialState={{
+            isLoading: false,
+            session: {
+              is_demo: true,
+              user: { id: SUPER_ADMIN_USER_ID, email: 'superadmin@kdkmp-gresik.id' },
+            },
+            admin: { user_id: SUPER_ADMIN_USER_ID, role: 'super_admin' },
+            villages: [GOLOKAN],
+          }}
+        >
+          <AdminProductsPage
+            initialProducts={[{ ...cleoMaster, village_id: GOLOKAN.id, stock_qty: 48, track_stock: true, stock_status: 'ready' }]}
+            initialMasterProducts={[cleoMaster]}
+            initialCategories={[]}
+            isDemo={true}
+          />
+        </AuthProvider>
+      </MemoryRouter>
+    );
+    expect(adminProductsHtml).toContain('/ ctn');
+    expect(adminProductsHtml).toContain('Rp 60.000');
+
+    const detailHtml = renderToStaticMarkup(
+      <OrderDetailsSheet
+        open={true}
+        onClose={() => {}}
+        order={{
+          id: 'ord-pack-1',
+          order_number: 'ORD-PACK-01',
+          customer_name: 'Ibu Ani',
+          delivery_method: 'Ambil di Koperasi',
+          payment_method: 'COD',
+          status: 'pending',
+          total: 120000,
+          items_count: 2,
+          created_at: '2026-12-01T10:00:00+07:00',
+          items: [
+            {
+              product_id: 'cleo-220',
+              name: 'Cleo 220ml',
+              qty: 2,
+              price: 60000,
+              unit: 'ctn',
+              conversion_factor: 24,
+              base_unit: 'botol',
+            },
+          ],
+        }}
+      />
+    );
+    expect(detailHtml).toContain('/ctn');
+    expect(detailHtml).toContain('24');
+    expect(detailHtml).toContain('48');
+    expect(detailHtml).toContain('botol');
+
+    const poFormHtml = renderToStaticMarkup(
+      <MemoryRouter initialEntries={['/admin/pembelian/tambah']}>
+        <AuthProvider
+          initialState={{
+            isLoading: false,
+            session: {
+              is_demo: true,
+              user: { id: ADMIN_GOLOKAN_ID, email: 'golokan@kdkmp-gresik.id' },
+            },
+            admin: {
+              user_id: ADMIN_GOLOKAN_ID,
+              role: 'village_admin',
+              village_id: GOLOKAN.id,
+            },
+            villages: [GOLOKAN],
+          }}
+        >
+          <PurchaseOrderFormPage
+            initialProducts={[{ ...cleoMaster, village_id: GOLOKAN.id, stock_qty: 20, track_stock: true, stock_status: 'ready' }]}
+            initialSuppliers={[]}
+            initialPo={{
+              id: 'po-draft-1',
+              po_number: 'PO-20261201-0001',
+              status: 'draft',
+              purchase_date: '2026-12-01',
+              items: [
+                {
+                  product_id: 'master-cleo-1',
+                  product_name: 'Cleo 220ml',
+                  product_unit: 'botol',
+                  current_stock_qty: 20,
+                  qty_ordered: 2,
+                  unit: 'ctn',
+                  conversion_factor: 24,
+                },
+              ],
+            }}
+            villageId={GOLOKAN.id}
+            isDemo={true}
+          />
+        </AuthProvider>
+      </MemoryRouter>
+    );
+    expect(poFormHtml).toContain('aria-label="Pilih satuan pembelian"');
+    expect(poFormHtml).toContain('Masuk stok:');
+    expect(poFormHtml).toContain('48');
+    expect(poFormHtml).toContain('botol');
+
+    const orderFormHtml = renderToStaticMarkup(
+      <MemoryRouter initialEntries={['/admin/transaksi/tambah']}>
+        <AuthProvider
+          initialState={{
+            isLoading: false,
+            session: {
+              is_demo: true,
+              user: { id: ADMIN_GOLOKAN_ID, email: 'golokan@kdkmp-gresik.id' },
+            },
+            admin: {
+              user_id: ADMIN_GOLOKAN_ID,
+              role: 'village_admin',
+              village_id: GOLOKAN.id,
+            },
+            villages: [GOLOKAN],
+          }}
+        >
+          <AdminOrderFormPage
+            initialProducts={[{ ...cleoMaster, village_id: GOLOKAN.id, stock_qty: 48, track_stock: true, stock_status: 'ready' }]}
+            defaultVillageId={GOLOKAN.id}
+            initialOrder={{
+              customer_name: 'Pak Rudi',
+              items: [
+                {
+                  product_id: 'master-cleo-1',
+                  name: 'Cleo 220ml',
+                  qty: 1,
+                  price: 60000,
+                  unit: 'ctn',
+                  conversion_factor: 24,
+                  base_unit: 'botol',
+                },
+              ],
+            }}
+          />
+        </AuthProvider>
+      </MemoryRouter>
+    );
+    expect(orderFormHtml).toContain('/ctn');
+    expect(orderFormHtml).toContain('aria-label="Pilih satuan pembelian"');
   });
 });
 

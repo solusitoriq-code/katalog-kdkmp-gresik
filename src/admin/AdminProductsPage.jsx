@@ -666,6 +666,8 @@ function AdminProductsBody({
               category_id: savedMaster.category_id,
               category_name: savedMaster.category_name,
               unit: savedMaster.unit,
+              pack_unit: p.purchase_limit_enabled ? null : (savedMaster.pack_unit ?? null),
+              pack_qty: p.purchase_limit_enabled ? null : (savedMaster.pack_qty ?? null),
               barcode: savedMaster.barcode,
               description: savedMaster.description,
               price: savedMaster.price,
@@ -1016,6 +1018,12 @@ function AdminProductsBody({
                             <span className="text-xs text-text-2">
                               / {item.unit}
                             </span>
+                            {item.pack_unit && Number(item.pack_qty) >= 2 && (
+                              <span className="text-xs text-text-3">
+                                · <Money value={item.price * item.pack_qty} />/{item.pack_unit} (×
+                                <Num value={item.pack_qty} />)
+                              </span>
+                            )}
                             <span className="text-xs text-text-3">
                               HPP <Money value={item.cost_price ?? 0} />
                             </span>
@@ -1119,7 +1127,14 @@ function AdminProductsBody({
                               className="text-text-2"
                             />
                           </td>
-                          <td className="px-4 py-3 text-text-2">{item.unit}</td>
+                          <td className="px-4 py-3 text-text-2">
+                            <span>{item.unit}</span>
+                            {item.pack_unit && Number(item.pack_qty) >= 2 && (
+                              <span className="ml-1 text-xs text-text-3">
+                                / {item.pack_unit} (×<Num value={item.pack_qty} />)
+                              </span>
+                            )}
+                          </td>
                           <td className="px-4 py-3">
                             <Badge variant={activeFlag ? 'ok' : 'mute'}>
                               {activeFlag ? 'Aktif' : 'Nonaktif'}
@@ -1452,6 +1467,14 @@ function AdminProductsBody({
                             <span className="text-xs text-text-2">
                               / {product.unit}
                             </span>
+                            {!product.purchase_limit_enabled &&
+                              product.pack_unit &&
+                              Number(product.pack_qty) >= 2 && (
+                                <span className="text-xs text-text-3">
+                                  · <Money value={product.price * product.pack_qty} />/
+                                  {product.pack_unit} (×<Num value={product.pack_qty} />)
+                                </span>
+                              )}
                             {product.original_price > product.price && (
                               <Money
                                 value={product.original_price}
@@ -1701,7 +1724,16 @@ function AdminProductsBody({
                             )}
                           </td>
 
-                          <td className="px-4 py-3 text-text-2">{product.unit}</td>
+                          <td className="px-4 py-3 text-text-2">
+                            <span>{product.unit}</span>
+                            {!product.purchase_limit_enabled &&
+                              product.pack_unit &&
+                              Number(product.pack_qty) >= 2 && (
+                                <span className="ml-1 text-xs text-text-3">
+                                  / {product.pack_unit} (×<Num value={product.pack_qty} />)
+                                </span>
+                              )}
+                          </td>
 
                           <td className="px-4 py-3">
                             {isSuperAdmin ? (

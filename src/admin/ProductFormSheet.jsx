@@ -16,7 +16,14 @@ import { formatDigitsInput, parseFormattedInt } from '../lib/format';
 import { driveImageUrl, isGoogleDriveImageUrl } from '../lib/image';
 import { computeMarginPercent } from '../lib/inventory';
 import { BarcodeScannerModal } from './BarcodeScannerModal';
-import { getInitialUnitState, resolveUnitNames } from './adminProductUtils';
+import { PackUnitFields } from './PackUnitFields';
+import {
+  getInitialPackUnitState,
+  getInitialUnitState,
+  resolvePackUnitOptions,
+  resolveUnitNames,
+  validatePackUnitFields,
+} from './adminProductUtils';
 import {
   PURCHASE_LIMIT_IDENTITY_OPTIONS,
   PURCHASE_LIMIT_PERIOD_OPTIONS,
@@ -99,6 +106,20 @@ export function ProductFormSheet({
   );
   const [unitSelect, setUnitSelect] = useState(() => initUnit.unitSelect);
   const [customUnit, setCustomUnit] = useState(() => initUnit.customUnit);
+  const resolvedBaseUnitPreview =
+    unitSelect === 'lainnya' ? customUnit.trim() || 'pcs' : unitSelect.trim() || 'pcs';
+  const packUnitOptions = useMemo(
+    () => resolvePackUnitOptions(unitNames, resolvedBaseUnitPreview),
+    [unitNames, resolvedBaseUnitPreview]
+  );
+  const initPack = getInitialPackUnitState(
+    initialProduct?.pack_unit,
+    initialProduct?.pack_qty,
+    resolvePackUnitOptions(unitNames, initialProduct?.unit || initUnit.unitSelect)
+  );
+  const [packUnitSelect, setPackUnitSelect] = useState(() => initPack.packUnitSelect);
+  const [customPackUnit, setCustomPackUnit] = useState(() => initPack.customPackUnit);
+  const [packQtyInput, setPackQtyInput] = useState(() => initPack.packQty);
   const [stockStatus, setStockStatus] = useState(
     () => initialProduct?.stock_status ?? 'ready'
   );
@@ -285,6 +306,19 @@ export function ProductFormSheet({
         ? customUnit.trim() || 'lainnya'
         : unitSelect.trim() || 'pcs';
 
+    const packValidation = isLockedMaster
+      ? { ok: true, errors: {}, pack_unit: null, pack_qty: null }
+      : validatePackUnitFields({
+          unit: resolvedUnit,
+          packUnitSelect,
+          customPackUnit,
+          packQty: packQtyInput.replace(/\D/g, ''),
+          purchaseLimitEnabled,
+        });
+    if (!packValidation.ok) {
+      Object.assign(nextErrors, packValidation.errors);
+    }
+
     if (Object.keys(nextErrors).length > 0) {
       setErrors(nextErrors);
       return;
@@ -319,6 +353,8 @@ export function ProductFormSheet({
             original_price: parsedOrig,
             cost_price: parsedCostPrice ?? 0,
             unit: resolvedUnit,
+            pack_unit: packValidation.pack_unit,
+            pack_qty: packValidation.pack_qty,
             stock_status: stockStatus,
             track_stock: trackStock,
             min_stock: parsedMinStock ?? 0,
@@ -630,6 +666,33 @@ export function ProductFormSheet({
             />
           )}
 
+          {(!isLockedMaster || Boolean(initialProduct?.pack_unit)) && (
+            <PackUnitFields
+              baseUnit={resolvedBaseUnitPreview}
+              basePrice={parseFormattedInt(priceInput) ?? 0}
+              packUnitSelect={packUnitSelect}
+              onPackUnitSelectChange={(val) => {
+                setPackUnitSelect(val);
+                if (!val) setPackQtyInput('');
+                setErrors((prev) => ({ ...prev, pack_unit: '', pack_qty: '' }));
+              }}
+              customPackUnit={customPackUnit}
+              onCustomPackUnitChange={(val) => {
+                setCustomPackUnit(val);
+                setErrors((prev) => ({ ...prev, pack_unit: '' }));
+              }}
+              packQty={packQtyInput}
+              onPackQtyChange={(val) => {
+                setPackQtyInput(val);
+                setErrors((prev) => ({ ...prev, pack_qty: '' }));
+              }}
+              packUnitOptions={packUnitOptions}
+              errors={errors}
+              disabled={isLockedMaster}
+              lockedByLimit={purchaseLimitEnabled}
+            />
+          )}
+
           <div className="space-y-3 rounded-lg border border-border bg-surface px-3.5 py-2.5">
             <div className="flex items-center justify-between gap-3">
               <span className="text-sm font-semibold text-text">
@@ -737,7 +800,18 @@ export function ProductFormSheet({
                 role="switch"
                 aria-checked={purchaseLimitEnabled}
                 aria-label="Batasi Pembelian per Pembeli"
-                onClick={() => setPurchaseLimitEnabled((prev) => !prev)}
+                onClick={() => {
+                  setPurchaseLimitEnabled((prev) => {
+                    const next = !prev;
+                    if (next && !isLockedMaster) {
+                      setPackUnitSelect('');
+                      setCustomPackUnit('');
+                      setPackQtyInput('');
+                      setErrors((e) => ({ ...e, pack_unit: '', pack_qty: '' }));
+                    }
+                    return next;
+                  });
+                }}
                 className={`inline-flex min-h-11 min-w-16 items-center justify-center rounded-lg border px-3 py-1.5 text-xs font-semibold transition-colors cursor-pointer ${purchaseLimitEnabled
                   ? 'border-primary-700 bg-primary-700 text-white'
                   : 'border-border bg-surface-3 text-text-2'

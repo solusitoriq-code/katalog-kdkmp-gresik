@@ -8,6 +8,53 @@ import {
   writeBuyerToStorage,
 } from './checkoutUtils';
 
+function mapCheckoutOrderItems(items = []) {
+  return items.map((it) => {
+    const qty = Math.max(1, Math.round(Number(it.qty) || 1));
+    const factor = Math.max(
+      1,
+      Math.round(Number(it.conversionFactor ?? it.conversion_factor ?? 1) || 1)
+    );
+    const entry = {
+      product_id: it.productId || it.id,
+      name: it.name || 'Produk',
+      qty,
+      price: Math.max(0, Math.round(Number(it.price) || 0)),
+      unit: it.unit || 'pcs',
+    };
+    if (factor > 1) {
+      entry.conversion_factor = factor;
+      entry.base_qty = qty * factor;
+      const baseUnit = String(it.baseUnit ?? it.base_unit ?? '').trim();
+      if (baseUnit) {
+        entry.base_unit = baseUnit;
+      }
+    }
+    return entry;
+  });
+}
+
+function mapCheckoutLogItems(items = []) {
+  return items.map((it) => {
+    const qty = Math.max(1, Math.round(Number(it.qty) || 1));
+    const factor = Math.max(
+      1,
+      Math.round(Number(it.conversionFactor ?? it.conversion_factor ?? 1) || 1)
+    );
+    const entry = {
+      product_id: it.productId || it.id,
+      qty,
+      price: Math.max(0, Math.round(Number(it.price) || 0)),
+    };
+    if (factor > 1) {
+      entry.unit = String(it.unit || '').trim();
+      entry.conversion_factor = factor;
+      entry.base_qty = qty * factor;
+    }
+    return entry;
+  });
+}
+
 export function submitCheckoutOrder({
   village,
   items = [],
@@ -49,11 +96,7 @@ export function submitCheckoutOrder({
   try {
     const recordPromise = logRecorder({
       villageId: village?.id,
-      items: items.map((it) => ({
-        product_id: it.productId || it.id,
-        qty: Math.max(1, Math.round(Number(it.qty) || 1)),
-        price: Math.max(0, Math.round(Number(it.price) || 0)),
-      })),
+      items: mapCheckoutLogItems(items),
       itemsCount: totalItems,
       total: pricing.grandTotal,
       deliveryMethod: orderBuyer.deliveryMethod,
@@ -77,13 +120,7 @@ export function submitCheckoutOrder({
       deliveryMethod: orderBuyer.deliveryMethod,
       paymentMethod: orderBuyer.paymentMethod,
       note: note || '',
-      items: items.map((it) => ({
-        product_id: it.productId || it.id,
-        name: it.name || 'Produk',
-        qty: Math.max(1, Math.round(Number(it.qty) || 1)),
-        price: Math.max(0, Math.round(Number(it.price) || 0)),
-        unit: it.unit || 'pcs',
-      })),
+      items: mapCheckoutOrderItems(items),
       itemsCount: totalItems,
       total: pricing.grandTotal,
     });
@@ -148,13 +185,7 @@ export async function submitCheckoutOrderWithLimits({
       deliveryMethod: savedPrefs.deliveryMethod,
       paymentMethod: savedPrefs.paymentMethod,
       note: note || '',
-      items: items.map((it) => ({
-        product_id: it.productId || it.id,
-        name: it.name || 'Produk',
-        qty: Math.max(1, Math.round(Number(it.qty) || 1)),
-        price: Math.max(0, Math.round(Number(it.price) || 0)),
-        unit: it.unit || 'pcs',
-      })),
+      items: mapCheckoutOrderItems(items),
       itemsCount: totalItems,
       total: pricing.grandTotal,
       now,
@@ -191,11 +222,7 @@ export async function submitCheckoutOrderWithLimits({
   try {
     const recordPromise = logRecorder({
       villageId: village?.id,
-      items: items.map((it) => ({
-        product_id: it.productId || it.id,
-        qty: Math.max(1, Math.round(Number(it.qty) || 1)),
-        price: Math.max(0, Math.round(Number(it.price) || 0)),
-      })),
+      items: mapCheckoutLogItems(items),
       itemsCount: totalItems,
       total: pricing.grandTotal,
       deliveryMethod: orderBuyer.deliveryMethod,

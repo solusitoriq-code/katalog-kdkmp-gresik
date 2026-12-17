@@ -1,4 +1,8 @@
-import { getAvailableStockLimit } from '../../lib/inventory';
+import {
+  getAvailableStockLimit,
+  getProductPackOption,
+  resolveProductSaleUnit,
+} from '../../lib/inventory';
 import {
   formatPurchaseLimitLabel,
   getPurchaseLimitPerOrderMax,
@@ -41,26 +45,43 @@ export function calculateDiscountPercent(price, originalPrice) {
   return Math.max(1, Math.round(((numOriginal - numPrice) / numOriginal) * 100));
 }
 
-export function getProductDisplayState(product, rawQty = 0) {
+export function getProductDisplayState(product, rawQty = 0, options = {}) {
   if (!product) return null;
+
+  const selectedUnit = options?.selectedUnit ? String(options.selectedUnit).trim() : '';
+  const usedOtherBaseQty = Math.max(0, Math.floor(Number(options?.usedOtherBaseQty ?? 0) || 0));
 
   const name = String(product.name || '');
   const categoryName = String(product.category_name || product.category || '');
   const description = String(product.description ?? '').trim();
-  const price = Number(product.price ?? 0);
-  const originalPrice =
-    product.original_price !== null && product.original_price !== undefined
-      ? Number(product.original_price)
-      : null;
-  const unit = String(product.unit ?? '').trim();
+  const basePrice = Number(product.price ?? 0);
+  const baseUnit = String(product.unit ?? '').trim();
+  const packOption = getProductPackOption(product, { allowWhenLimited: false });
+  const sale = resolveProductSaleUnit(product, selectedUnit, { allowWhenLimited: false });
+  const price = sale.price;
+  const originalPrice = sale.originalPrice;
+  const unit = sale.unit || baseUnit;
+  const conversionFactor = sale.conversionFactor;
+  const isPack = sale.isPack;
+
   const stockKey = resolveStockStatus(product.stock_status);
   const status = PRODUCT_STATUS_MAP[stockKey] || PRODUCT_STATUS_MAP.ready;
-  const maxStockLimit = getAvailableStockLimit(product);
+  const baseStockMax = getAvailableStockLimit(product);
+  const remainingBaseForUnit = Number.isFinite(baseStockMax)
+    ? Math.max(0, baseStockMax - usedOtherBaseQty)
+    : Infinity;
+  const maxStockLimit = Number.isFinite(remainingBaseForUnit)
+    ? Math.floor(remainingBaseForUnit / conversionFactor)
+    : Infinity;
+
   const purchaseLimit = normalizePurchaseLimitConfig(product);
   const purchaseLimitLabel = formatPurchaseLimitLabel(product);
-  const purchaseLimitMaxQty = getPurchaseLimitPerOrderMax(product);
+  const purchaseLimitMaxBase = getPurchaseLimitPerOrderMax(product);
+  const purchaseLimitMaxQty = Number.isFinite(purchaseLimitMaxBase)
+    ? Math.floor(purchaseLimitMaxBase / conversionFactor)
+    : Infinity;
   const maxOrderQty = Math.min(maxStockLimit, purchaseLimitMaxQty);
-  const soldOut = stockKey === 'habis' || maxStockLimit <= 0;
+  const soldOut = stockKey === 'habis' || baseStockMax <= 0;
 
   const discountPercent = calculateDiscountPercent(price, originalPrice);
   const hasDiscount = discountPercent > 0;
@@ -71,11 +92,12 @@ export function getProductDisplayState(product, rawQty = 0) {
   const hasTrackedStock =
     Boolean(product.track_stock) &&
     stockKey !== 'pre-order' &&
-    Number.isFinite(maxStockLimit);
+    Number.isFinite(baseStockMax);
   const atStockLimit = Number.isFinite(maxStockLimit) && qty >= maxStockLimit;
   const atPurchaseLimit =
     Number.isFinite(purchaseLimitMaxQty) && qty >= purchaseLimitMaxQty;
   const atOrderLimit = Number.isFinite(maxOrderQty) && qty >= maxOrderQty;
+  const packUnavailableDueToStock = isPack && !soldOut && maxStockLimit <= 0;
 
   return {
     name,
@@ -84,14 +106,23 @@ export function getProductDisplayState(product, rawQty = 0) {
     price,
     originalPrice,
     unit,
+    baseUnit,
+    basePrice,
+    packOption,
+    selectedUnit: unit,
+    conversionFactor,
+    isPack,
     stockKey,
     status,
+    baseStockMax,
+    remainingBaseForUnit,
     maxStockLimit,
     purchaseLimit,
     purchaseLimitLabel,
     purchaseLimitMaxQty,
     maxOrderQty,
     soldOut,
+    packUnavailableDueToStock,
     discountPercent,
     hasDiscount,
     qty,

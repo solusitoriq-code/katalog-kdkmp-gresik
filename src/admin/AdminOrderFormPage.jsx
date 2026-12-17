@@ -38,12 +38,35 @@ import { BarcodeScannerModal } from './BarcodeScannerModal';
 import { normalizeDeliveryOption } from '../features/checkout/checkoutUtils';
 import { computeOrderItemsCount } from './adminOrderUtils';
 import {
+  getProductPackOption,
+  resolveProductSaleUnit,
+} from '../lib/inventory';
+import { ProductUnitToggle } from '../features/catalog/ProductUnitToggle';
+import {
   formatPurchaseLimitLabel,
   getLimitedItemsInCart,
   isValidKk,
   isValidNik,
   sanitizeDigitId,
 } from '../lib/purchaseLimit';
+
+function mapOrderItemToDraft(it) {
+  const factor = Math.max(1, Math.round(Number(it?.conversion_factor ?? 1) || 1));
+  const qty = Math.max(1, Number(it?.qty) || 1);
+  const entry = {
+    product_id: it?.product_id || it?.productId || it?.id || '',
+    name: it?.name || it?.product_name || it?.productName || '',
+    qty,
+    price: Math.max(0, Number(it?.price) || 0),
+    unit: it?.unit || 'pcs',
+  };
+  if (factor > 1) {
+    entry.conversion_factor = factor;
+    entry.base_qty = Number(it?.base_qty) > 0 ? Number(it.base_qty) : qty * factor;
+    if (it?.base_unit) entry.base_unit = it.base_unit;
+  }
+  return entry;
+}
 
 export function AdminOrderFormPage({
   mode = 'create',
@@ -113,13 +136,7 @@ export function AdminOrderFormPage({
   const isStockLocked = Boolean(isEditing && order?.stock_deducted);
   const [items, setItems] = useState(() => {
     if (effectiveInitialOrder?.items && Array.isArray(effectiveInitialOrder.items)) {
-      return effectiveInitialOrder.items.map((it) => ({
-        product_id: it.product_id || it.productId || it.id || '',
-        name: it.name || it.product_name || it.productName || '',
-        qty: Math.max(1, Number(it.qty) || 1),
-        price: Math.max(0, Number(it.price) || 0),
-        unit: it.unit || 'pcs',
-      }));
+      return effectiveInitialOrder.items.map(mapOrderItemToDraft);
     }
     return [];
   });
@@ -199,13 +216,7 @@ export function AdminOrderFormPage({
         setAllowOverrideKk(false);
         setItems(
           Array.isArray(data.items)
-            ? data.items.map((it) => ({
-                product_id: it.product_id || it.productId || it.id || '',
-                name: it.name || it.product_name || it.productName || '',
-                qty: Math.max(1, Number(it.qty) || 1),
-                price: Math.max(0, Number(it.price) || 0),
-                unit: it.unit || 'pcs',
-              }))
+            ? data.items.map(mapOrderItemToDraft)
             : []
         );
         setLoadingOrder(false);
@@ -247,7 +258,9 @@ export function AdminOrderFormPage({
     [items, products]
   );
   const hasLimitedItems = limitedItems.length > 0;
-  const hasKkLimitedItem = limitedItems.some((it) => it.identity === 'kk');
+  const hasKkLimitedItem = limitedItems.some(
+    (it) => it.identity === 'kk' || it.purchase_limit_identity === 'kk'
+  );
   const cleanNik = sanitizeDigitId(customerNik, 16);
   const cleanKk = sanitizeDigitId(customerKk, 16);
   const nikReady = isValidNik(cleanNik);
@@ -317,6 +330,8 @@ export function AdminOrderFormPage({
             items: limitedItems.map((it) => ({
               product_id: it.product_id,
               qty: it.qty,
+              ...(it.unit ? { unit: it.unit } : {}),
+              ...(it.conversion_factor > 1 ? { conversion_factor: it.conversion_factor } : {}),
             })),
             excludeOrderId: isEditing ? orderId : null,
             allowOverrideKk,
@@ -397,31 +412,48 @@ export function AdminOrderFormPage({
     }, 3500);
   };
 
-  const handleQuickAddProduct = (prod, qtyToAdd = 1) => {
+  const handleQuickAddProduct = (prod, qtyToAdd = 1, unitOverride = '') => {
     if (!prod) return;
     if (isStockLocked) {
       triggerFeedback('error', 'Stok transaksi sudah dipotong; daftar item tidak dapat diubah.');
       return;
     }
     const safeQty = Math.max(1, Number(qtyToAdd) || 1);
+    const sale = resolveProductSaleUnit(prod, unitOverride, { allowWhenLimited: false });
+    const targetUnit = sale.unit || prod.unit || 'pcs';
+    const targetUnitKey = targetUnit.toLowerCase();
 
     setItems((prev) => {
-      const existingIdx = prev.findIndex((it) => it.product_id === prod.id);
+      const existingIdx = prev.findIndex(
+        (it) =>
+          it.product_id === prod.id &&
+          String(it.unit || prod.unit || 'pcs').trim().toLowerCase() === targetUnitKey
+      );
       if (existingIdx >= 0) {
-        return prev.map((it, idx) =>
-          idx === existingIdx ? { ...it, qty: it.qty + safeQty } : it
-        );
+        return prev.map((it, idx) => {
+          if (idx !== existingIdx) return it;
+          const nextQty = it.qty + safeQty;
+          const factor = Math.max(1, Math.round(Number(it.conversion_factor ?? sale.conversionFactor) || 1));
+          return {
+            ...it,
+            qty: nextQty,
+            ...(factor > 1 ? { base_qty: nextQty * factor } : {}),
+          };
+        });
       }
-      return [
-        ...prev,
-        {
-          product_id: prod.id,
-          name: prod.name,
-          qty: safeQty,
-          price: Math.max(0, Number(prod.price) || 0),
-          unit: prod.unit || 'pcs',
-        },
-      ];
+      const nextEntry = {
+        product_id: prod.id,
+        name: prod.name,
+        qty: safeQty,
+        price: sale.price,
+        unit: targetUnit,
+      };
+      if (sale.conversionFactor > 1) {
+        nextEntry.conversion_factor = sale.conversionFactor;
+        nextEntry.base_qty = safeQty * sale.conversionFactor;
+        nextEntry.base_unit = sale.baseUnit;
+      }
+      return [...prev, nextEntry];
     });
 
     setErrorMessage('');
@@ -468,8 +500,71 @@ export function AdminOrderFormPage({
     }
     const safeQty = Math.max(1, Number(newQty) || 1);
     setItems((prev) =>
-      prev.map((it, idx) => (idx === index ? { ...it, qty: safeQty } : it))
+      prev.map((it, idx) => {
+        if (idx !== index) return it;
+        const factor = Math.max(1, Math.round(Number(it.conversion_factor ?? 1) || 1));
+        return {
+          ...it,
+          qty: safeQty,
+          ...(factor > 1 ? { base_qty: safeQty * factor } : {}),
+        };
+      })
     );
+  };
+
+  const handleSwitchItemUnit = (index, prod, targetUnit) => {
+    if (isStockLocked || !prod) return;
+    const sale = resolveProductSaleUnit(prod, targetUnit, { allowWhenLimited: false });
+    const targetKey = String(sale.unit || prod.unit || 'pcs').trim().toLowerCase();
+
+    setItems((prev) => {
+      const current = prev[index];
+      if (!current) return prev;
+      if (String(current.unit || '').trim().toLowerCase() === targetKey) return prev;
+
+      const duplicateIdx = prev.findIndex(
+        (it, idx) =>
+          idx !== index &&
+          it.product_id === current.product_id &&
+          String(it.unit || prod.unit || 'pcs').trim().toLowerCase() === targetKey
+      );
+      if (duplicateIdx >= 0) {
+        return prev
+          .map((it, idx) => {
+            if (idx !== duplicateIdx) return it;
+            const mergedQty = it.qty + current.qty;
+            return {
+              ...it,
+              qty: mergedQty,
+              ...(sale.conversionFactor > 1
+                ? {
+                    conversion_factor: sale.conversionFactor,
+                    base_qty: mergedQty * sale.conversionFactor,
+                    base_unit: sale.baseUnit,
+                  }
+                : {}),
+            };
+          })
+          .filter((_, idx) => idx !== index);
+      }
+
+      return prev.map((it, idx) => {
+        if (idx !== index) return it;
+        const nextEntry = {
+          product_id: it.product_id,
+          name: it.name,
+          qty: it.qty,
+          price: sale.price,
+          unit: sale.unit,
+        };
+        if (sale.conversionFactor > 1) {
+          nextEntry.conversion_factor = sale.conversionFactor;
+          nextEntry.base_qty = it.qty * sale.conversionFactor;
+          nextEntry.base_unit = sale.baseUnit;
+        }
+        return nextEntry;
+      });
+    });
   };
 
   const handleRemoveItem = (index) => {
@@ -539,6 +634,8 @@ export function AdminOrderFormPage({
                   items: limitedItems.map((it) => ({
                     product_id: it.product_id,
                     qty: it.qty,
+                    ...(it.unit ? { unit: it.unit } : {}),
+                    ...(it.conversion_factor > 1 ? { conversion_factor: it.conversion_factor } : {}),
                   })),
                   excludeOrderId: isEditing ? orderId : null,
                   allowOverrideKk,
@@ -969,22 +1066,47 @@ export function AdminOrderFormPage({
                                       /{p.unit || 'pcs'}
                                     </span>
                                   </div>
-                                  <Button
-                                    type="button"
-                                    variant="secondary"
-                                    size="sm"
-                                    className="min-h-8 px-2.5 text-xs font-semibold hover:border-primary-700 hover:text-primary-700"
-                                    onClick={(e) => {
-                                      e.stopPropagation();
-                                      handleQuickAddProduct(p, 1);
-                                      setSearchQuery('');
-                                      setIsSearchOpen(false);
-                                    }}
-                                    aria-label={`Tambah ${p.name}`}
-                                  >
-                                    <Plus className="h-3.5 w-3.5" />
-                                    <span>{alreadyInCart ? `+${alreadyInCart.qty}` : 'Tambah'}</span>
-                                  </Button>
+                                  <div className="flex items-center gap-1.5">
+                                    <Button
+                                      type="button"
+                                      variant="secondary"
+                                      size="sm"
+                                      className="min-h-8 px-2.5 text-xs font-semibold hover:border-primary-700 hover:text-primary-700"
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        handleQuickAddProduct(p, 1, p.unit || '');
+                                        setSearchQuery('');
+                                        setIsSearchOpen(false);
+                                      }}
+                                      aria-label={`Tambah ${p.name}`}
+                                    >
+                                      <Plus className="h-3.5 w-3.5" />
+                                      <span>{alreadyInCart ? `+${alreadyInCart.qty}` : 'Tambah'}</span>
+                                    </Button>
+                                    {(() => {
+                                      const packOpt = getProductPackOption(p, {
+                                        allowWhenLimited: false,
+                                      });
+                                      if (!packOpt) return null;
+                                      return (
+                                        <Button
+                                          type="button"
+                                          variant="secondary"
+                                          size="sm"
+                                          className="min-h-8 px-2 text-xs font-semibold hover:border-primary-700 hover:text-primary-700"
+                                          onClick={(e) => {
+                                            e.stopPropagation();
+                                            handleQuickAddProduct(p, 1, packOpt.unit);
+                                            setSearchQuery('');
+                                            setIsSearchOpen(false);
+                                          }}
+                                          aria-label={`Tambah ${p.name} (${packOpt.unit})`}
+                                        >
+                                          + {packOpt.unit}
+                                        </Button>
+                                      );
+                                    })()}
+                                  </div>
                                 </div>
                               </div>
                             );
@@ -1039,10 +1161,14 @@ export function AdminOrderFormPage({
                       prod?.unit ||
                       'pcs';
                     const displayImage = prod?.image_url;
+                    const factor = Math.max(1, Math.round(Number(it.conversion_factor ?? 1) || 1));
+                    const packOption = prod
+                      ? getProductPackOption(prod, { allowWhenLimited: false })
+                      : null;
 
                     return (
                       <div
-                        key={it.product_id || idx}
+                        key={`${it.product_id || idx}::${displayUnit}`}
                         className="py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
                       >
                         <div className="flex items-center gap-2.5 min-w-0 flex-1">
@@ -1062,7 +1188,23 @@ export function AdminOrderFormPage({
                             </p>
                             <p className="text-xs text-text-3 tabular-nums">
                               <Money value={it.price} /> /{displayUnit}
+                              {factor > 1 ? (
+                                <span className="ml-1">
+                                  (×<Num value={factor} /> = <Num value={it.qty * factor} />{' '}
+                                  {it.base_unit || prod?.unit || ''})
+                                </span>
+                              ) : null}
                             </p>
+                            {!isStockLocked && packOption && (
+                              <ProductUnitToggle
+                                baseUnit={prod.unit}
+                                packOption={packOption}
+                                selectedUnit={displayUnit}
+                                onChange={(nextUnit) => handleSwitchItemUnit(idx, prod, nextUnit)}
+                                size="sm"
+                                className="mt-1.5 max-w-[220px]"
+                              />
+                            )}
                           </div>
                         </div>
 
@@ -1533,14 +1675,19 @@ export function AdminOrderFormPage({
               it.productName ||
               products.find((p) => p.id === it.product_id)?.name ||
               'Produk';
+            const prod = products.find((p) => p.id === it.product_id);
             const displayUnit =
               it.unit ||
-              products.find((p) => p.id === it.product_id)?.unit ||
+              prod?.unit ||
               'pcs';
+            const factor = Math.max(1, Math.round(Number(it.conversion_factor ?? 1) || 1));
+            const packOption = prod
+              ? getProductPackOption(prod, { allowWhenLimited: false })
+              : null;
 
             return (
               <div
-                key={it.product_id || idx}
+                key={`${it.product_id || idx}::${displayUnit}`}
                 className="py-3 flex items-center justify-between gap-3"
               >
                 <div className="min-w-0 flex-1">
@@ -1549,7 +1696,23 @@ export function AdminOrderFormPage({
                   </p>
                   <p className="text-xs text-text-3 tabular-nums">
                     <Money value={it.price} /> /{displayUnit}
+                    {factor > 1 ? (
+                      <span className="ml-1">
+                        (×<Num value={factor} /> = <Num value={it.qty * factor} />{' '}
+                        {it.base_unit || prod?.unit || ''})
+                      </span>
+                    ) : null}
                   </p>
+                  {!isStockLocked && packOption && (
+                    <ProductUnitToggle
+                      baseUnit={prod.unit}
+                      packOption={packOption}
+                      selectedUnit={displayUnit}
+                      onChange={(nextUnit) => handleSwitchItemUnit(idx, prod, nextUnit)}
+                      size="sm"
+                      className="mt-1.5 max-w-[200px]"
+                    />
+                  )}
                 </div>
 
                 <div className="flex items-center gap-2 shrink-0">

@@ -1,9 +1,11 @@
+import { useState } from 'react';
 import { Plus } from 'lucide-react';
 import { Badge, Button, Money, Num } from '../../components/ui';
 import { ProductImage } from '../../components/ProductImage';
 import { useOptionalCart } from '../cart/CartContext';
 import { QtyStepper } from '../cart/QtyStepper';
 import { getProductDisplayState } from './productUtils';
+import { ProductUnitToggle } from './ProductUnitToggle';
 
 export function ProductCard({
   product,
@@ -16,14 +18,26 @@ export function ProductCard({
   className = '',
 }) {
   const cart = useOptionalCart();
+  const [unitSelection, setUnitSelection] = useState({ productId: null, unit: '' });
+  const selectedUnit =
+    product && unitSelection.productId === product.id ? unitSelection.unit : '';
+
+  const baseUnitForLookup = selectedUnit || String(product?.unit ?? '').trim();
+  const usedOtherBaseQty =
+    cart && product && cart.getUsedBaseQty
+      ? cart.getUsedBaseQty(product.id, baseUnitForLookup)
+      : 0;
 
   const rawQty =
     propQty !== undefined
       ? Number(propQty)
       : cart && product
-        ? cart.getItemQty(product.id)
+        ? cart.getItemQty(product.id, baseUnitForLookup)
         : 0;
-  const state = getProductDisplayState(product, rawQty);
+  const state = getProductDisplayState(product, rawQty, {
+    selectedUnit,
+    usedOtherBaseQty,
+  });
 
   if (!state) return null;
 
@@ -33,10 +47,16 @@ export function ProductCard({
     price,
     originalPrice,
     unit,
+    baseUnit,
+    packOption,
+    conversionFactor,
+    isPack,
     status,
     maxStockLimit,
+    remainingBaseForUnit,
     purchaseLimitLabel,
     soldOut,
+    packUnavailableDueToStock,
     discountPercent,
     hasDiscount,
     qty,
@@ -46,39 +66,53 @@ export function ProductCard({
     atOrderLimit,
   } = state;
 
+  const buildOrderPayload = () =>
+    isPack
+      ? {
+          ...product,
+          unit,
+          price,
+          selectedUnit: unit,
+          conversionFactor,
+          baseUnit,
+        }
+      : product;
+
   const handleAdd = () => {
-    if (soldOut) return;
+    if (soldOut || packUnavailableDueToStock) return;
     if (onAdd) {
-      onAdd(product);
+      onAdd(buildOrderPayload());
       return;
     }
-    cart?.addItem(product, 1);
+    cart?.addItem(product, 1, unit);
   };
 
   const handleIncrement = () => {
     if (soldOut || atOrderLimit) return;
     if (onIncrement) {
-      onIncrement(product);
+      onIncrement(buildOrderPayload());
       return;
     }
     if (onAdd && !cart) {
-      onAdd(product);
+      onAdd(buildOrderPayload());
       return;
     }
-    cart?.incrementItem(product);
+    cart?.incrementItem(product.id, unit);
   };
 
   const handleDecrement = () => {
     if (onDecrement) {
-      onDecrement(product);
+      onDecrement(buildOrderPayload());
       return;
     }
-    cart?.decrementItem(product.id);
+    cart?.decrementItem(product.id, unit);
   };
 
   const showStockHint =
     !soldOut &&
-    ((qty > 0 && atStockLimit) || (hasTrackedStock && maxStockLimit <= 5));
+    ((qty > 0 && atStockLimit) ||
+      packUnavailableDueToStock ||
+      (hasTrackedStock && maxStockLimit <= 5));
 
   const imageContent = (
     <ProductImage
@@ -173,13 +207,29 @@ export function ProductCard({
         </div>
 
         <div className="mt-auto pt-2.5">
+          {packOption && !actionSlot && (
+            <ProductUnitToggle
+              baseUnit={baseUnit}
+              packOption={packOption}
+              selectedUnit={unit}
+              onChange={(nextUnit) =>
+                setUnitSelection({ productId: product.id, unit: nextUnit })
+              }
+              size="sm"
+              className="mb-2"
+            />
+          )}
           {!soldOut && purchaseLimitLabel ? (
             <p className="mb-1.5 text-[11px] font-medium text-warn-700">
               {purchaseLimitLabel}
             </p>
           ) : showStockHint ? (
             <p className="mb-1.5 text-[11px] font-medium text-warn-700">
-              {atStockLimit ? (
+              {packUnavailableDueToStock ? (
+                <>
+                  Sisa <Num value={remainingBaseForUnit} /> {baseUnit}
+                </>
+              ) : atStockLimit ? (
                 'Maks. stok tersedia'
               ) : (
                 <>
@@ -202,15 +252,15 @@ export function ProductCard({
             />
           ) : (
             <Button
-              variant={soldOut ? 'secondary' : 'primary'}
+              variant={soldOut || packUnavailableDueToStock ? 'secondary' : 'primary'}
               size="sm"
-              disabled={soldOut}
+              disabled={soldOut || packUnavailableDueToStock}
               onClick={handleAdd}
               className="h-11 min-h-11 w-full md:min-h-11"
-              aria-label={`Tambah ${name}`}
+              aria-label={isPack ? `Tambah ${name} (${unit})` : `Tambah ${name}`}
             >
               <Plus className="h-4 w-4" aria-hidden="true" />
-              <span>Tambah</span>
+              <span>{packUnavailableDueToStock ? `Stok < 1 ${unit}` : 'Tambah'}</span>
             </Button>
           )}
         </div>

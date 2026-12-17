@@ -248,13 +248,28 @@ export async function createOrder(
   if (!villageId) return null;
 
   const safeItems = Array.isArray(items)
-    ? items.map((it) => ({
-        product_id: String(it.product_id ?? it.productId ?? it.id ?? '').trim(),
-        name: String(it.name || 'Produk').trim(),
-        qty: Math.max(1, Math.round(Number(it.qty) || 1)),
-        price: Math.max(0, Math.round(Number(it.price) || 0)),
-        unit: String(it.unit || 'pcs').trim(),
-      }))
+    ? items.map((it) => {
+        const qty = Math.max(1, Math.round(Number(it.qty) || 1));
+        const factor = Math.max(
+          1,
+          Math.round(Number(it.conversion_factor ?? it.conversionFactor ?? 1) || 1)
+        );
+        const baseUnit = String(it.base_unit ?? it.baseUnit ?? '').trim();
+        return {
+          product_id: String(it.product_id ?? it.productId ?? it.id ?? '').trim(),
+          name: String(it.name || 'Produk').trim(),
+          qty,
+          price: Math.max(0, Math.round(Number(it.price) || 0)),
+          unit: String(it.unit || 'pcs').trim(),
+          ...(factor > 1
+            ? {
+                conversion_factor: factor,
+                base_qty: qty * factor,
+                ...(baseUnit ? { base_unit: baseUnit } : {}),
+              }
+            : {}),
+        };
+      })
     : [];
 
   const safeTotal =
@@ -348,10 +363,19 @@ export async function checkPublicPurchaseLimit(
   const cleanKk = sanitizeDigitId(kkNumber, 16);
   const safeItems = Array.isArray(items)
     ? items
-        .map((it) => ({
-          product_id: String(it.product_id ?? it.productId ?? it.id ?? '').trim(),
-          qty: Math.max(1, Math.round(Number(it.qty) || 1)),
-        }))
+        .map((it) => {
+          const factor = Math.max(
+            1,
+            Math.round(Number(it.conversion_factor ?? it.conversionFactor ?? 1) || 1)
+          );
+          const unit = String(it.unit || '').trim();
+          return {
+            product_id: String(it.product_id ?? it.productId ?? it.id ?? '').trim(),
+            qty: Math.max(1, Math.round(Number(it.qty) || 1)),
+            ...(factor > 1 ? { conversion_factor: factor } : {}),
+            ...(unit ? { unit } : {}),
+          };
+        })
         .filter((it) => it.product_id)
     : [];
 
@@ -409,13 +433,28 @@ export async function submitPublicOrder(
       : isDemoActive(Boolean(options.demo));
 
   const safeItems = Array.isArray(items)
-    ? items.map((it) => ({
-        product_id: String(it.product_id ?? it.productId ?? it.id ?? '').trim(),
-        name: String(it.name || 'Produk').trim(),
-        qty: Math.max(1, Math.round(Number(it.qty) || 1)),
-        price: Math.max(0, Math.round(Number(it.price) || 0)),
-        unit: String(it.unit || 'pcs').trim(),
-      }))
+    ? items.map((it) => {
+        const qty = Math.max(1, Math.round(Number(it.qty) || 1));
+        const factor = Math.max(
+          1,
+          Math.round(Number(it.conversion_factor ?? it.conversionFactor ?? 1) || 1)
+        );
+        const baseUnit = String(it.base_unit ?? it.baseUnit ?? '').trim();
+        return {
+          product_id: String(it.product_id ?? it.productId ?? it.id ?? '').trim(),
+          name: String(it.name || 'Produk').trim(),
+          qty,
+          price: Math.max(0, Math.round(Number(it.price) || 0)),
+          unit: String(it.unit || 'pcs').trim(),
+          ...(factor > 1
+            ? {
+                conversion_factor: factor,
+                base_qty: qty * factor,
+                ...(baseUnit ? { base_unit: baseUnit } : {}),
+              }
+            : {}),
+        };
+      })
     : [];
 
   const safeTotal =

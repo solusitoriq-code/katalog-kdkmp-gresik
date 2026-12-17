@@ -14,7 +14,14 @@ import { formatDigitsInput, parseFormattedInt } from '../lib/format';
 import { driveImageUrl, isGoogleDriveImageUrl } from '../lib/image';
 import { computeMarginPercent } from '../lib/inventory';
 import { BarcodeScannerModal } from './BarcodeScannerModal';
-import { getInitialUnitState, resolveUnitNames } from './adminProductUtils';
+import { PackUnitFields } from './PackUnitFields';
+import {
+  getInitialPackUnitState,
+  getInitialUnitState,
+  resolvePackUnitOptions,
+  resolveUnitNames,
+  validatePackUnitFields,
+} from './adminProductUtils';
 
 const STANDARD_UNITS = PRODUCT_UNITS.filter((u) => u !== 'lainnya');
 
@@ -89,6 +96,20 @@ export function MasterProductFormSheet({
   );
   const [unitSelect, setUnitSelect] = useState(() => initUnit.unitSelect);
   const [customUnit, setCustomUnit] = useState(() => initUnit.customUnit);
+  const resolvedBaseUnitPreview =
+    unitSelect === 'lainnya' ? customUnit.trim() || 'pcs' : unitSelect.trim() || 'pcs';
+  const packUnitOptions = useMemo(
+    () => resolvePackUnitOptions(unitNames, resolvedBaseUnitPreview),
+    [unitNames, resolvedBaseUnitPreview]
+  );
+  const initPack = getInitialPackUnitState(
+    initialMasterProduct?.pack_unit,
+    initialMasterProduct?.pack_qty,
+    resolvePackUnitOptions(unitNames, initialMasterProduct?.unit || initUnit.unitSelect)
+  );
+  const [packUnitSelect, setPackUnitSelect] = useState(() => initPack.packUnitSelect);
+  const [customPackUnit, setCustomPackUnit] = useState(() => initPack.customPackUnit);
+  const [packQtyInput, setPackQtyInput] = useState(() => initPack.packQty);
   const [isActive, setIsActive] = useState(() =>
     initialMasterProduct?.is_active === undefined
       ? true
@@ -227,6 +248,17 @@ export function MasterProductFormSheet({
         ? customUnit.trim() || 'lainnya'
         : unitSelect.trim() || 'pcs';
 
+    const packValidation = validatePackUnitFields({
+      unit: resolvedUnit,
+      packUnitSelect,
+      customPackUnit,
+      packQty: packQtyInput.replace(/\D/g, ''),
+      purchaseLimitEnabled: false,
+    });
+    if (!packValidation.ok) {
+      Object.assign(nextErrors, packValidation.errors);
+    }
+
     if (Object.keys(nextErrors).length > 0) {
       setErrors(nextErrors);
       return;
@@ -244,6 +276,8 @@ export function MasterProductFormSheet({
         original_price: parsedOrig,
         cost_price: parsedCostPrice ?? 0,
         unit: resolvedUnit,
+        pack_unit: packValidation.pack_unit,
+        pack_qty: packValidation.pack_qty,
         description: description.trim() || null,
         image_url: imageUrl.trim() ? driveImageUrl(imageUrl.trim()) : null,
         is_active: isActive,
@@ -474,6 +508,29 @@ export function MasterProductFormSheet({
               placeholder="Contoh: bungkus, pouch, kotak"
             />
           )}
+
+          <PackUnitFields
+            baseUnit={resolvedBaseUnitPreview}
+            basePrice={parseFormattedInt(priceInput) ?? 0}
+            packUnitSelect={packUnitSelect}
+            onPackUnitSelectChange={(val) => {
+              setPackUnitSelect(val);
+              if (!val) setPackQtyInput('');
+              setErrors((prev) => ({ ...prev, pack_unit: '', pack_qty: '' }));
+            }}
+            customPackUnit={customPackUnit}
+            onCustomPackUnitChange={(val) => {
+              setCustomPackUnit(val);
+              setErrors((prev) => ({ ...prev, pack_unit: '' }));
+            }}
+            packQty={packQtyInput}
+            onPackQtyChange={(val) => {
+              setPackQtyInput(val);
+              setErrors((prev) => ({ ...prev, pack_qty: '' }));
+            }}
+            packUnitOptions={packUnitOptions}
+            errors={errors}
+          />
 
           <div>
             <label
