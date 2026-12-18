@@ -372,6 +372,30 @@ describe('Cart utilities & CartContext (S06)', () => {
       },
     ]);
 
+    // When product becomes retail_only, carton item also falls back strictly to retail base unit
+    const revalRetailOnly = revalidateCartItems(
+      [
+        {
+          productId: 'cleo-220',
+          name: 'Cleo 220ml',
+          unit: 'ctn',
+          conversionFactor: 24,
+          price: 60000,
+          qty: 1,
+        },
+      ],
+      [{ ...cleo, retail_only: true }]
+    );
+    expect(revalRetailOnly.items).toEqual([
+      {
+        productId: 'cleo-220',
+        name: 'Cleo 220ml',
+        unit: 'botol',
+        price: 2500,
+        qty: 1,
+      },
+    ]);
+
     const panelHtml = renderToStaticMarkup(
       <CartPanel
         items={revalMixed.items}

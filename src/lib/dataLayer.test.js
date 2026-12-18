@@ -1100,6 +1100,30 @@ describe('Master Produk Pusat, Adopsi KDKMP, Sinkronisasi & Proteksi Edit', () =
         },
       });
       expect(adopted.master_product_id).toBe('m-live-1');
+
+      await mockedApi.adoptMasterProduct({
+        villageId: GOLOKAN_VILLAGE_ID,
+        masterProductId: 'm-live-2',
+        stock_qty: 24,
+        min_stock: 5,
+        track_stock: true,
+        stock_status: 'ready',
+        is_featured: false,
+        retail_only: false,
+      });
+      expect(rpcCalls[1]).toEqual({
+        fnName: 'adopt_master_product',
+        params: {
+          p_village_id: GOLOKAN_VILLAGE_ID,
+          p_master_product_id: 'm-live-2',
+          p_stock_qty: 24,
+          p_min_stock: 5,
+          p_track_stock: true,
+          p_stock_status: 'ready',
+          p_is_featured: false,
+          p_retail_only: false,
+        },
+      });
     } finally {
       vi.doUnmock('./supabase');
       vi.resetModules();
@@ -1975,11 +1999,11 @@ describe('Per-KDKMP Product Purchase Limits (Demo & Live RPC)', () => {
     expect(afterDelete.customers).toHaveLength(1);
   });
 
-  it('supports Cleo multi-unit master->KDKMP sync, mixed retail+carton stock deduction/cancel restore, Catatan PO carton conversion, and subsidized retail-only enforcement', async () => {
+  it('supports Cleo multi-unit master->KDKMP sync, per-KDKMP retail_only toggle (default true -> false), mixed retail+carton stock deduction/cancel restore, Catatan PO carton conversion, and subsidized retail-only enforcement', async () => {
     resetDemoAdminData();
     resetDemoOrders();
 
-    // 1. Super Admin creates Master Cleo 220ml (botol + ctn x24) and adopts into Golokan
+    // 1. Super Admin creates Master Cleo 220ml (botol + ctn x24) and adopts into Golokan (default retail_only = true)
     const masterCleo = await createMasterProduct(
       {
         name: 'Cleo 220ml Master',
@@ -2006,19 +2030,54 @@ describe('Per-KDKMP Product Purchase Limits (Demo & Live RPC)', () => {
     );
     expect(adoptedCleo.pack_unit).toBe('ctn');
     expect(adoptedCleo.pack_qty).toBe(24);
+    expect(adoptedCleo.retail_only).toBe(true);
 
-    // 2. Super Admin updates pack_qty -> cascades to adopted KDKMP child
+    // 2. Super Admin updates pack_qty -> cascades to adopted KDKMP child while preserving retail_only = true
     await updateMasterProduct(
       masterCleo.id,
       { pack_qty: 12 },
       { isDemo: true, actorUserId: SUPER_ADMIN_USER_ID, isSuperAdmin: true }
     );
-    const catalogAfterUpdate = await apiGetVillageCatalog('sidayu', 'golokan', { demo: true });
-    const cleoInCatalog = catalogAfterUpdate.products.find((p) => p.id === adoptedCleo.id);
-    expect(cleoInCatalog.pack_unit).toBe('ctn');
-    expect(cleoInCatalog.pack_qty).toBe(12);
+    let catalogAfterUpdate = await apiGetVillageCatalog('sidayu', 'golokan', { demo: true, force: true });
+    let cleoInCatalog = catalogAfterUpdate.products.find((p) => p.id === adoptedCleo.id);
+    expect(cleoInCatalog.retail_only).toBe(true);
+    expect(cleoInCatalog.pack_unit).toBeNull();
+    expect(cleoInCatalog.pack_qty).toBeNull();
 
-    // 3. Catatan PO restock in carton: draft first (no stock change), then approvePoNote adds +24 botol
+    // While retail_only = true, public order in ctn is rejected
+    await expect(
+      submitPublicOrder(
+        {
+          villageId: GOLOKAN_VILLAGE_ID,
+          customerName: 'Pak Budi',
+          deliveryMethod: 'Ambil di Koperasi',
+          paymentMethod: 'COD',
+          items: [{ product_id: adoptedCleo.id, name: adoptedCleo.name, qty: 1, price: 30000, unit: 'ctn' }],
+        },
+        { demo: true }
+      )
+    ).rejects.toThrow(/hanya dijual eceran/i);
+
+    // Another KDKMP (Sukorejo) can adopt same master with retail_only = false independently
+    const sukorejoAdoptedCleo = await adoptMasterProduct(
+      {
+        master_product_id: masterCleo.id,
+        village_id: SUKOREJO_VILLAGE_ID,
+        stock_qty: 36,
+        track_stock: true,
+        retail_only: false,
+      },
+      { isDemo: true, villageId: SUKOREJO_VILLAGE_ID, actorUserId: ADMIN_SUKOREJO_ID }
+    );
+    expect(sukorejoAdoptedCleo.retail_only).toBe(false);
+    const sukorejoCatalog = await apiGetVillageCatalog('sidayu', 'sukorejo', { demo: true, force: true });
+    expect(sukorejoCatalog.products.find((p) => p.id === sukorejoAdoptedCleo.id)).toMatchObject({
+      retail_only: false,
+      pack_unit: 'ctn',
+      pack_qty: 12,
+    });
+
+    // 3. Catatan PO restock in carton works even while Golokan is retail_only = true: draft -> approve adds +12, direct adds +12
     const poDraft = await createPoNote(
       GOLOKAN_VILLAGE_ID,
       {
@@ -2049,6 +2108,20 @@ describe('Per-KDKMP Product Purchase Limits (Demo & Live RPC)', () => {
     golokanProducts = await getAdminProducts(GOLOKAN_VILLAGE_ID, { isDemo: true });
     let refreshedCleo = golokanProducts.find((p) => p.id === adoptedCleo.id);
     expect(refreshedCleo.stock_qty).toBe(74); // 50 + 12 + 12
+
+    // 3b. Golokan KDKMP admin toggles retail_only = false -> public catalog now offers both botol & ctn with shared stock
+    const toggledNonRetail = await updateAdminProduct(
+      adoptedCleo.id,
+      { retail_only: false },
+      { villageId: GOLOKAN_VILLAGE_ID, isDemo: true, actorUserId: ADMIN_GOLOKAN_ID }
+    );
+    expect(toggledNonRetail.retail_only).toBe(false);
+
+    catalogAfterUpdate = await apiGetVillageCatalog('sidayu', 'golokan', { demo: true, force: true });
+    cleoInCatalog = catalogAfterUpdate.products.find((p) => p.id === adoptedCleo.id);
+    expect(cleoInCatalog.retail_only).toBe(false);
+    expect(cleoInCatalog.pack_unit).toBe('ctn');
+    expect(cleoInCatalog.pack_qty).toBe(12);
 
     // 4. Public order buying both 4 botol + 2 ctn (24 botol) = 28 base units from shared stock
     const pubOrder = await submitPublicOrder(
@@ -2091,6 +2164,17 @@ describe('Per-KDKMP Product Purchase Limits (Demo & Live RPC)', () => {
     golokanProducts = await getAdminProducts(GOLOKAN_VILLAGE_ID, { isDemo: true });
     refreshedCleo = golokanProducts.find((p) => p.id === adoptedCleo.id);
     expect(refreshedCleo.stock_qty).toBe(74);
+
+    // Toggling back to retail_only = true hides ctn from public catalog again
+    await updateAdminProduct(
+      adoptedCleo.id,
+      { retail_only: true },
+      { villageId: GOLOKAN_VILLAGE_ID, isDemo: true, actorUserId: ADMIN_GOLOKAN_ID }
+    );
+    catalogAfterUpdate = await apiGetVillageCatalog('sidayu', 'golokan', { demo: true, force: true });
+    cleoInCatalog = catalogAfterUpdate.products.find((p) => p.id === adoptedCleo.id);
+    expect(cleoInCatalog.retail_only).toBe(true);
+    expect(cleoInCatalog.pack_unit).toBeNull();
 
     // 5. Subsidized (KTP/KK limited) product rejects pack_unit on CRUD & blocks pack orders
     await expect(

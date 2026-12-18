@@ -48,6 +48,12 @@ export function ProductFormSheet({
 }) {
   const isEdit = Boolean(initialProduct?.id);
   const isLockedMaster = Boolean(isEdit && initialProduct?.master_product_id);
+  const hasMasterPack = Boolean(
+    isLockedMaster &&
+      initialProduct?.pack_unit &&
+      String(initialProduct.pack_unit).trim() &&
+      Number(initialProduct?.pack_qty) >= 2
+  );
   const descId = useId();
   const fileInputId = useId();
 
@@ -120,6 +126,11 @@ export function ProductFormSheet({
   const [packUnitSelect, setPackUnitSelect] = useState(() => initPack.packUnitSelect);
   const [customPackUnit, setCustomPackUnit] = useState(() => initPack.customPackUnit);
   const [packQtyInput, setPackQtyInput] = useState(() => initPack.packQty);
+  const [retailOnly, setRetailOnly] = useState(() =>
+    initialProduct?.retail_only === undefined
+      ? true
+      : Boolean(initialProduct.retail_only)
+  );
   const [stockStatus, setStockStatus] = useState(
     () => initialProduct?.stock_status ?? 'ready'
   );
@@ -342,6 +353,11 @@ export function ProductFormSheet({
             track_stock: trackStock,
             min_stock: parsedMinStock ?? 0,
             is_featured: isFeatured,
+            retail_only: hasMasterPack
+              ? purchaseLimitEnabled
+                ? true
+                : retailOnly
+              : true,
             ...purchaseLimitFields,
           }
         : {
@@ -355,6 +371,7 @@ export function ProductFormSheet({
             unit: resolvedUnit,
             pack_unit: packValidation.pack_unit,
             pack_qty: packValidation.pack_qty,
+            retail_only: purchaseLimitEnabled || !packValidation.pack_unit,
             stock_status: stockStatus,
             track_stock: trackStock,
             min_stock: parsedMinStock ?? 0,
@@ -666,7 +683,7 @@ export function ProductFormSheet({
             />
           )}
 
-          {(!isLockedMaster || Boolean(initialProduct?.pack_unit)) && (
+          {(!isLockedMaster || hasMasterPack) && (
             <PackUnitFields
               baseUnit={resolvedBaseUnitPreview}
               basePrice={parseFormattedInt(priceInput) ?? 0}
@@ -690,6 +707,9 @@ export function ProductFormSheet({
               errors={errors}
               disabled={isLockedMaster}
               lockedByLimit={purchaseLimitEnabled}
+              showRetailOnlyToggle={hasMasterPack}
+              retailOnly={hasMasterPack ? (purchaseLimitEnabled || retailOnly) : true}
+              onRetailOnlyChange={(nextVal) => setRetailOnly(Boolean(nextVal))}
             />
           )}
 
@@ -803,11 +823,15 @@ export function ProductFormSheet({
                 onClick={() => {
                   setPurchaseLimitEnabled((prev) => {
                     const next = !prev;
-                    if (next && !isLockedMaster) {
-                      setPackUnitSelect('');
-                      setCustomPackUnit('');
-                      setPackQtyInput('');
-                      setErrors((e) => ({ ...e, pack_unit: '', pack_qty: '' }));
+                    if (next) {
+                      if (isLockedMaster) {
+                        setRetailOnly(true);
+                      } else {
+                        setPackUnitSelect('');
+                        setCustomPackUnit('');
+                        setPackQtyInput('');
+                        setErrors((e) => ({ ...e, pack_unit: '', pack_qty: '' }));
+                      }
                     }
                     return next;
                   });

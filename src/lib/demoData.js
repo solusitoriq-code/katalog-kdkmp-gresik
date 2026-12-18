@@ -653,6 +653,19 @@ function toCatalogVillageShape(dirRow) {
 
 function toCatalogProductShape(p, categoryName = p.category_name ?? null) {
   const limitCfg = normalizePurchaseLimitConfig(p);
+  const hasPack = Boolean(
+    p.pack_unit &&
+      String(p.pack_unit).trim() &&
+      p.pack_qty !== null &&
+      p.pack_qty !== undefined &&
+      Number(p.pack_qty) >= 2
+  );
+  const isRetailOnly =
+    limitCfg.enabled ||
+    !hasPack ||
+    (p.retail_only !== undefined
+      ? Boolean(p.retail_only)
+      : Boolean(p.master_product_id));
   return {
     id: p.id,
     village_id: p.village_id,
@@ -668,15 +681,9 @@ function toCatalogProductShape(p, categoryName = p.category_name ?? null) {
         ? Number(p.original_price)
         : null,
     unit: p.unit || 'pcs',
-    pack_unit: normalizePurchaseLimitConfig(p).enabled
-      ? null
-      : p.pack_unit
-        ? String(p.pack_unit).trim()
-        : null,
-    pack_qty:
-      !normalizePurchaseLimitConfig(p).enabled && p.pack_unit && Number(p.pack_qty) >= 2
-        ? Math.round(Number(p.pack_qty))
-        : null,
+    pack_unit: isRetailOnly ? null : String(p.pack_unit).trim(),
+    pack_qty: isRetailOnly ? null : Math.round(Number(p.pack_qty)),
+    retail_only: isRetailOnly,
     stock_status: p.stock_status || 'ready',
     stock_qty: Math.max(0, Math.floor(Number(p.stock_qty ?? 0) || 0)),
     track_stock: p.track_stock !== false,
@@ -1838,6 +1845,13 @@ export function getDemoAdminProductsByVillageId(villageId) {
   return list
     .map((p) => {
       const limitCfg = normalizePurchaseLimitConfig(p);
+      const hasPack = Boolean(p.pack_unit && Number(p.pack_qty) >= 2);
+      const retailOnly =
+        limitCfg.enabled || !hasPack
+          ? true
+          : p.retail_only !== undefined
+            ? Boolean(p.retail_only)
+            : Boolean(p.master_product_id);
       return {
         ...p,
         master_product_id: p.master_product_id ?? null,
@@ -1846,6 +1860,7 @@ export function getDemoAdminProductsByVillageId(villageId) {
         village_name: villageName,
         pack_unit: !limitCfg.enabled && p.pack_unit ? String(p.pack_unit).trim() : null,
         pack_qty: !limitCfg.enabled && p.pack_unit && Number(p.pack_qty) >= 2 ? Math.round(Number(p.pack_qty)) : null,
+        retail_only: retailOnly,
         purchase_limit_enabled: limitCfg.enabled,
         purchase_limit_identity: limitCfg.identity,
         purchase_limit_max_qty: limitCfg.maxQty,
@@ -1867,6 +1882,13 @@ export function getAllDemoAdminProducts() {
     const villageName = v ? v.name : '';
     for (const p of products) {
       const limitCfg = normalizePurchaseLimitConfig(p);
+      const hasPack = Boolean(p.pack_unit && Number(p.pack_qty) >= 2);
+      const retailOnly =
+        limitCfg.enabled || !hasPack
+          ? true
+          : p.retail_only !== undefined
+            ? Boolean(p.retail_only)
+            : Boolean(p.master_product_id);
       allProducts.push({
         ...p,
         master_product_id: p.master_product_id ?? null,
@@ -1875,6 +1897,7 @@ export function getAllDemoAdminProducts() {
         village_name: villageName,
         pack_unit: !limitCfg.enabled && p.pack_unit ? String(p.pack_unit).trim() : null,
         pack_qty: !limitCfg.enabled && p.pack_unit && Number(p.pack_qty) >= 2 ? Math.round(Number(p.pack_qty)) : null,
+        retail_only: retailOnly,
         purchase_limit_enabled: limitCfg.enabled,
         purchase_limit_identity: limitCfg.identity,
         purchase_limit_max_qty: limitCfg.maxQty,
@@ -2176,6 +2199,7 @@ export function adoptDemoMasterProduct({
   track_stock = true,
   stock_status = 'ready',
   is_featured = false,
+  retail_only = true,
   purchase_limit_enabled = false,
   purchase_limit_identity = 'ktp',
   purchase_limit_max_qty = 1,
@@ -2227,6 +2251,19 @@ export function adoptDemoMasterProduct({
     purchase_limit_max_qty,
     purchase_limit_period,
   });
+  const hasMasterPack = Boolean(
+    master.pack_unit &&
+      String(master.pack_unit).trim() &&
+      master.pack_qty !== null &&
+      master.pack_qty !== undefined &&
+      Number(master.pack_qty) >= 2
+  );
+  const resolvedRetailOnly =
+    limitCfg.enabled || !hasMasterPack
+      ? true
+      : retail_only !== undefined
+        ? Boolean(retail_only)
+        : true;
 
   const created = syncDemoProductStockStatus({
     id: `00000000-0000-4000-8600-${suffix}`,
@@ -2243,6 +2280,7 @@ export function adoptDemoMasterProduct({
     unit: master.unit,
     pack_unit: master.pack_unit ?? null,
     pack_qty: master.pack_qty ?? null,
+    retail_only: resolvedRetailOnly,
     stock_status: resolvedStatus,
     stock_qty: parsedStockQty,
     min_stock: parsedMinStock,
@@ -3295,17 +3333,41 @@ function normalizeDemoOrderItemsWithPacks(villageId, rawItems = []) {
     const limitCfg = normalizePurchaseLimitConfig(prod);
     const reqUnit = String(it.unit || '').trim();
     const prodPackUnit = String(prod.pack_unit || '').trim();
+    const hasPack = Boolean(
+      prodPackUnit &&
+        prod.pack_qty !== null &&
+        prod.pack_qty !== undefined &&
+        Number(prod.pack_qty) >= 2
+    );
+    const reqFactor = Math.max(1, Math.round(Number(it.conversion_factor ?? 1) || 1));
+    const wantsPack =
+      (hasPack && reqUnit && reqUnit.toLowerCase() === prodPackUnit.toLowerCase()) ||
+      (reqFactor > 1 &&
+        (!hasPack || !reqUnit || reqUnit.toLowerCase() === prodPackUnit.toLowerCase()));
     if (
       limitCfg.enabled &&
       ((prodPackUnit && reqUnit && reqUnit.toLowerCase() === prodPackUnit.toLowerCase()) ||
-        Number(it.conversion_factor) > 1)
+        reqFactor > 1)
     ) {
       throw new Error(
         `Produk bersubsidi ${prod.name} hanya dapat dibeli secara eceran (${prod.unit || 'pcs'}).`
       );
     }
 
-    const sale = resolveProductSaleUnit(prod, reqUnit, { allowWhenLimited: false });
+    const isRetailOnly =
+      prod.retail_only !== undefined
+        ? Boolean(prod.retail_only)
+        : Boolean(prod.master_product_id);
+    if (isRetailOnly && (wantsPack || reqFactor > 1)) {
+      throw new Error(
+        `Produk ${prod.name} hanya dijual eceran (${prod.unit || 'pcs'}) oleh KDKMP ini.`
+      );
+    }
+
+    const sale = resolveProductSaleUnit(prod, reqUnit, {
+    allowWhenLimited: false,
+    allowWhenRetailOnly: true,
+  });
     const baseItem = {
       product_id: pid,
       name: String(it.name || prod.name || 'Produk').trim(),
@@ -4466,7 +4528,10 @@ function resolveDemoPoItemUnit(prod, raw = {}) {
       `Produk bersubsidi ${prod.name} hanya dapat dibeli secara eceran (${prod.unit || 'pcs'}).`
     );
   }
-  const sale = resolveProductSaleUnit(prod, reqUnit, { allowWhenLimited: false });
+  const sale = resolveProductSaleUnit(prod, reqUnit, {
+    allowWhenLimited: false,
+    allowWhenRetailOnly: true,
+  });
   const factor = sale.conversionFactor;
   const unit = reqUnit ? sale.unit : (prod?.unit || 'pcs');
   return { unit, conversionFactor: factor };
@@ -4777,7 +4842,10 @@ export function createDemoPurchaseOrder(
     if (!Number.isFinite(unitCost) || unitCost < 0) {
       throw new Error(`Harga beli ${prod.name} tidak valid.`);
     }
-    const sale = resolveProductSaleUnit(prod, raw.unit, { allowWhenLimited: false });
+    const sale = resolveProductSaleUnit(prod, raw.unit, {
+      allowWhenLimited: false,
+      allowWhenRetailOnly: true,
+    });
     const reqUnit = String(raw.unit || '').trim();
     const limitCfg = normalizePurchaseLimitConfig(prod);
     if (

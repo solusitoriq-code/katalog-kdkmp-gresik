@@ -361,7 +361,10 @@ function PurchaseOrderFormBody({
   const handleUpdateUnit = (productId, targetUnit) => {
     const prod = products.find((p) => p.id === productId);
     if (!prod) return;
-    const sale = resolveProductSaleUnit(prod, targetUnit, { allowWhenLimited: false });
+    const sale = resolveProductSaleUnit(prod, targetUnit, {
+      allowWhenLimited: false,
+      allowWhenRetailOnly: true,
+    });
     setDraftItems((prev) =>
       prev.map((it) =>
         it.product_id === productId
@@ -870,7 +873,10 @@ function PurchaseOrderFormBody({
               const qty = parseFormattedInt(it.qtyDigits) ?? 0;
               const prod = products.find((p) => p.id === it.product_id);
               const packOption = prod
-                ? getProductPackOption(prod, { allowWhenLimited: false })
+                ? getProductPackOption(prod, {
+                    allowWhenLimited: false,
+                    allowWhenRetailOnly: true,
+                  })
                 : null;
               const factor = Math.max(1, Math.round(Number(it.conversion_factor ?? 1) || 1));
               const activeUnit = it.unit || it.product_unit;

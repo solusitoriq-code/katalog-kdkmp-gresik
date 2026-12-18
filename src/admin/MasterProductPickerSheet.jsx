@@ -28,6 +28,7 @@ import {
   filterAndOrderMasterProducts,
 } from './adminProductUtils';
 import { BarcodeScannerModal } from './BarcodeScannerModal';
+import { PackUnitFields } from './PackUnitFields';
 import {
   PURCHASE_LIMIT_IDENTITY_OPTIONS,
   PURCHASE_LIMIT_PERIOD_OPTIONS,
@@ -77,6 +78,7 @@ export function MasterProductPickerSheet({
   const [minStockInput, setMinStockInput] = useState('0');
   const [stockStatus, setStockStatus] = useState('habis');
   const [isFeatured, setIsFeatured] = useState(false);
+  const [retailOnly, setRetailOnly] = useState(true);
   const [purchaseLimitEnabled, setPurchaseLimitEnabled] = useState(false);
   const [purchaseLimitIdentity, setPurchaseLimitIdentity] = useState('ktp');
   const [purchaseLimitMaxQtyInput, setPurchaseLimitMaxQtyInput] = useState('1');
@@ -166,6 +168,7 @@ export function MasterProductPickerSheet({
     setMinStockInput('0');
     setStockStatus('habis');
     setIsFeatured(false);
+    setRetailOnly(true);
     setPurchaseLimitEnabled(false);
     setPurchaseLimitIdentity('ktp');
     setPurchaseLimitMaxQtyInput('1');
@@ -203,6 +206,14 @@ export function MasterProductPickerSheet({
       return;
     }
 
+    const hasMasterPack = Boolean(
+      selectedMaster.pack_unit &&
+        String(selectedMaster.pack_unit).trim() &&
+        Number(selectedMaster.pack_qty) >= 2
+    );
+    const effectiveRetailOnly =
+      !hasMasterPack || purchaseLimitEnabled ? true : retailOnly;
+
     setIsSubmitting(true);
     try {
       const adoptPayload = {
@@ -213,6 +224,7 @@ export function MasterProductPickerSheet({
         track_stock: trackStock,
         stock_status: stockStatus,
         is_featured: isFeatured,
+        ...(hasMasterPack ? { retail_only: effectiveRetailOnly } : {}),
         ...(purchaseLimitEnabled
           ? {
               purchase_limit_enabled: true,
@@ -277,251 +289,282 @@ export function MasterProductPickerSheet({
           )
         }
       >
-        {selectedMaster ? (
-          <form
-            id="adopt-master-product-form"
-            onSubmit={handleSubmitAdopt}
-            noValidate
-            className="space-y-4"
-          >
-            {formError && (
-              <div
-                role="alert"
-                className="rounded-lg border border-primary-700 bg-primary-50 px-3 py-2 text-xs font-medium text-primary-700"
-              >
-                {formError}
-              </div>
-            )}
+        {selectedMaster ? (() => {
+          const hasMasterPack = Boolean(
+            selectedMaster.pack_unit &&
+              String(selectedMaster.pack_unit).trim() &&
+              Number(selectedMaster.pack_qty) >= 2
+          );
+          const effectiveRetailOnly =
+            !hasMasterPack || purchaseLimitEnabled ? true : retailOnly;
 
-            <div className="rounded-xl border border-border bg-surface-3 p-3.5 space-y-2.5">
-              <div className="flex items-start gap-3">
-                <ProductImage
-                  src={selectedMaster.image_url}
-                  alt={selectedMaster.name}
-                  width="56"
-                  height="56"
-                  loading="eager"
-                  className="h-14 w-14 shrink-0 rounded-lg border border-border bg-surface object-contain"
-                  fallbackClassName="flex h-14 w-14 shrink-0 items-center justify-center rounded-lg border border-border bg-surface text-text-3"
-                  iconClassName="h-5 w-5"
-                />
+          return (
+            <form
+              id="adopt-master-product-form"
+              onSubmit={handleSubmitAdopt}
+              noValidate
+              className="space-y-4"
+            >
+              {formError && (
+                <div
+                  role="alert"
+                  className="rounded-lg border border-primary-700 bg-primary-50 px-3 py-2 text-xs font-medium text-primary-700"
+                >
+                  {formError}
+                </div>
+              )}
 
-                <div className="min-w-0 flex-1">
-                  <div className="flex items-center gap-1.5">
-                    <Badge variant="mute">Master</Badge>
-                    {selectedMaster.category_name && (
-                      <span className="truncate text-xs text-text-2">
-                        {selectedMaster.category_name}
-                      </span>
+              <div className="rounded-xl border border-border bg-surface-3 p-3.5 space-y-2.5">
+                <div className="flex items-start gap-3">
+                  <ProductImage
+                    src={selectedMaster.image_url}
+                    alt={selectedMaster.name}
+                    width="56"
+                    height="56"
+                    loading="eager"
+                    className="h-14 w-14 shrink-0 rounded-lg border border-border bg-surface object-contain"
+                    fallbackClassName="flex h-14 w-14 shrink-0 items-center justify-center rounded-lg border border-border bg-surface text-text-3"
+                    iconClassName="h-5 w-5"
+                  />
+
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center gap-1.5">
+                      <Badge variant="mute">Master</Badge>
+                      {selectedMaster.category_name && (
+                        <span className="truncate text-xs text-text-2">
+                          {selectedMaster.category_name}
+                        </span>
+                      )}
+                    </div>
+                    <h3 className="mt-1 text-sm font-bold text-text">
+                      {selectedMaster.name}
+                    </h3>
+                    {selectedMaster.barcode && (
+                      <div className="mt-0.5 font-mono text-xs text-text-3 tabular-nums">
+                        {selectedMaster.barcode}
+                      </div>
                     )}
                   </div>
-                  <h3 className="mt-1 text-sm font-bold text-text">
-                    {selectedMaster.name}
-                  </h3>
-                  {selectedMaster.barcode && (
-                    <div className="mt-0.5 font-mono text-xs text-text-3 tabular-nums">
-                      {selectedMaster.barcode}
-                    </div>
-                  )}
                 </div>
-              </div>
 
-              <div className="grid grid-cols-2 gap-2 border-t border-border pt-2.5 text-xs">
-                <div>
-                  <span className="text-text-3">Harga Jual</span>
-                  <div className="flex items-baseline gap-1.5">
-                    <Money
-                      value={selectedMaster.price}
-                      className="text-sm font-bold text-primary-700"
-                    />
-                    <span className="text-text-2">/ {selectedMaster.unit}</span>
-                    {!purchaseLimitEnabled &&
-                      selectedMaster.pack_unit &&
-                      Number(selectedMaster.pack_qty) >= 2 && (
+                <div className="grid grid-cols-2 gap-2 border-t border-border pt-2.5 text-xs">
+                  <div>
+                    <span className="text-text-3">Harga Jual</span>
+                    <div className="flex flex-wrap items-baseline gap-1.5">
+                      <Money
+                        value={selectedMaster.price}
+                        className="text-sm font-bold text-primary-700"
+                      />
+                      <span className="text-text-2">/ {selectedMaster.unit}</span>
+                      {!effectiveRetailOnly && hasMasterPack && (
                         <span className="text-text-3">
                           · <Money value={selectedMaster.price * selectedMaster.pack_qty} />/
                           {selectedMaster.pack_unit} (×<Num value={selectedMaster.pack_qty} />)
                         </span>
                       )}
+                    </div>
+                    {selectedMaster.original_price > selectedMaster.price && (
+                      <Money
+                        value={selectedMaster.original_price}
+                        className="text-text-3 line-through"
+                      />
+                    )}
                   </div>
-                  {selectedMaster.original_price > selectedMaster.price && (
-                    <Money
-                      value={selectedMaster.original_price}
-                      className="text-text-3 line-through"
-                    />
-                  )}
-                </div>
-                <div className="text-right">
-                  <span className="text-text-3">Harga Beli / HPP</span>
-                  <div>
-                    <Money
-                      value={selectedMaster.cost_price ?? 0}
-                      className="text-sm font-semibold text-text"
-                    />
+                  <div className="text-right">
+                    <span className="text-text-3">Harga Beli / HPP</span>
+                    <div>
+                      <Money
+                        value={selectedMaster.cost_price ?? 0}
+                        className="text-sm font-semibold text-text"
+                      />
+                    </div>
                   </div>
                 </div>
               </div>
-            </div>
 
-            <div className="space-y-3 rounded-lg border border-border bg-surface px-3.5 py-3">
-              <div className="flex items-center justify-between gap-3">
-                <span className="text-sm font-semibold text-text">
-                  Pantau Jumlah Stok
-                </span>
-                <button
-                  type="button"
-                  role="switch"
-                  aria-checked={trackStock}
-                  aria-label="Pantau Jumlah Stok"
-                  onClick={() => {
-                    setTrackStock((prev) => {
-                      const next = !prev;
-                      if (!next && stockStatus === 'habis') {
-                        setStockStatus('ready');
-                      } else if (next && stockStatus !== 'pre-order') {
-                        const parsed = parseFormattedInt(stockQtyInput) ?? 0;
-                        setStockStatus(parsed > 0 ? 'ready' : 'habis');
-                      }
-                      return next;
-                    });
-                  }}
-                  className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer items-center rounded-full border transition-colors ${
-                    trackStock
-                      ? 'border-ok-700 bg-ok-700'
-                      : 'border-border bg-surface-3'
-                  }`}
-                >
-                  <span
-                    className={`inline-block h-4 w-4 rounded-full bg-surface shadow-sm transition-transform ${
-                      trackStock ? 'translate-x-6' : 'translate-x-1'
-                    }`}
-                  />
-                </button>
-              </div>
-
-              {trackStock && (
-                <div className="grid grid-cols-1 gap-3 border-t border-border pt-3 md:grid-cols-2">
-                  <Input
-                    label="Stok Awal"
-                    type="text"
-                    inputMode="numeric"
-                    value={stockQtyInput}
-                    onChange={(e) => {
-                      const formatted = formatDigitsInput(e.target.value);
-                      setStockQtyInput(formatted);
-                      const parsed = parseFormattedInt(formatted) ?? 0;
-                      if (stockStatus !== 'pre-order') {
-                        setStockStatus(parsed > 0 ? 'ready' : 'habis');
-                      }
+              <div className="space-y-3 rounded-lg border border-border bg-surface px-3.5 py-3">
+                <div className="flex items-center justify-between gap-3">
+                  <span className="text-sm font-semibold text-text">
+                    Pantau Jumlah Stok
+                  </span>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={trackStock}
+                    aria-label="Pantau Jumlah Stok"
+                    onClick={() => {
+                      setTrackStock((prev) => {
+                        const next = !prev;
+                        if (!next && stockStatus === 'habis') {
+                          setStockStatus('ready');
+                        } else if (next && stockStatus !== 'pre-order') {
+                          const parsed = parseFormattedInt(stockQtyInput) ?? 0;
+                          setStockStatus(parsed > 0 ? 'ready' : 'habis');
+                        }
+                        return next;
+                      });
                     }}
-                    placeholder="0"
-                    className="tabular-nums text-right"
-                  />
-
-                  <Input
-                    label="Stok Minimum"
-                    type="text"
-                    inputMode="numeric"
-                    value={minStockInput}
-                    onChange={(e) =>
-                      setMinStockInput(formatDigitsInput(e.target.value))
-                    }
-                    placeholder="0"
-                    className="tabular-nums text-right"
-                  />
+                    className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer items-center rounded-full border transition-colors ${
+                      trackStock
+                        ? 'border-ok-700 bg-ok-700'
+                        : 'border-border bg-surface-3'
+                    }`}
+                  >
+                    <span
+                      className={`inline-block h-4 w-4 rounded-full bg-surface shadow-sm transition-transform ${
+                        trackStock ? 'translate-x-6' : 'translate-x-1'
+                      }`}
+                    />
+                  </button>
                 </div>
+
+                {trackStock && (
+                  <div className="grid grid-cols-1 gap-3 border-t border-border pt-3 md:grid-cols-2">
+                    <Input
+                      label="Stok Awal"
+                      type="text"
+                      inputMode="numeric"
+                      value={stockQtyInput}
+                      onChange={(e) => {
+                        const formatted = formatDigitsInput(e.target.value);
+                        setStockQtyInput(formatted);
+                        const parsed = parseFormattedInt(formatted) ?? 0;
+                        if (stockStatus !== 'pre-order') {
+                          setStockStatus(parsed > 0 ? 'ready' : 'habis');
+                        }
+                      }}
+                      placeholder="0"
+                      className="tabular-nums text-right"
+                    />
+
+                    <Input
+                      label="Stok Minimum"
+                      type="text"
+                      inputMode="numeric"
+                      value={minStockInput}
+                      onChange={(e) =>
+                        setMinStockInput(formatDigitsInput(e.target.value))
+                      }
+                      placeholder="0"
+                      className="tabular-nums text-right"
+                    />
+                  </div>
+                )}
+
+                <Select
+                  label="Status Stok"
+                  value={stockStatus}
+                  onChange={(e) => setStockStatus(e.target.value)}
+                  options={PRODUCT_STOCK_OPTIONS}
+                />
+              </div>
+
+              {hasMasterPack && (
+                <PackUnitFields
+                  baseUnit={selectedMaster.unit || 'pcs'}
+                  basePrice={selectedMaster.price ?? 0}
+                  packUnitSelect={selectedMaster.pack_unit}
+                  packQty={String(selectedMaster.pack_qty)}
+                  packUnitOptions={[
+                    { value: selectedMaster.pack_unit, label: selectedMaster.pack_unit },
+                  ]}
+                  disabled
+                  lockedByLimit={purchaseLimitEnabled}
+                  showRetailOnlyToggle
+                  retailOnly={effectiveRetailOnly}
+                  onRetailOnlyChange={(nextVal) => setRetailOnly(Boolean(nextVal))}
+                />
               )}
 
-              <Select
-                label="Status Stok"
-                value={stockStatus}
-                onChange={(e) => setStockStatus(e.target.value)}
-                options={PRODUCT_STOCK_OPTIONS}
-              />
-            </div>
+              <div className="space-y-3 rounded-lg border border-border bg-surface px-3.5 py-2.5">
+                <div className="flex items-center justify-between gap-3">
+                  <span className="text-sm font-medium text-text">
+                    Batasi Pembelian per Pembeli
+                  </span>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={purchaseLimitEnabled}
+                    aria-label="Batasi Pembelian per Pembeli"
+                    onClick={() => {
+                      setPurchaseLimitEnabled((prev) => {
+                        const next = !prev;
+                        if (next) setRetailOnly(true);
+                        return next;
+                      });
+                    }}
+                    className={`inline-flex min-h-11 min-w-16 items-center justify-center rounded-lg border px-3 py-1.5 text-xs font-semibold transition-colors cursor-pointer ${
+                      purchaseLimitEnabled
+                        ? 'border-primary-700 bg-primary-700 text-white'
+                        : 'border-border bg-surface-3 text-text-2'
+                    }`}
+                  >
+                    {purchaseLimitEnabled ? 'Aktif' : 'Nonaktif'}
+                  </button>
+                </div>
+                {purchaseLimitEnabled && selectedMaster.pack_unit && (
+                  <p className="text-xs font-medium text-warn-700">
+                    Produk subsidi hanya dijual eceran ({selectedMaster.unit}); kemasan{' '}
+                    {selectedMaster.pack_unit} dinonaktifkan.
+                  </p>
+                )}
 
-            <div className="space-y-3 rounded-lg border border-border bg-surface px-3.5 py-2.5">
-              <div className="flex items-center justify-between gap-3">
-                <span className="text-sm font-medium text-text">
-                  Batasi Pembelian per Pembeli
+                {purchaseLimitEnabled && (
+                  <div className="grid grid-cols-1 gap-3 border-t border-border pt-3 md:grid-cols-3">
+                    <Select
+                      label="Basis Identitas"
+                      value={purchaseLimitIdentity}
+                      onChange={(e) => setPurchaseLimitIdentity(e.target.value)}
+                      options={PURCHASE_LIMIT_IDENTITY_OPTIONS}
+                    />
+
+                    <Input
+                      label="Maksimal Jumlah"
+                      type="text"
+                      inputMode="numeric"
+                      value={purchaseLimitMaxQtyInput}
+                      onChange={(e) =>
+                        setPurchaseLimitMaxQtyInput(
+                          formatDigitsInput(e.target.value)
+                        )
+                      }
+                      placeholder="1"
+                      className="tabular-nums text-right"
+                    />
+
+                    <Select
+                      label="Periode Reset"
+                      value={purchaseLimitPeriod}
+                      onChange={(e) => setPurchaseLimitPeriod(e.target.value)}
+                      options={PURCHASE_LIMIT_PERIOD_OPTIONS}
+                    />
+                  </div>
+                )}
+              </div>
+
+              <div className="flex items-center justify-between rounded-lg border border-border bg-surface px-3.5 py-2.5">
+                <span className="inline-flex items-center gap-2 text-sm font-medium text-text">
+                  <Star className="h-4 w-4 text-primary-700" aria-hidden="true" />
+                  Produk Unggulan
                 </span>
                 <button
                   type="button"
                   role="switch"
-                  aria-checked={purchaseLimitEnabled}
-                  aria-label="Batasi Pembelian per Pembeli"
-                  onClick={() => setPurchaseLimitEnabled((prev) => !prev)}
+                  aria-checked={isFeatured}
+                  aria-label="Produk Unggulan"
+                  onClick={() => setIsFeatured((prev) => !prev)}
                   className={`inline-flex min-h-11 min-w-16 items-center justify-center rounded-lg border px-3 py-1.5 text-xs font-semibold transition-colors cursor-pointer ${
-                    purchaseLimitEnabled
+                    isFeatured
                       ? 'border-primary-700 bg-primary-700 text-white'
                       : 'border-border bg-surface-3 text-text-2'
                   }`}
                 >
-                  {purchaseLimitEnabled ? 'Aktif' : 'Nonaktif'}
+                  {isFeatured ? 'Aktif' : 'Nonaktif'}
                 </button>
               </div>
-              {purchaseLimitEnabled && selectedMaster.pack_unit && (
-                <p className="text-xs font-medium text-warn-700">
-                  Produk subsidi hanya dijual eceran ({selectedMaster.unit}); kemasan{' '}
-                  {selectedMaster.pack_unit} dinonaktifkan.
-                </p>
-              )}
-
-              {purchaseLimitEnabled && (
-                <div className="grid grid-cols-1 gap-3 border-t border-border pt-3 md:grid-cols-3">
-                  <Select
-                    label="Basis Identitas"
-                    value={purchaseLimitIdentity}
-                    onChange={(e) => setPurchaseLimitIdentity(e.target.value)}
-                    options={PURCHASE_LIMIT_IDENTITY_OPTIONS}
-                  />
-
-                  <Input
-                    label="Maksimal Jumlah"
-                    type="text"
-                    inputMode="numeric"
-                    value={purchaseLimitMaxQtyInput}
-                    onChange={(e) =>
-                      setPurchaseLimitMaxQtyInput(
-                        formatDigitsInput(e.target.value)
-                      )
-                    }
-                    placeholder="1"
-                    className="tabular-nums text-right"
-                  />
-
-                  <Select
-                    label="Periode Reset"
-                    value={purchaseLimitPeriod}
-                    onChange={(e) => setPurchaseLimitPeriod(e.target.value)}
-                    options={PURCHASE_LIMIT_PERIOD_OPTIONS}
-                  />
-                </div>
-              )}
-            </div>
-
-            <div className="flex items-center justify-between rounded-lg border border-border bg-surface px-3.5 py-2.5">
-              <span className="inline-flex items-center gap-2 text-sm font-medium text-text">
-                <Star className="h-4 w-4 text-primary-700" aria-hidden="true" />
-                Produk Unggulan
-              </span>
-              <button
-                type="button"
-                role="switch"
-                aria-checked={isFeatured}
-                aria-label="Produk Unggulan"
-                onClick={() => setIsFeatured((prev) => !prev)}
-                className={`inline-flex min-h-11 min-w-16 items-center justify-center rounded-lg border px-3 py-1.5 text-xs font-semibold transition-colors cursor-pointer ${
-                  isFeatured
-                    ? 'border-primary-700 bg-primary-700 text-white'
-                    : 'border-border bg-surface-3 text-text-2'
-                }`}
-              >
-                {isFeatured ? 'Aktif' : 'Nonaktif'}
-              </button>
-            </div>
-          </form>
-        ) : (
+            </form>
+          );
+        })() : (
           <div className="space-y-3">
             <div className="grid grid-cols-1 gap-2 md:grid-cols-2">
               <div className="flex items-center gap-1.5">

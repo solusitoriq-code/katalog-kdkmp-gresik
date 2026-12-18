@@ -145,11 +145,17 @@ export function getAvailableStockLimit(product) {
 
 /**
  * Resolve pack/carton unit option for a product.
- * Products with KTP/KK purchase limits (subsidized) are strictly retail-only.
+ * Products with KTP/KK purchase limits (subsidized) or retail_only = true are retail-only for sales.
  */
-export function getProductPackOption(product, { allowWhenLimited = false } = {}) {
+export function getProductPackOption(
+  product,
+  { allowWhenLimited = false, allowWhenRetailOnly = false } = {}
+) {
   if (!product || typeof product !== 'object') return null;
   if (!allowWhenLimited && Boolean(product.purchase_limit_enabled)) {
+    return null;
+  }
+  if (!allowWhenRetailOnly && Boolean(product.retail_only)) {
     return null;
   }
 
@@ -188,7 +194,7 @@ export function getProductPackOption(product, { allowWhenLimited = false } = {})
 export function resolveProductSaleUnit(
   product,
   requestedUnit = '',
-  { allowWhenLimited = false } = {}
+  { allowWhenLimited = false, allowWhenRetailOnly = false } = {}
 ) {
   const baseUnit = String(product?.unit ?? 'pcs').trim() || 'pcs';
   const basePrice = Math.max(0, Math.round(Number(product?.price ?? 0) || 0));
@@ -199,7 +205,10 @@ export function resolveProductSaleUnit(
       ? Math.max(0, Math.round(Number(product.original_price) || 0))
       : null;
 
-  const packOpt = getProductPackOption(product, { allowWhenLimited });
+  const packOpt = getProductPackOption(product, {
+    allowWhenLimited,
+    allowWhenRetailOnly,
+  });
   const req = String(requestedUnit ?? '').trim().toLowerCase();
 
   if (packOpt && (req === '__pack__' || req === packOpt.unit.toLowerCase())) {
@@ -224,7 +233,12 @@ export function resolveProductSaleUnit(
  */
 export function getAvailableStockForUnit(
   product,
-  { unit = '', usedBaseQty = 0, allowWhenLimited = false } = {}
+  {
+    unit = '',
+    usedBaseQty = 0,
+    allowWhenLimited = false,
+    allowWhenRetailOnly = false,
+  } = {}
 ) {
   const baseLimit = getAvailableStockLimit(product);
   if (!Number.isFinite(baseLimit)) {
@@ -232,7 +246,10 @@ export function getAvailableStockForUnit(
   }
   const reserved = Math.max(0, Math.floor(Number(usedBaseQty) || 0));
   const remainingBase = Math.max(0, baseLimit - reserved);
-  const spec = resolveProductSaleUnit(product, unit, { allowWhenLimited });
+  const spec = resolveProductSaleUnit(product, unit, {
+    allowWhenLimited,
+    allowWhenRetailOnly,
+  });
   return Math.floor(remainingBase / spec.conversionFactor);
 }
 

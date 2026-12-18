@@ -487,6 +487,30 @@ describe('Catalog components (S05)', () => {
       <ProductDetailSheet product={cleo} open onClose={() => {}} />
     );
     expect(detailHtml).toContain('aria-label="Pilih satuan pembelian"');
+
+    // retail_only: true hides pack selector and forces retail base unit
+    const retailOnlyCleo = {
+      ...cleo,
+      master_product_id: 'master-cleo-1',
+      retail_only: true,
+    };
+    const retailOnlyState = getProductDisplayState(retailOnlyCleo, 0, {
+      selectedUnit: 'ctn',
+    });
+    expect(retailOnlyState.packOption).toBeNull();
+    expect(retailOnlyState.unit).toBe('botol');
+    expect(retailOnlyState.price).toBe(2500);
+    expect(retailOnlyState.conversionFactor).toBe(1);
+
+    const retailOnlyCardHtml = renderToStaticMarkup(
+      <ProductCard product={retailOnlyCleo} onSelectProduct={() => {}} />
+    );
+    expect(retailOnlyCardHtml).not.toContain('aria-label="Pilih satuan pembelian"');
+
+    const retailOnlyDetailHtml = renderToStaticMarkup(
+      <ProductDetailSheet product={retailOnlyCleo} open onClose={() => {}} />
+    );
+    expect(retailOnlyDetailHtml).not.toContain('aria-label="Pilih satuan pembelian"');
   });
 });
 

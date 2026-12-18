@@ -351,6 +351,17 @@ describe('inventory.js pure helpers', () => {
       expect(
         getProductPackOption({ ...cleo220, purchase_limit_enabled: true })
       ).toBeNull();
+
+      expect(
+        getProductPackOption({ ...cleo220, retail_only: true })
+      ).toBeNull();
+
+      expect(
+        getProductPackOption(
+          { ...cleo220, retail_only: true },
+          { allowWhenRetailOnly: true }
+        )
+      ).toMatchObject({ unit: 'ctn', conversionFactor: 24, price: 60000 });
     });
 
     it('resolves retail and carton sale units cleanly and enforces shared stock pool', () => {
@@ -374,6 +385,25 @@ describe('inventory.js pure helpers', () => {
         originalPrice: 3000,
         isPack: false,
       });
+
+      // retail_only: true falls back strictly to retail base unit unless allowWhenRetailOnly is set
+      expect(
+        resolveProductSaleUnit({ ...cleo220, retail_only: true }, 'ctn')
+      ).toEqual({
+        unit: 'botol',
+        baseUnit: 'botol',
+        conversionFactor: 1,
+        price: 2500,
+        originalPrice: 3000,
+        isPack: false,
+      });
+      expect(
+        resolveProductSaleUnit(
+          { ...cleo220, retail_only: true },
+          'ctn',
+          { allowWhenRetailOnly: true }
+        ).isPack
+      ).toBe(true);
 
       expect(getAvailableStockForUnit(cleo220, { unit: 'ctn', usedBaseQty: 0 })).toBe(1);
       expect(getAvailableStockForUnit(cleo220, { unit: 'ctn', usedBaseQty: 10 })).toBe(0);

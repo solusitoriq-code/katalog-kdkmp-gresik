@@ -781,6 +781,17 @@ function normalizeProductRow(row) {
     ? row.villages[0]
     : row.villages;
   const limitCfg = normalizePurchaseLimitConfig(row);
+  const hasPack = Boolean(
+    row.pack_unit && String(row.pack_unit).trim() && Number(row.pack_qty) >= 2
+  );
+  const retailOnly =
+    limitCfg.enabled || !hasPack
+      ? true
+      : row.retail_only !== undefined
+        ? Boolean(row.retail_only)
+        : row.master_product_id
+          ? true
+          : false;
   return {
     id: row.id,
     village_id: row.village_id,
@@ -806,6 +817,7 @@ function normalizeProductRow(row) {
       row.pack_qty !== null && row.pack_qty !== undefined && row.pack_qty !== ''
         ? Number(row.pack_qty)
         : null,
+    retail_only: retailOnly,
     stock_status: row.stock_status || 'ready',
     stock_qty: Number(row.stock_qty ?? 0),
     min_stock: Number(row.min_stock ?? 5),
@@ -1292,7 +1304,7 @@ export async function getAdminProducts(
   let query = supabase
     .from('products')
     .select(
-      'id, village_id, master_product_id, category_id, name, barcode, description, price, original_price, unit, pack_unit, pack_qty, stock_status, stock_qty, min_stock, cost_price, track_stock, image_url, is_featured, sort_order, purchase_limit_enabled, purchase_limit_identity, purchase_limit_max_qty, purchase_limit_period, updated_at, categories(id, name), villages(id, name, business_name)'
+      'id, village_id, master_product_id, category_id, name, barcode, description, price, original_price, unit, pack_unit, pack_qty, retail_only, stock_status, stock_qty, min_stock, cost_price, track_stock, image_url, is_featured, sort_order, purchase_limit_enabled, purchase_limit_identity, purchase_limit_max_qty, purchase_limit_period, updated_at, categories(id, name), villages(id, name, business_name)'
     );
 
   if (vid) {
@@ -1656,6 +1668,13 @@ function validateAndSanitizeProductInput(payload, { isPartial = false } = {}) {
     })
   );
 
+  if (payload.retail_only !== undefined) {
+    out.retail_only = Boolean(payload.retail_only);
+  }
+  if (out.purchase_limit_enabled === true || out.pack_unit === null) {
+    out.retail_only = true;
+  }
+
   return out;
 }
 
@@ -1671,6 +1690,12 @@ export async function createAdminProduct(
   const sanitized = validateAndSanitizeProductInput(payload, {
     isPartial: false,
   });
+  const resolvedRetailOnly =
+    sanitized.purchase_limit_enabled || !sanitized.pack_unit
+      ? true
+      : sanitized.retail_only !== undefined
+        ? Boolean(sanitized.retail_only)
+        : false;
 
   if (
     sanitized.original_price !== null &&
@@ -1717,6 +1742,7 @@ export async function createAdminProduct(
       unit: sanitized.unit,
       pack_unit: sanitized.pack_unit ?? null,
       pack_qty: sanitized.pack_qty ?? null,
+      retail_only: resolvedRetailOnly,
       stock_status: sanitized.stock_status,
       stock_qty: sanitized.stock_qty,
       min_stock: sanitized.min_stock,
@@ -1747,6 +1773,7 @@ export async function createAdminProduct(
     unit: sanitized.unit,
     pack_unit: sanitized.pack_unit ?? null,
     pack_qty: sanitized.pack_qty ?? null,
+    retail_only: resolvedRetailOnly,
     stock_status: sanitized.stock_status,
     stock_qty: sanitized.stock_qty,
     min_stock: sanitized.min_stock,
@@ -1766,7 +1793,7 @@ export async function createAdminProduct(
     .from('products')
     .insert(insertPayload)
     .select(
-      'id, village_id, master_product_id, category_id, name, barcode, description, price, original_price, unit, pack_unit, pack_qty, stock_status, stock_qty, min_stock, cost_price, track_stock, image_url, is_featured, sort_order, purchase_limit_enabled, purchase_limit_identity, purchase_limit_max_qty, purchase_limit_period, updated_at, categories(id, name), villages(id, name, business_name)'
+      'id, village_id, master_product_id, category_id, name, barcode, description, price, original_price, unit, pack_unit, pack_qty, retail_only, stock_status, stock_qty, min_stock, cost_price, track_stock, image_url, is_featured, sort_order, purchase_limit_enabled, purchase_limit_identity, purchase_limit_max_qty, purchase_limit_period, updated_at, categories(id, name), villages(id, name, business_name)'
     )
     .single();
 
@@ -1900,11 +1927,29 @@ export async function updateAdminProduct(
       throw new Error('Satuan kemasan harus berbeda dari satuan eceran.');
     }
 
+    const hasPackAfter = Boolean(
+      resolvedPackUnit && resolvedPackQty && Number(resolvedPackQty) >= 2
+    );
+    let nextRetailOnly;
+    if (nextLimitEnabled || !hasPackAfter) {
+      nextRetailOnly = true;
+    } else if (sanitized.retail_only !== undefined) {
+      nextRetailOnly = Boolean(sanitized.retail_only);
+    } else if (!existing.master_product_id && sanitized.pack_unit !== undefined) {
+      nextRetailOnly = false;
+    } else {
+      nextRetailOnly =
+        existing.retail_only !== undefined
+          ? Boolean(existing.retail_only)
+          : Boolean(existing.master_product_id);
+    }
+
     const updated = syncDemoProductStockStatus({
       ...existing,
       ...sanitized,
       pack_unit: resolvedPackUnit,
       pack_qty: resolvedPackQty,
+      retail_only: nextRetailOnly,
       price: nextPrice,
       original_price: nextOrig,
       category_id: nextCategoryId,
@@ -1973,7 +2018,7 @@ export async function updateAdminProduct(
 
   const { data, error } = await query
     .select(
-      'id, village_id, master_product_id, category_id, name, barcode, description, price, original_price, unit, pack_unit, pack_qty, stock_status, stock_qty, min_stock, cost_price, track_stock, image_url, is_featured, sort_order, purchase_limit_enabled, purchase_limit_identity, purchase_limit_max_qty, purchase_limit_period, updated_at, categories(id, name), villages(id, name, business_name)'
+      'id, village_id, master_product_id, category_id, name, barcode, description, price, original_price, unit, pack_unit, pack_qty, retail_only, stock_status, stock_qty, min_stock, cost_price, track_stock, image_url, is_featured, sort_order, purchase_limit_enabled, purchase_limit_identity, purchase_limit_max_qty, purchase_limit_period, updated_at, categories(id, name), villages(id, name, business_name)'
     )
     .single();
 
@@ -2776,6 +2821,12 @@ export async function adoptMasterProduct(
   if (!['daily', 'weekly'].includes(limitPeriod)) {
     throw new Error('Periode pembatasan tidak valid.');
   }
+  const hasRetailOnlyPayload = payload.retail_only !== undefined;
+  const retailOnly = limitEnabled
+    ? true
+    : hasRetailOnlyPayload
+      ? Boolean(payload.retail_only)
+      : true;
 
   if (isDemoActive(demo || isDemo)) {
     await assertDemoProductMutationAccess(vid, actorUserId);
@@ -2788,6 +2839,7 @@ export async function adoptMasterProduct(
       track_stock: trackStock,
       stock_status: stockStatus,
       is_featured: isFeatured,
+      retail_only: retailOnly,
       ...(hasLimitPayload
         ? {
             purchase_limit_enabled: limitEnabled,
@@ -2817,6 +2869,9 @@ export async function adoptMasterProduct(
     rpcParams.p_purchase_limit_identity = limitIdentity;
     rpcParams.p_purchase_limit_max_qty = rawLimitMax;
     rpcParams.p_purchase_limit_period = limitPeriod;
+  }
+  if (hasRetailOnlyPayload) {
+    rpcParams.p_retail_only = retailOnly;
   }
 
   const { data, error } = await supabase.rpc('adopt_master_product', rpcParams);

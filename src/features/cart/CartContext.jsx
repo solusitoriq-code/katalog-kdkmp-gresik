@@ -223,13 +223,12 @@ export function CartProvider({ villageId: propVillageId, products, children }) {
             : '')
       ).trim();
       const limitCfg = normalizePurchaseLimitConfig(targetProduct);
-      if (
-        limitCfg.enabled &&
-        ((targetProduct.pack_unit &&
+      const isPackAttempt =
+        (targetProduct.pack_unit &&
           reqUnit &&
           reqUnit.toLowerCase() === String(targetProduct.pack_unit).trim().toLowerCase()) ||
-          Number(product?.conversionFactor ?? product?.conversion_factor) > 1)
-      ) {
+        Number(product?.conversionFactor ?? product?.conversion_factor) > 1;
+      if ((limitCfg.enabled || Boolean(targetProduct.retail_only)) && isPackAttempt) {
         return false;
       }
 

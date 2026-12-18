@@ -668,6 +668,13 @@ function AdminProductsBody({
               unit: savedMaster.unit,
               pack_unit: p.purchase_limit_enabled ? null : (savedMaster.pack_unit ?? null),
               pack_qty: p.purchase_limit_enabled ? null : (savedMaster.pack_qty ?? null),
+              retail_only:
+                p.purchase_limit_enabled ||
+                !(savedMaster.pack_unit && Number(savedMaster.pack_qty) >= 2)
+                  ? true
+                  : p.retail_only !== undefined
+                    ? Boolean(p.retail_only)
+                    : true,
               barcode: savedMaster.barcode,
               description: savedMaster.description,
               price: savedMaster.price,
@@ -1425,6 +1432,13 @@ function AdminProductsBody({
                               {product.master_product_id && (
                                 <Badge variant="mute">Master</Badge>
                               )}
+                              {product.master_product_id &&
+                                product.pack_unit &&
+                                Number(product.pack_qty) >= 2 &&
+                                product.retail_only &&
+                                !product.purchase_limit_enabled && (
+                                  <Badge variant="mute">Eceran saja</Badge>
+                                )}
                               {product.purchase_limit_enabled && (
                                 <Badge variant="warn">
                                   {formatPurchaseLimitLabel(product)}
@@ -1468,6 +1482,7 @@ function AdminProductsBody({
                               / {product.unit}
                             </span>
                             {!product.purchase_limit_enabled &&
+                              !product.retail_only &&
                               product.pack_unit &&
                               Number(product.pack_qty) >= 2 && (
                                 <span className="text-xs text-text-3">
@@ -1691,6 +1706,13 @@ function AdminProductsBody({
                               {product.master_product_id && (
                                 <Badge variant="mute">Master</Badge>
                               )}
+                              {product.master_product_id &&
+                                product.pack_unit &&
+                                Number(product.pack_qty) >= 2 &&
+                                product.retail_only &&
+                                !product.purchase_limit_enabled && (
+                                  <Badge variant="mute">Eceran saja</Badge>
+                                )}
                               {product.purchase_limit_enabled && (
                                 <Badge variant="warn">
                                   {formatPurchaseLimitLabel(product)}
@@ -1727,6 +1749,7 @@ function AdminProductsBody({
                           <td className="px-4 py-3 text-text-2">
                             <span>{product.unit}</span>
                             {!product.purchase_limit_enabled &&
+                              !product.retail_only &&
                               product.pack_unit &&
                               Number(product.pack_qty) >= 2 && (
                                 <span className="ml-1 text-xs text-text-3">

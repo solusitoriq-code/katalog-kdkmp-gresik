@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { Plus } from 'lucide-react';
 import { Badge, Button, Money, Num, Sheet } from '../../components/ui';
 import { ProductImage } from '../../components/ProductImage';
+import { resolveProductSaleUnit } from '../../lib/inventory';
 import { useOptionalCart } from '../cart/CartContext';
 import { QtyStepper } from '../cart/QtyStepper';
 import { getProductDisplayState } from './productUtils';
@@ -21,17 +22,19 @@ export function ProductDetailSheet({
   const selectedUnit =
     product && unitSelection.productId === product.id ? unitSelection.unit : '';
 
-  const baseUnitForLookup = selectedUnit || String(product?.unit ?? '').trim();
+  const effectiveLookupUnit = product
+    ? resolveProductSaleUnit(product, selectedUnit, { allowWhenLimited: false }).unit
+    : '';
   const usedOtherBaseQty =
     cart && product && cart.getUsedBaseQty
-      ? cart.getUsedBaseQty(product.id, baseUnitForLookup)
+      ? cart.getUsedBaseQty(product.id, effectiveLookupUnit)
       : 0;
 
   const rawQty =
     propQty !== undefined
       ? Number(propQty)
       : cart && product
-        ? cart.getItemQty(product.id, baseUnitForLookup)
+        ? cart.getItemQty(product.id, effectiveLookupUnit)
         : 0;
   const state = getProductDisplayState(product, rawQty, {
     selectedUnit,

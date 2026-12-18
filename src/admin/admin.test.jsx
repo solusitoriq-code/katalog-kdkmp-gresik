@@ -6860,6 +6860,190 @@ describe('Pembatasan Pembelian Produk per KDKMP Desa', () => {
     expect(orderFormHtml).toContain('/ctn');
     expect(orderFormHtml).toContain('aria-label="Pilih satuan pembelian"');
   });
+
+  it('renders Hanya Jual Eceran (default true) when adopting/editing Master product with pack option, and hides non-retail until set to false', () => {
+    const cleoMaster = {
+      id: 'master-cleo-1',
+      name: 'Cleo 220ml',
+      price: 2500,
+      cost_price: 2000,
+      unit: 'botol',
+      pack_unit: 'ctn',
+      pack_qty: 24,
+      is_active: true,
+    };
+    const berasMasterNoPack = {
+      id: 'master-beras-1',
+      name: 'Beras SPHP 5kg',
+      price: 62500,
+      cost_price: 57500,
+      unit: 'karung',
+      pack_unit: null,
+      pack_qty: null,
+      is_active: true,
+    };
+
+    // 1. MasterProductPickerSheet shows Hanya Jual Eceran = true (slide ON) by default when master has pack_unit, hiding pack fields below
+    const pickerWithPackHtml = renderToStaticMarkup(
+      <MasterProductPickerSheet
+        open={true}
+        onClose={() => {}}
+        villageId={GOLOKAN.id}
+        initialMasterProducts={[cleoMaster, berasMasterNoPack]}
+        initialSelectedMasterProduct={cleoMaster}
+        isDemo={true}
+      />
+    );
+    expect(pickerWithPackHtml).toContain('Hanya Jual Eceran');
+    expect(pickerWithPackHtml).toMatch(/aria-checked="true"[^>]*aria-label="Hanya Jual Eceran"/);
+    expect(pickerWithPackHtml).toContain('rounded-full');
+    expect(pickerWithPackHtml).toContain('Hanya jual eceran (botol)');
+    expect(pickerWithPackHtml).not.toContain('Isi per Kemasan');
+
+    // MasterProductPickerSheet omits Hanya Jual Eceran when master has no pack_unit
+    const pickerNoPackHtml = renderToStaticMarkup(
+      <MasterProductPickerSheet
+        open={true}
+        onClose={() => {}}
+        villageId={GOLOKAN.id}
+        initialMasterProducts={[cleoMaster, berasMasterNoPack]}
+        initialSelectedMasterProduct={berasMasterNoPack}
+        isDemo={true}
+      />
+    );
+    expect(pickerNoPackHtml).not.toContain('Hanya Jual Eceran');
+
+    // 2. ProductFormSheet on adopted master product with pack_unit
+    const adoptedRetailOnly = {
+      id: 'prod-cleo-retail',
+      village_id: GOLOKAN.id,
+      master_product_id: cleoMaster.id,
+      name: 'Cleo 220ml',
+      price: 2500,
+      cost_price: 2000,
+      unit: 'botol',
+      pack_unit: 'ctn',
+      pack_qty: 24,
+      retail_only: true,
+      stock_status: 'ready',
+      track_stock: true,
+      stock_qty: 48,
+      purchase_limit_enabled: false,
+    };
+    const editRetailOnlyHtml = renderToStaticMarkup(
+      <ProductFormSheet
+        open={true}
+        onClose={() => {}}
+        villageId={GOLOKAN.id}
+        initialProduct={adoptedRetailOnly}
+        categories={[]}
+        isDemo={true}
+      />
+    );
+    expect(editRetailOnlyHtml).toContain('Hanya Jual Eceran');
+    expect(editRetailOnlyHtml).toMatch(/aria-checked="true"[^>]*aria-label="Hanya Jual Eceran"/);
+    expect(editRetailOnlyHtml).toContain('Hanya jual eceran (botol)');
+    expect(editRetailOnlyHtml).not.toContain('Isi per Kemasan');
+
+    const adoptedNonRetail = {
+      ...adoptedRetailOnly,
+      id: 'prod-cleo-pack',
+      retail_only: false,
+    };
+    const editNonRetailHtml = renderToStaticMarkup(
+      <ProductFormSheet
+        open={true}
+        onClose={() => {}}
+        villageId={GOLOKAN.id}
+        initialProduct={adoptedNonRetail}
+        categories={[]}
+        isDemo={true}
+      />
+    );
+    expect(editNonRetailHtml).toContain('Hanya Jual Eceran');
+    expect(editNonRetailHtml).toMatch(/aria-checked="false"[^>]*aria-label="Hanya Jual Eceran"/);
+    expect(editNonRetailHtml).toContain('Satuan Kemasan');
+    expect(editNonRetailHtml).toContain('Isi per Kemasan');
+    expect(editNonRetailHtml).toContain('Bisa jual botol &amp; ctn');
+    expect(editNonRetailHtml).toContain('Rp 60.000');
+    expect(editNonRetailHtml).toContain('Stok sama');
+
+    // Subsidized adopted product locks Hanya Jual Eceran = true (disabled) and hides pack fields
+    const editSubsidizedMasterHtml = renderToStaticMarkup(
+      <ProductFormSheet
+        open={true}
+        onClose={() => {}}
+        villageId={GOLOKAN.id}
+        initialProduct={{ ...adoptedNonRetail, purchase_limit_enabled: true }}
+        categories={[]}
+        isDemo={true}
+      />
+    );
+    expect(editSubsidizedMasterHtml).toMatch(/aria-checked="true"[^>]*aria-label="Hanya Jual Eceran"[^>]*disabled=""/);
+    expect(editSubsidizedMasterHtml).toContain('Produk subsidi hanya dijual eceran (botol)');
+    expect(editSubsidizedMasterHtml).not.toContain('Isi per Kemasan');
+
+    // 3. AdminProductsPage displays Eceran saja badge when retail_only = true and hides / ctn
+    const golokanAuth = {
+      isLoading: false,
+      session: {
+        is_demo: true,
+        user: { id: ADMIN_GOLOKAN_ID, email: 'golokan@kdkmp-gresik.id' },
+      },
+      admin: {
+        user_id: ADMIN_GOLOKAN_ID,
+        role: 'village_admin',
+        village_id: GOLOKAN.id,
+      },
+      villages: [GOLOKAN],
+    };
+    const retailProductsHtml = renderToStaticMarkup(
+      <MemoryRouter initialEntries={['/admin/produk']}>
+        <AuthProvider initialState={golokanAuth}>
+          <AdminProductsPage
+            initialProducts={[adoptedRetailOnly]}
+            initialMasterProducts={[cleoMaster]}
+            initialCategories={[]}
+            isDemo={true}
+          />
+        </AuthProvider>
+      </MemoryRouter>
+    );
+    expect(retailProductsHtml).toContain('Eceran saja');
+    expect(retailProductsHtml).not.toContain('/ ctn');
+
+    // 4. PurchaseOrderFormPage still allows carton restock even when retail_only = true
+    const poRetailRestockHtml = renderToStaticMarkup(
+      <MemoryRouter initialEntries={['/admin/pembelian/tambah']}>
+        <AuthProvider initialState={golokanAuth}>
+          <PurchaseOrderFormPage
+            initialProducts={[adoptedRetailOnly]}
+            initialSuppliers={[]}
+            initialPo={{
+              id: 'po-retail-restock',
+              po_number: 'PO-20261218-0001',
+              status: 'draft',
+              purchase_date: '2026-12-18',
+              items: [
+                {
+                  product_id: adoptedRetailOnly.id,
+                  product_name: 'Cleo 220ml',
+                  product_unit: 'botol',
+                  current_stock_qty: 48,
+                  qty_ordered: 1,
+                  unit: 'ctn',
+                  conversion_factor: 24,
+                },
+              ],
+            }}
+            villageId={GOLOKAN.id}
+            isDemo={true}
+          />
+        </AuthProvider>
+      </MemoryRouter>
+    );
+    expect(poRetailRestockHtml).toContain('aria-label="Pilih satuan pembelian"');
+  });
 });
 
 
