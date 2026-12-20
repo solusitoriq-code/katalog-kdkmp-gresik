@@ -58,10 +58,23 @@ export function SubdistrictPage() {
   }, [debouncedSearch, setSearchParams]);
 
   const { data, error, isLoading, refetch } = useQuery(
-    async ({ force = false } = {}) => {
+    async ({ force = false, onBackgroundUpdate } = {}) => {
       const [subdistricts, villages] = await Promise.all([
-        getSubdistricts({ force }),
-        getVillageDirectory({ kecamatan: kecSlug, force }),
+        getSubdistricts({
+          force,
+          onRevalidate: (freshSubdistricts) =>
+            onBackgroundUpdate?.((prev) =>
+              prev ? { ...prev, subdistricts: freshSubdistricts } : prev
+            ),
+        }),
+        getVillageDirectory({
+          kecamatan: kecSlug,
+          force,
+          onRevalidate: (freshVillages) =>
+            onBackgroundUpdate?.((prev) =>
+              prev ? { ...prev, villages: freshVillages } : prev
+            ),
+        }),
       ]);
       return { subdistricts, villages };
     },
@@ -70,7 +83,7 @@ export function SubdistrictPage() {
   );
 
   const handleFreshnessSync = useCallback(() => {
-    void refetch({ force: true });
+    void refetch({ force: true, background: true });
   }, [refetch]);
 
   usePublicFreshness({

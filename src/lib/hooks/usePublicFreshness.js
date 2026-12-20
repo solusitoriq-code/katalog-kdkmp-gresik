@@ -1,5 +1,10 @@
 import { useEffect, useRef } from 'react';
-import { CACHE_BUST_PREFIX, getCacheEntry } from '../cache';
+import {
+  CACHE_BUST_PREFIX,
+  applyTtlJitter,
+  getCacheEntry,
+  isCacheRevalidating,
+} from '../cache';
 
 const DEMO_STORAGE_SYNC_KEYS = new Set([
   'kdkmp:demo_villages',
@@ -21,6 +26,7 @@ export function usePublicFreshness({
   bustPrefixes = [],
   mountStaleMs = 15_000,
   focusThrottleMs = 15_000,
+  jitterRatio = 0.2,
   onSync,
   onStorageUpdate,
 } = {}) {
@@ -34,6 +40,7 @@ export function usePublicFreshness({
 
   const mountedSyncedKeyRef = useRef('');
   const lastSyncAtRef = useRef(0);
+  const nextFocusSyncAtRef = useRef(0);
 
   // Sync when initial data came from a sessionStorage snapshot or stale cache entry
   useEffect(() => {
@@ -41,18 +48,32 @@ export function usePublicFreshness({
     if (mountedSyncedKeyRef.current === cacheKey) return;
     mountedSyncedKeyRef.current = cacheKey;
 
-    const entry = getCacheEntry(cacheKey);
     const nowMs = Date.now();
+    const effectiveFocusMs = applyTtlJitter(focusThrottleMs, jitterRatio);
+    if (isCacheRevalidating(cacheKey)) {
+      lastSyncAtRef.current = nowMs;
+      nextFocusSyncAtRef.current = nowMs + effectiveFocusMs;
+      return;
+    }
+
+    const entry = getCacheEntry(cacheKey, nowMs, { allowStale: true });
+    const effectiveMountMs = applyTtlJitter(mountStaleMs, jitterRatio);
     const isStaleOnMount =
-      !entry || entry.fromSession || nowMs - (entry.cachedAt ?? 0) >= mountStaleMs;
+      !entry ||
+      entry.fromSession ||
+      entry.isStale ||
+      nowMs - (entry.cachedAt ?? 0) >= effectiveMountMs;
 
     if (isStaleOnMount) {
       lastSyncAtRef.current = nowMs;
+      nextFocusSyncAtRef.current = nowMs + effectiveFocusMs;
       void onSyncRef.current?.();
     } else {
-      lastSyncAtRef.current = entry.cachedAt ?? nowMs;
+      const baseAt = entry.cachedAt ?? nowMs;
+      lastSyncAtRef.current = baseAt;
+      nextFocusSyncAtRef.current = baseAt + effectiveFocusMs;
     }
-  }, [enabled, hasData, cacheKey, mountStaleMs]);
+  }, [enabled, hasData, cacheKey, mountStaleMs, focusThrottleMs, jitterRatio]);
 
   // Revalidate when returning to tab or when another tab invalidates/updates cache
   useEffect(() => {
@@ -60,8 +81,18 @@ export function usePublicFreshness({
 
     const triggerFocusSync = () => {
       const nowMs = Date.now();
-      if (nowMs - lastSyncAtRef.current < focusThrottleMs) return;
+      const minAllowedAt =
+        nextFocusSyncAtRef.current || lastSyncAtRef.current + focusThrottleMs;
+      if (nowMs < minAllowedAt) return;
+      if (cacheKey && isCacheRevalidating(cacheKey)) {
+        lastSyncAtRef.current = nowMs;
+        nextFocusSyncAtRef.current =
+          nowMs + applyTtlJitter(focusThrottleMs, jitterRatio);
+        return;
+      }
       lastSyncAtRef.current = nowMs;
+      nextFocusSyncAtRef.current =
+        nowMs + applyTtlJitter(focusThrottleMs, jitterRatio);
       void onSyncRef.current?.();
     };
 
@@ -73,7 +104,10 @@ export function usePublicFreshness({
 
     const handleStorage = (event) => {
       if (!isRelevantStorageEvent(event?.key, bustPrefixes)) return;
-      lastSyncAtRef.current = Date.now();
+      const nowMs = Date.now();
+      lastSyncAtRef.current = nowMs;
+      nextFocusSyncAtRef.current =
+        nowMs + applyTtlJitter(focusThrottleMs, jitterRatio);
       if (onStorageUpdateRef.current) {
         void onStorageUpdateRef.current(event);
       } else {
@@ -94,7 +128,7 @@ export function usePublicFreshness({
         document.removeEventListener('visibilitychange', handleVisibilityChange);
       }
     };
-  }, [enabled, focusThrottleMs, bustPrefixes]);
+  }, [enabled, cacheKey, focusThrottleMs, jitterRatio, bustPrefixes]);
 }
 
 export default usePublicFreshness;

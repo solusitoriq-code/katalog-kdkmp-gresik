@@ -2,6 +2,8 @@ import { supabase, isDemoMode } from './supabase';
 import {
   withCache,
   DEFAULT_TTL_MS,
+  DEFAULT_STALE_TTL_MS,
+  DEFAULT_JITTER_RATIO,
   invalidateCache,
   getCacheEntry,
   setCache,
@@ -99,6 +101,17 @@ export function mergeVillageLivePatch(currentVillage, liveVillage) {
   return merged;
 }
 
+const inFlightVillageLiveStatus = new Map();
+let liveStatusRpcSupported = true;
+
+function isMissingRpcFunctionError(error, fnName) {
+  if (!error) return false;
+  const code = String(error.code ?? '').trim().toUpperCase();
+  if (code === 'PGRST202' || code === '42883') return true;
+  const message = String(error.message ?? '').toLowerCase();
+  return message.includes('could not find the function') && message.includes(fnName);
+}
+
 export async function getVillageLiveStatus(
   kecamatan,
   desa,
@@ -108,21 +121,71 @@ export async function getVillageLiveStatus(
   const desaSlug = String(desa ?? '').trim().toLowerCase();
   if (!kecSlug || !desaSlug) return null;
 
-  if (isDemoActive(demo)) {
-    const { getDemoVillageCatalog } = await loadDemoData();
-    const catalog = getDemoVillageCatalog(kecSlug, desaSlug);
-    return catalog?.village ?? null;
+  const isDemo = isDemoActive(demo);
+  const flightKey = `${isDemo ? 'demo' : 'live'}:${kecSlug}:${desaSlug}`;
+  const existingFlight = inFlightVillageLiveStatus.get(flightKey);
+  if (existingFlight) {
+    return existingFlight;
   }
 
-  const { data, error } = await supabase
-    .from('v_village_directory')
-    .select('*')
-    .eq('subdistrict_slug', kecSlug)
-    .eq('slug', desaSlug)
-    .maybeSingle();
+  const flightPromise = (async () => {
+    if (isDemo) {
+      const { getDemoVillageCatalog } = await loadDemoData();
+      const catalog = getDemoVillageCatalog(kecSlug, desaSlug);
+      return catalog?.village ?? null;
+    }
 
-  if (error) throw error;
-  return data ?? null;
+    if (liveStatusRpcSupported && typeof supabase?.rpc === 'function') {
+      const { data, error } = await supabase.rpc(
+        'get_village_live_status',
+        {
+          p_kecamatan: kecSlug,
+          p_desa: desaSlug,
+        },
+        { get: true }
+      );
+      if (!error) {
+        return data ?? null;
+      }
+      if (!isMissingRpcFunctionError(error, 'get_village_live_status')) {
+        throw error;
+      }
+      liveStatusRpcSupported = false;
+    }
+
+    const { data, error } = await supabase
+      .from('v_village_directory')
+      .select('*')
+      .eq('subdistrict_slug', kecSlug)
+      .eq('slug', desaSlug)
+      .maybeSingle();
+
+    if (error) throw error;
+    return data ?? null;
+  })().finally(() => {
+    if (inFlightVillageLiveStatus.get(flightKey) === flightPromise) {
+      inFlightVillageLiveStatus.delete(flightKey);
+    }
+  });
+
+  inFlightVillageLiveStatus.set(flightKey, flightPromise);
+  return flightPromise;
+}
+
+function writePatchedCacheEntry(key, nextData, entry, now) {
+  const remainingFreshMs = Math.max(0, entry.expiresAt - now);
+  const baseStaleWindow = Math.max(
+    0,
+    (entry.staleUntil ?? entry.expiresAt) - entry.expiresAt
+  );
+  if (remainingFreshMs > 0) {
+    setCache(key, nextData, remainingFreshMs, now, {
+      staleTtlMs: baseStaleWindow,
+    });
+    return;
+  }
+  const remainingStaleMs = Math.max(1000, (entry.staleUntil ?? now) - now);
+  setCache(key, nextData, 0, now, { staleTtlMs: remainingStaleMs });
 }
 
 export function patchCachedVillage(
@@ -142,24 +205,22 @@ export function patchCachedVillage(
     return;
   }
 
-  const catalogEntry = getCacheEntry(catalogKey, now);
+  const catalogEntry = getCacheEntry(catalogKey, now, { allowStale: true });
   if (catalogEntry?.data?.village) {
-    const remainingTtl = Math.max(1000, catalogEntry.expiresAt - now);
-    setCache(
+    writePatchedCacheEntry(
       catalogKey,
       {
         ...catalogEntry.data,
         village: mergeVillageLivePatch(catalogEntry.data.village, liveVillage),
       },
-      remainingTtl,
+      catalogEntry,
       now
     );
   }
 
   for (const dirKey of ['directory:all', `directory:${kecSlug}`]) {
-    const dirEntry = getCacheEntry(dirKey, now);
+    const dirEntry = getCacheEntry(dirKey, now, { allowStale: true });
     if (Array.isArray(dirEntry?.data)) {
-      const remainingTtl = Math.max(1000, dirEntry.expiresAt - now);
       let updatedAny = false;
       const nextRows = dirEntry.data.map((row) => {
         const sameId =
@@ -172,7 +233,7 @@ export function patchCachedVillage(
         return mergeVillageLivePatch(row, liveVillage);
       });
       if (updatedAny) {
-        setCache(dirKey, nextRows, remainingTtl, now);
+        writePatchedCacheEntry(dirKey, nextRows, dirEntry, now);
       }
     }
   }
@@ -181,6 +242,10 @@ export function patchCachedVillage(
 export async function getSubdistricts({
   force = false,
   ttlMs = DEFAULT_TTL_MS,
+  staleTtlMs = DEFAULT_STALE_TTL_MS,
+  staleWhileRevalidate = true,
+  jitterRatio = DEFAULT_JITTER_RATIO,
+  onRevalidate,
   demo = false,
 } = {}) {
   return withCache(
@@ -201,7 +266,31 @@ export async function getSubdistricts({
       if (error) throw error;
       return data ?? [];
     },
-    { force, ttlMs }
+    {
+      force,
+      ttlMs,
+      staleTtlMs,
+      staleWhileRevalidate,
+      jitterRatio,
+      onRevalidate,
+    }
+  );
+}
+
+function filterDirectoryRows(rows, searchQuery) {
+  const query = String(searchQuery ?? '').trim();
+  if (!query) return rows;
+  return rows.filter((row) =>
+    matchesTextFields(
+      [
+        row.business_name,
+        row.name,
+        row.type,
+        row.subdistrict_name,
+        row.address,
+      ],
+      query
+    )
   );
 }
 
@@ -210,6 +299,10 @@ export async function getVillageDirectory({
   q = '',
   force = false,
   ttlMs = DEFAULT_TTL_MS,
+  staleTtlMs = DEFAULT_STALE_TTL_MS,
+  staleWhileRevalidate = true,
+  jitterRatio = DEFAULT_JITTER_RATIO,
+  onRevalidate,
   demo = false,
 } = {}) {
   const kecSlug = String(kecamatan ?? '').trim().toLowerCase();
@@ -245,32 +338,34 @@ export async function getVillageDirectory({
       if (error) throw error;
       return data ?? [];
     },
-    { force, ttlMs }
+    {
+      force,
+      ttlMs,
+      staleTtlMs,
+      staleWhileRevalidate,
+      jitterRatio,
+      onRevalidate:
+        typeof onRevalidate === 'function'
+          ? (freshRows) => onRevalidate(filterDirectoryRows(freshRows, q))
+          : undefined,
+    }
   );
 
-  const searchQuery = String(q ?? '').trim();
-  if (!searchQuery) {
-    return rows;
-  }
-
-  return rows.filter((row) =>
-    matchesTextFields(
-      [
-        row.business_name,
-        row.name,
-        row.type,
-        row.subdistrict_name,
-        row.address,
-      ],
-      searchQuery
-    )
-  );
+  return filterDirectoryRows(rows, q);
 }
 
 export async function getVillageCatalog(
   kecamatan,
   desa,
-  { force = false, ttlMs = DEFAULT_TTL_MS, demo = false } = {}
+  {
+    force = false,
+    ttlMs = DEFAULT_TTL_MS,
+    staleTtlMs = DEFAULT_STALE_TTL_MS,
+    staleWhileRevalidate = true,
+    jitterRatio = DEFAULT_JITTER_RATIO,
+    onRevalidate,
+    demo = false,
+  } = {}
 ) {
   const kecSlug = String(kecamatan ?? '').trim().toLowerCase();
   const desaSlug = String(desa ?? '').trim().toLowerCase();
@@ -286,15 +381,26 @@ export async function getVillageCatalog(
         return getDemoVillageCatalog(kecSlug, desaSlug);
       }
 
-      const { data, error } = await supabase.rpc('get_village_catalog', {
-        p_kecamatan: kecSlug,
-        p_desa: desaSlug,
-      });
+      const { data, error } = await supabase.rpc(
+        'get_village_catalog',
+        {
+          p_kecamatan: kecSlug,
+          p_desa: desaSlug,
+        },
+        { get: true }
+      );
 
       if (error) throw error;
       return data ?? null;
     },
-    { force, ttlMs }
+    {
+      force,
+      ttlMs,
+      staleTtlMs,
+      staleWhileRevalidate,
+      jitterRatio,
+      onRevalidate,
+    }
   );
 }
 

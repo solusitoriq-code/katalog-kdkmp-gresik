@@ -1,9 +1,12 @@
 export const DEFAULT_TTL_MS = 5 * 60 * 1000;
+export const DEFAULT_STALE_TTL_MS = 10 * 60 * 1000;
+export const DEFAULT_JITTER_RATIO = 0.15;
 export const CACHE_BUST_PREFIX = 'kdkmp_cache_bust:';
 const STORAGE_PREFIX = 'kdkmp_cache:';
 const SHARED_BUST_PREFIXES = ['catalog:', 'directory:', 'subdistricts:'];
 
 const memoryCache = new Map();
+const inFlightRequests = new Map();
 let bustSequence = 0;
 
 function getSessionStorage() {
@@ -64,22 +67,84 @@ function bumpBustToken(prefix) {
   return token;
 }
 
-function isEntryFresh(key, entry, now) {
-  if (!entry || typeof entry.expiresAt !== 'number' || entry.expiresAt <= now) {
-    return false;
-  }
+export function applyTtlJitter(
+  ttlMs,
+  jitterRatio = DEFAULT_JITTER_RATIO,
+  randomFn = Math.random
+) {
+  const base = Number(ttlMs);
+  if (!Number.isFinite(base) || base <= 0) return 0;
+  const ratio = Math.min(0.5, Math.max(0, Number(jitterRatio) || 0));
+  if (ratio <= 0) return Math.round(base);
+  const rand = typeof randomFn === 'function' ? Number(randomFn()) : 0.5;
+  const clampedRand = Number.isFinite(rand) ? Math.min(1, Math.max(0, rand)) : 0.5;
+  const factor = 1 + (clampedRand * 2 - 1) * ratio;
+  return Math.max(1, Math.round(base * factor));
+}
+
+function hasValidBustToken(key, entry) {
   const bustPrefix = resolveSharedBustPrefix(key);
-  if (bustPrefix) {
-    const activeToken = readBustToken(bustPrefix);
-    if ((entry.bustToken ?? null) !== activeToken) {
-      return false;
+  if (!bustPrefix) return true;
+  const activeToken = readBustToken(bustPrefix);
+  return (entry?.bustToken ?? null) === activeToken;
+}
+
+function evaluateEntryState(key, entry, now) {
+  if (!entry || typeof entry.expiresAt !== 'number') {
+    return 'invalid';
+  }
+  if (!hasValidBustToken(key, entry)) {
+    return 'invalid';
+  }
+  if (entry.expiresAt > now) {
+    return 'fresh';
+  }
+  const staleUntil =
+    typeof entry.staleUntil === 'number' ? entry.staleUntil : entry.expiresAt;
+  if (staleUntil > now) {
+    return 'stale';
+  }
+  return 'expired';
+}
+
+function formatCacheEntry(entry, now, { source, fromSession, isStale }) {
+  return {
+    data: entry.data,
+    cachedAt: entry.cachedAt ?? now,
+    expiresAt: entry.expiresAt,
+    staleUntil:
+      typeof entry.staleUntil === 'number' ? entry.staleUntil : entry.expiresAt,
+    source,
+    fromSession,
+    isStale,
+  };
+}
+
+function removeFromSessionStorage(key) {
+  const storage = getSessionStorage();
+  if (!storage) return;
+  try {
+    storage.removeItem(STORAGE_PREFIX + key);
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+function clearInFlightEntries(keyOrPrefix) {
+  if (!keyOrPrefix) {
+    inFlightRequests.clear();
+    return;
+  }
+  for (const k of Array.from(inFlightRequests.keys())) {
+    if (k === keyOrPrefix || k.startsWith(keyOrPrefix)) {
+      inFlightRequests.delete(k);
     }
   }
-  return true;
 }
 
 function clearLocalCacheEntries() {
   memoryCache.clear();
+  clearInFlightEntries();
 
   const storage = getSessionStorage();
   if (storage) {
@@ -98,21 +163,39 @@ function clearLocalCacheEntries() {
   }
 }
 
-export function getCacheEntry(key, now = Date.now()) {
+export function isCacheRevalidating(key) {
+  return Boolean(key && inFlightRequests.has(key));
+}
+
+export function getCacheEntry(
+  key,
+  now = Date.now(),
+  { allowStale = false } = {}
+) {
   if (!key) return undefined;
 
   const memEntry = memoryCache.get(key);
   if (memEntry) {
-    if (isEntryFresh(key, memEntry, now)) {
-      return {
-        data: memEntry.data,
-        cachedAt: memEntry.cachedAt ?? now,
-        expiresAt: memEntry.expiresAt,
+    const state = evaluateEntryState(key, memEntry, now);
+    if (state === 'fresh') {
+      return formatCacheEntry(memEntry, now, {
         source: 'memory',
         fromSession: Boolean(memEntry.fromSession),
-      };
+        isStale: false,
+      });
+    }
+    if (state === 'stale') {
+      return allowStale
+        ? formatCacheEntry(memEntry, now, {
+            source: 'memory',
+            fromSession: Boolean(memEntry.fromSession),
+            isStale: true,
+          })
+        : undefined;
     }
     memoryCache.delete(key);
+    removeFromSessionStorage(key);
+    return undefined;
   }
 
   const storage = getSessionStorage();
@@ -123,15 +206,17 @@ export function getCacheEntry(key, now = Date.now()) {
     if (!raw) return undefined;
 
     const parsed = JSON.parse(raw);
-    if (isEntryFresh(key, parsed, now)) {
+    const state = evaluateEntryState(key, parsed, now);
+    if (state === 'fresh' || state === 'stale') {
       memoryCache.set(key, { ...parsed, fromSession: true });
-      return {
-        data: parsed.data,
-        cachedAt: parsed.cachedAt ?? now,
-        expiresAt: parsed.expiresAt,
+      if (state === 'stale' && !allowStale) {
+        return undefined;
+      }
+      return formatCacheEntry(parsed, now, {
         source: 'session',
         fromSession: true,
-      };
+        isStale: state === 'stale',
+      });
     }
 
     storage.removeItem(STORAGE_PREFIX + key);
@@ -142,18 +227,28 @@ export function getCacheEntry(key, now = Date.now()) {
   return undefined;
 }
 
-export function getCache(key, now = Date.now()) {
-  return getCacheEntry(key, now)?.data;
+export function getCache(key, now = Date.now(), options = undefined) {
+  return getCacheEntry(key, now, options)?.data;
 }
 
-export function setCache(key, data, ttlMs = DEFAULT_TTL_MS, now = Date.now()) {
+export function setCache(
+  key,
+  data,
+  ttlMs = DEFAULT_TTL_MS,
+  now = Date.now(),
+  { staleTtlMs = 0 } = {}
+) {
   if (!key) return data;
 
   const bustPrefix = resolveSharedBustPrefix(key);
+  const safeTtlMs = Math.max(0, Number(ttlMs) || 0);
+  const safeStaleMs = Math.max(0, Number(staleTtlMs) || 0);
+  const expiresAt = now + safeTtlMs;
   const entry = {
     data,
     cachedAt: now,
-    expiresAt: now + ttlMs,
+    expiresAt,
+    staleUntil: expiresAt + safeStaleMs,
     bustToken: readBustToken(bustPrefix),
   };
 
@@ -182,6 +277,8 @@ export function invalidateCache(keyOrPrefix) {
   if (bustPrefix) {
     bumpBustToken(bustPrefix);
   }
+
+  clearInFlightEntries(keyOrPrefix);
 
   for (const k of Array.from(memoryCache.keys())) {
     if (k === keyOrPrefix || k.startsWith(keyOrPrefix)) {
@@ -224,22 +321,126 @@ export function clearCache() {
   }
 }
 
+function startCacheFlight(
+  key,
+  fetcher,
+  { ttlMs, staleTtlMs, jitterRatio, isBackground, onRevalidate }
+) {
+  const bustPrefix = resolveSharedBustPrefix(key);
+  const startBustToken = readBustToken(bustPrefix);
+  const flightToken = Symbol(key || 'cache');
+  const listeners = new Set();
+  if (typeof onRevalidate === 'function') {
+    listeners.add(onRevalidate);
+  }
+
+  const promise = (async () => {
+    try {
+      const result = await fetcher();
+      const activeFlight = key ? inFlightRequests.get(key) : null;
+      const isCurrentFlight = !key || activeFlight?.token === flightToken;
+      const bustMatches =
+        !bustPrefix || readBustToken(bustPrefix) === startBustToken;
+
+      if (
+        key &&
+        isCurrentFlight &&
+        bustMatches &&
+        result !== undefined &&
+        result !== null
+      ) {
+        const effectiveTtlMs = applyTtlJitter(ttlMs, jitterRatio);
+        setCache(key, result, effectiveTtlMs, Date.now(), { staleTtlMs });
+        if (isBackground && listeners.size > 0) {
+          for (const listener of listeners) {
+            try {
+              listener(result);
+            } catch {
+              // Ignore background listener errors
+            }
+          }
+        }
+      }
+
+      return result;
+    } finally {
+      if (key && inFlightRequests.get(key)?.token === flightToken) {
+        inFlightRequests.delete(key);
+      }
+    }
+  })();
+
+  if (key) {
+    inFlightRequests.set(key, {
+      promise,
+      token: flightToken,
+      listeners,
+    });
+  }
+
+  return promise;
+}
+
 export async function withCache(
   key,
   fetcher,
-  { ttlMs = DEFAULT_TTL_MS, force = false } = {}
+  {
+    ttlMs = DEFAULT_TTL_MS,
+    staleTtlMs,
+    staleWhileRevalidate = false,
+    jitterRatio = DEFAULT_JITTER_RATIO,
+    force = false,
+    onRevalidate,
+  } = {}
 ) {
+  const resolvedStaleTtlMs =
+    typeof staleTtlMs === 'number'
+      ? Math.max(0, staleTtlMs)
+      : staleWhileRevalidate
+      ? DEFAULT_STALE_TTL_MS
+      : 0;
+
+  if (!key) {
+    return fetcher();
+  }
+
   if (!force) {
-    const cached = getCache(key);
-    if (cached !== undefined) {
-      return cached;
+    const allowStale = resolvedStaleTtlMs > 0;
+    const entry = getCacheEntry(key, Date.now(), { allowStale });
+    if (entry && !entry.isStale) {
+      return entry.data;
+    }
+
+    if (entry && entry.isStale) {
+      const existingFlight = inFlightRequests.get(key);
+      if (existingFlight) {
+        if (typeof onRevalidate === 'function') {
+          existingFlight.listeners.add(onRevalidate);
+        }
+      } else {
+        void startCacheFlight(key, fetcher, {
+          ttlMs,
+          staleTtlMs: resolvedStaleTtlMs,
+          jitterRatio,
+          isBackground: true,
+          onRevalidate,
+        }).catch(() => {});
+      }
+      return entry.data;
+    }
+
+    const existingFlight = inFlightRequests.get(key);
+    if (existingFlight) {
+      return existingFlight.promise;
     }
   }
 
-  const result = await fetcher();
-  if (result !== undefined && result !== null) {
-    setCache(key, result, ttlMs);
-  }
-  return result;
+  return startCacheFlight(key, fetcher, {
+    ttlMs,
+    staleTtlMs: resolvedStaleTtlMs,
+    jitterRatio,
+    isBackground: false,
+    onRevalidate,
+  });
 }
 

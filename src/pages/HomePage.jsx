@@ -63,10 +63,22 @@ export function HomePage() {
   }, [debouncedSearch, setSearchParams]);
 
   const { data, error, isLoading, refetch } = useQuery(
-    async ({ force = false } = {}) => {
+    async ({ force = false, onBackgroundUpdate } = {}) => {
       const [subdistricts, allVillages] = await Promise.all([
-        getSubdistricts({ force }),
-        getVillageDirectory({ force }),
+        getSubdistricts({
+          force,
+          onRevalidate: (freshSubdistricts) =>
+            onBackgroundUpdate?.((prev) =>
+              prev ? { ...prev, subdistricts: freshSubdistricts } : prev
+            ),
+        }),
+        getVillageDirectory({
+          force,
+          onRevalidate: (freshVillages) =>
+            onBackgroundUpdate?.((prev) =>
+              prev ? { ...prev, allVillages: freshVillages } : prev
+            ),
+        }),
       ]);
       return { subdistricts, allVillages };
     },
@@ -74,12 +86,12 @@ export function HomePage() {
   );
 
   const handleFreshnessSync = useCallback(() => {
-    void refetch({ force: true });
+    void refetch({ force: true, background: true });
   }, [refetch]);
 
   const handleStorageSync = useCallback(() => {
     setRecentRaw(getRecentVillages());
-    void refetch({ force: true });
+    void refetch({ force: true, background: true });
   }, [refetch]);
 
   usePublicFreshness({

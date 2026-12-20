@@ -14,14 +14,24 @@ export function useQuery(queryFn, deps = [], options = {}) {
 
   const requestIdRef = useRef(0);
 
+  const setData = useCallback((updater) => {
+    setState((prev) => ({
+      ...prev,
+      data: typeof updater === 'function' ? updater(prev.data) : updater,
+    }));
+  }, []);
+
   const execute = useCallback(
     async (execOptions = { force: false }) => {
+      const isBackground = Boolean(execOptions?.background);
       const currentRequestId = ++requestIdRef.current;
-      setState((prev) => ({
-        ...prev,
-        error: null,
-        isLoading: true,
-      }));
+      if (!isBackground) {
+        setState((prev) => ({
+          ...prev,
+          error: null,
+          isLoading: true,
+        }));
+      }
 
       try {
         const result = await queryFnRef.current(execOptions);
@@ -37,7 +47,10 @@ export function useQuery(queryFn, deps = [], options = {}) {
         if (requestIdRef.current === currentRequestId) {
           setState((prev) => ({
             ...prev,
-            error: err,
+            error:
+              isBackground && prev.data !== null && prev.data !== undefined
+                ? prev.error
+                : err,
             isLoading: false,
           }));
         }
@@ -54,6 +67,14 @@ export function useQuery(queryFn, deps = [], options = {}) {
 
     let cancelled = false;
     const currentRequestId = ++requestIdRef.current;
+    const onBackgroundUpdate = (updater) => {
+      if (cancelled || requestIdRef.current !== currentRequestId) return;
+      setState((prev) => ({
+        ...prev,
+        data: typeof updater === 'function' ? updater(prev.data) : updater,
+        error: null,
+      }));
+    };
 
     Promise.resolve().then(async () => {
       if (cancelled || requestIdRef.current !== currentRequestId) return;
@@ -64,7 +85,10 @@ export function useQuery(queryFn, deps = [], options = {}) {
       }));
 
       try {
-        const result = await queryFnRef.current({ force: false });
+        const result = await queryFnRef.current({
+          force: false,
+          onBackgroundUpdate,
+        });
         if (!cancelled && requestIdRef.current === currentRequestId) {
           setState({
             data: result,
@@ -93,13 +117,6 @@ export function useQuery(queryFn, deps = [], options = {}) {
     (refetchOptions = { force: true }) => execute(refetchOptions),
     [execute]
   );
-
-  const setData = useCallback((updater) => {
-    setState((prev) => ({
-      ...prev,
-      data: typeof updater === 'function' ? updater(prev.data) : updater,
-    }));
-  }, []);
 
   return {
     data: state.data,

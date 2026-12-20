@@ -6,11 +6,13 @@ import {
   resolveProductImageSources,
 } from './image';
 import {
+  applyTtlJitter,
   getCache,
   getCacheEntry,
   setCache,
   clearCache,
   invalidateCache,
+  isCacheRevalidating,
   withCache,
   CACHE_BUST_PREFIX,
 } from './cache';
@@ -2558,6 +2560,202 @@ describe('Per-KDKMP Product Purchase Limits (Demo & Live RPC)', () => {
       ]);
       expect(live).toEqual(liveRow);
     } finally {
+      vi.doUnmock('./supabase');
+      vi.resetModules();
+    }
+  });
+
+  it('prevents cache stampede via singleflight coalescing, SWR background refresh, TTL jitter, and invalidation epoch guard', async () => {
+    clearCache();
+
+    // 1. applyTtlJitter produces bounded jitter around base TTL
+    expect(applyTtlJitter(100_000, 0.15, () => 0)).toBe(85_000);
+    expect(applyTtlJitter(100_000, 0.15, () => 0.5)).toBe(100_000);
+    expect(applyTtlJitter(100_000, 0.15, () => 1)).toBe(115_000);
+
+    // 2. Concurrent cold cache misses share 1 in-flight fetcher (singleflight)
+    let resolveFlight;
+    let fetchCalls = 0;
+    const sharedFetcher = () => {
+      fetchCalls += 1;
+      return new Promise((resolve) => {
+        resolveFlight = resolve;
+      });
+    };
+
+    const p1 = withCache('catalog:sidayu:golokan', sharedFetcher, {
+      staleWhileRevalidate: true,
+    });
+    const p2 = withCache('catalog:sidayu:golokan', sharedFetcher, {
+      staleWhileRevalidate: true,
+    });
+    expect(fetchCalls).toBe(1);
+    expect(isCacheRevalidating('catalog:sidayu:golokan')).toBe(true);
+
+    resolveFlight({ village: { slug: 'golokan' }, products: [{ id: 'p1' }] });
+    const [r1, r2] = await Promise.all([p1, p2]);
+    expect(r1).toEqual(r2);
+    expect(isCacheRevalidating('catalog:sidayu:golokan')).toBe(false);
+
+    // 3. In-flight invalidation discards stale pre-invalidation response from cache
+    let resolvePreInv;
+    const preInvPromise = withCache(
+      'catalog:sidayu:sukorejo',
+      () =>
+        new Promise((resolve) => {
+          resolvePreInv = resolve;
+        }),
+      { force: true }
+    );
+    invalidateCache('catalog:');
+    expect(isCacheRevalidating('catalog:sidayu:sukorejo')).toBe(false);
+    resolvePreInv({ stale: true });
+    await preInvPromise;
+    expect(getCache('catalog:sidayu:sukorejo')).toBeUndefined();
+
+    // 4. Stale-While-Revalidate serves stale entry immediately while coalescing 1 background refresh
+    const now = Date.now();
+    setCache('swr:village', { version: 1 }, 100, now - 500, {
+      staleTtlMs: 60_000,
+    });
+    expect(getCache('swr:village', now)).toBeUndefined();
+    expect(getCache('swr:village', now, { allowStale: true })).toEqual({
+      version: 1,
+    });
+
+    let resolveBg;
+    let bgCalls = 0;
+    const bgFetcher = () => {
+      bgCalls += 1;
+      return new Promise((resolve) => {
+        resolveBg = resolve;
+      });
+    };
+    const revalidatedA = [];
+    const revalidatedB = [];
+
+    const s1 = await withCache('swr:village', bgFetcher, {
+      staleWhileRevalidate: true,
+      staleTtlMs: 60_000,
+      onRevalidate: (val) => revalidatedA.push(val),
+    });
+    const s2 = await withCache('swr:village', bgFetcher, {
+      staleWhileRevalidate: true,
+      staleTtlMs: 60_000,
+      onRevalidate: (val) => revalidatedB.push(val),
+    });
+
+    expect(s1).toEqual({ version: 1 });
+    expect(s2).toEqual({ version: 1 });
+    expect(bgCalls).toBe(1);
+    expect(isCacheRevalidating('swr:village')).toBe(true);
+
+    resolveBg({ version: 2 });
+    await new Promise((resolve) => setTimeout(resolve, 10));
+
+    expect(isCacheRevalidating('swr:village')).toBe(false);
+    expect(revalidatedA).toEqual([{ version: 2 }]);
+    expect(revalidatedB).toEqual([{ version: 2 }]);
+    expect(getCache('swr:village')).toEqual({ version: 2 });
+  });
+
+  it('uses GET RPC for catalog/live-status, coalesces concurrent live-status calls, and falls back when 0027 RPC is absent', async () => {
+    vi.resetModules();
+    clearCache();
+
+    let resolveLiveStatus;
+    let liveStatusCalls = 0;
+    let viewFallbackCalls = 0;
+    const rpcCalls = [];
+
+    const mockRpc = vi.fn((fnName, args, opts) => {
+      rpcCalls.push({ fnName, args, opts });
+      if (fnName === 'get_village_catalog') {
+        return Promise.resolve({
+          data: {
+            subdistrict: { id: 'sub-1', slug: 'sidayu', name: 'Sidayu' },
+            village: { id: GOLOKAN_VILLAGE_ID, slug: 'golokan', is_active: true },
+            categories: [],
+            products: [],
+          },
+          error: null,
+        });
+      }
+      if (fnName === 'get_village_live_status') {
+        liveStatusCalls += 1;
+        if (args?.p_desa === 'fallback') {
+          return Promise.resolve({
+            data: null,
+            error: {
+              code: 'PGRST202',
+              message: 'Could not find the function public.get_village_live_status',
+            },
+          });
+        }
+        return new Promise((resolve) => {
+          resolveLiveStatus = resolve;
+        });
+      }
+      return Promise.resolve({ data: null, error: null });
+    });
+
+    vi.doMock('./supabase', () => ({
+      isDemoMode: () => false,
+      isSupabaseConfigured: () => true,
+      supabase: {
+        rpc: mockRpc,
+        from: (table) => {
+          expect(table).toBe('v_village_directory');
+          viewFallbackCalls += 1;
+          const chain = {
+            select: () => chain,
+            eq: () => chain,
+            maybeSingle: async () => ({
+              data: { id: 'v-fallback', slug: 'fallback', is_active: true },
+              error: null,
+            }),
+          };
+          return chain;
+        },
+      },
+    }));
+
+    try {
+      const freshPublicApi = await import('./publicApi');
+
+      // 1. get_village_catalog calls RPC with { get: true }
+      const catalog = await freshPublicApi.getVillageCatalog('sidayu', 'golokan', {
+        force: true,
+      });
+      expect(catalog.village.slug).toBe('golokan');
+      expect(rpcCalls[0]).toEqual({
+        fnName: 'get_village_catalog',
+        args: { p_kecamatan: 'sidayu', p_desa: 'golokan' },
+        opts: { get: true },
+      });
+
+      // 2. Concurrent getVillageLiveStatus calls coalesce into 1 GET RPC call
+      const l1 = freshPublicApi.getVillageLiveStatus('sidayu', 'golokan');
+      const l2 = freshPublicApi.getVillageLiveStatus('sidayu', 'golokan');
+      expect(liveStatusCalls).toBe(1);
+      resolveLiveStatus({
+        data: { id: GOLOKAN_VILLAGE_ID, slug: 'golokan', is_temp_closed: false },
+        error: null,
+      });
+      const [res1, res2] = await Promise.all([l1, l2]);
+      expect(res1).toEqual(res2);
+
+      // 3. Missing 0027 RPC falls back cleanly to v_village_directory and remembers capability
+      const fb1 = await freshPublicApi.getVillageLiveStatus('sidayu', 'fallback');
+      const fb2 = await freshPublicApi.getVillageLiveStatus('sidayu', 'fallback');
+      expect(fb1.slug).toBe('fallback');
+      expect(fb2.slug).toBe('fallback');
+      expect(viewFallbackCalls).toBe(2);
+      expect(
+        rpcCalls.filter((c) => c.fnName === 'get_village_live_status')
+      ).toHaveLength(2);
+    } finally {
+      clearCache();
       vi.doUnmock('./supabase');
       vi.resetModules();
     }

@@ -188,8 +188,15 @@ export function VillageCatalogPage({
   }, [debouncedSearch, setSearchParams]);
 
   const { data, error, isLoading, refetch, setData } = useQuery(
-    async ({ force = false } = {}) =>
-      getVillageCatalog(kecSlug, desaSlug, { force }),
+    async ({ force = false, onBackgroundUpdate } = {}) =>
+      getVillageCatalog(kecSlug, desaSlug, {
+        force,
+        onRevalidate: (freshCatalog) => {
+          if (freshCatalog) {
+            onBackgroundUpdate?.(freshCatalog);
+          }
+        },
+      }),
     [kecSlug, desaSlug],
     { enabled: !isReserved }
   );
@@ -235,7 +242,7 @@ export function VillageCatalogPage({
 
       if (!liveVillage || liveVillage.is_active === false) {
         invalidateVillageCatalogCache();
-        await refetch({ force: true });
+        await refetch({ force: true, background: true });
         return;
       }
 
@@ -261,7 +268,7 @@ export function VillageCatalogPage({
       }
 
       if (countChanged) {
-        await refetch({ force: true });
+        await refetch({ force: true, background: true });
       }
     } catch {
       // Abaikan gangguan jaringan saat sinkronisasi status latar belakang
@@ -269,7 +276,7 @@ export function VillageCatalogPage({
   }, [isReserved, kecSlug, desaSlug, refetch, setData]);
 
   const handleCrossTabCatalogUpdate = useCallback(() => {
-    void refetch({ force: true });
+    void refetch({ force: true, background: true });
   }, [refetch]);
 
   usePublicFreshness({
