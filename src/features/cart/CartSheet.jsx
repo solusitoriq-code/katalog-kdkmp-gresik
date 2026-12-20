@@ -1,4 +1,5 @@
 import { Sheet } from '../../components/ui';
+import { getStoreClosedNoticeInfo } from '../../lib/storeHours';
 import { useOptionalCart } from './CartContext';
 import { CartContent, CartSummaryFooter } from './CartContent';
 import { calculateCartTotals } from './cartUtils';
@@ -7,6 +8,7 @@ export function CartSheet({
   open,
   onClose,
   village,
+  now,
   items: propItems,
   onCheckout,
   ...rest
@@ -14,9 +16,10 @@ export function CartSheet({
   const cart = useOptionalCart();
   const items = propItems ?? cart?.items ?? [];
   const { totalItems, totalPrice } = calculateCartTotals(items);
+  const closedInfo = getStoreClosedNoticeInfo(village, now);
 
   const handleCheckout = () => {
-    if (items.length === 0) return;
+    if (items.length === 0 || closedInfo.isClosed) return;
     onCheckout?.({
       village,
       items,
@@ -34,7 +37,8 @@ export function CartSheet({
         items.length > 0 ? (
           <CartSummaryFooter
             totalPrice={totalPrice}
-            disabled={items.length === 0}
+            disabled={items.length === 0 || closedInfo.isClosed}
+            closedMessage={closedInfo.message}
             onCheckout={handleCheckout}
           />
         ) : null
@@ -42,6 +46,7 @@ export function CartSheet({
     >
       <CartContent
         village={village}
+        now={now}
         items={items}
         onCheckout={onCheckout}
         showFooter={false}
@@ -52,4 +57,3 @@ export function CartSheet({
 }
 
 export default CartSheet;
-

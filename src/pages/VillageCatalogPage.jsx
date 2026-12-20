@@ -20,20 +20,31 @@ import {
   CartRevalidationBanner,
   useOptionalCart,
 } from '../features/cart';
-import { getVillageCatalog } from '../lib/publicApi';
+import {
+  getVillageCatalog,
+  getVillageLiveStatus,
+  hasVillageLiveChanges,
+  invalidateVillageCatalogCache,
+  mergeVillageLivePatch,
+  patchCachedVillage,
+} from '../lib/publicApi';
 import { useQuery } from '../lib/hooks/useQuery';
 import { useDebouncedValue } from '../lib/hooks/useDebouncedValue';
+import { useLiveClock } from '../lib/hooks/useLiveClock';
+import { usePublicFreshness } from '../lib/hooks/usePublicFreshness';
 import {
   SORT_OPTIONS,
   matchesProduct,
   sortProducts,
 } from '../lib/search';
 import { saveLastVisitedVillage } from '../lib/recentVillages';
+import { getStoreClosedNoticeInfo } from '../lib/storeHours';
 import { NotFoundPage } from './NotFoundPage';
 
 const DEFAULT_DOCUMENT_TITLE = 'Katalog KDKMP Gresik';
 const INITIAL_VISIBLE_PRODUCTS = 24;
 const LOAD_MORE_STEP = 24;
+const CATALOG_BUST_PREFIXES = ['catalog:', 'directory:'];
 
 const loadCheckoutSheet = () => import('../features/checkout/CheckoutSheet');
 const CheckoutSheet = lazy(loadCheckoutSheet);
@@ -113,6 +124,9 @@ export function VillageCatalogPage({
   onCheckout,
   cartPanel,
 }) {
+  const liveNow = useLiveClock({ enabled: !now });
+  const effectiveNow = now ?? liveNow;
+
   const { kecamatan, desa } = useParams();
   const kecSlug = String(kecamatan ?? '').trim().toLowerCase();
   const desaSlug = String(desa ?? '').trim().toLowerCase();
@@ -147,16 +161,6 @@ export function VillageCatalogPage({
     void loadCheckoutSheet();
   }, []);
 
-  const handleOpenCheckout = useCallback(
-    (payload) => {
-      setWaBlockedUrl('');
-      setCartSheetOpen(false);
-      setCheckoutSheetOpen(true);
-      onCheckout?.(payload);
-    },
-    [onCheckout]
-  );
-
   useEffect(() => {
     if (urlQ !== lastSyncedQRef.current) {
       lastSyncedQRef.current = urlQ;
@@ -183,7 +187,7 @@ export function VillageCatalogPage({
     );
   }, [debouncedSearch, setSearchParams]);
 
-  const { data, error, isLoading, refetch } = useQuery(
+  const { data, error, isLoading, refetch, setData } = useQuery(
     async ({ force = false } = {}) =>
       getVillageCatalog(kecSlug, desaSlug, { force }),
     [kecSlug, desaSlug],
@@ -210,6 +214,86 @@ export function VillageCatalogPage({
   const products = useMemo(
     () => (isRouteDataMatched ? data?.products ?? [] : []),
     [data, isRouteDataMatched]
+  );
+
+  const villageRef = useRef(village);
+  const productsCountRef = useRef(products.length);
+  const routeKeyRef = useRef(`${kecSlug}:${desaSlug}`);
+
+  useEffect(() => {
+    villageRef.current = village;
+    productsCountRef.current = products.length;
+    routeKeyRef.current = `${kecSlug}:${desaSlug}`;
+  }, [village, products.length, kecSlug, desaSlug]);
+
+  const syncLiveVillageStatus = useCallback(async () => {
+    if (isReserved || !kecSlug || !desaSlug) return;
+    const targetRouteKey = `${kecSlug}:${desaSlug}`;
+    try {
+      const liveVillage = await getVillageLiveStatus(kecSlug, desaSlug);
+      if (routeKeyRef.current !== targetRouteKey) return;
+
+      if (!liveVillage || liveVillage.is_active === false) {
+        invalidateVillageCatalogCache();
+        await refetch({ force: true });
+        return;
+      }
+
+      const currentVillage = villageRef.current;
+      const currentProductsCount = productsCountRef.current;
+      const countChanged =
+        liveVillage.product_count !== undefined &&
+        liveVillage.product_count !== null &&
+        Number(liveVillage.product_count) !== currentProductsCount;
+
+      if (hasVillageLiveChanges(currentVillage, liveVillage)) {
+        patchCachedVillage(kecSlug, desaSlug, liveVillage);
+        setData((prev) => {
+          if (!prev?.village) return prev;
+          if (String(prev.village.slug ?? '').trim().toLowerCase() !== desaSlug) {
+            return prev;
+          }
+          return {
+            ...prev,
+            village: mergeVillageLivePatch(prev.village, liveVillage),
+          };
+        });
+      }
+
+      if (countChanged) {
+        await refetch({ force: true });
+      }
+    } catch {
+      // Abaikan gangguan jaringan saat sinkronisasi status latar belakang
+    }
+  }, [isReserved, kecSlug, desaSlug, refetch, setData]);
+
+  const handleCrossTabCatalogUpdate = useCallback(() => {
+    void refetch({ force: true });
+  }, [refetch]);
+
+  usePublicFreshness({
+    enabled: !isReserved,
+    hasData: isRouteDataMatched,
+    cacheKey: kecSlug && desaSlug ? `catalog:${kecSlug}:${desaSlug}` : '',
+    bustPrefixes: CATALOG_BUST_PREFIXES,
+    mountStaleMs: 15_000,
+    focusThrottleMs: 15_000,
+    onSync: syncLiveVillageStatus,
+    onStorageUpdate: handleCrossTabCatalogUpdate,
+  });
+
+  const handleOpenCheckout = useCallback(
+    (payload) => {
+      if (getStoreClosedNoticeInfo(village, effectiveNow).isClosed) {
+        return;
+      }
+      setWaBlockedUrl('');
+      setCartSheetOpen(false);
+      setCheckoutSheetOpen(true);
+      onCheckout?.(payload);
+    },
+    [onCheckout, village, effectiveNow]
   );
 
   useEffect(() => {
@@ -446,7 +530,7 @@ export function VillageCatalogPage({
           </span>
         </nav>
 
-        <StoreHeader village={village} now={now} />
+        <StoreHeader village={village} now={effectiveNow} />
 
         <CatalogRevalidationNotice />
 
@@ -573,6 +657,7 @@ export function VillageCatalogPage({
           open={cartSheetOpen}
           onClose={() => setCartSheetOpen(false)}
           village={village}
+          now={effectiveNow}
           onCheckout={handleOpenCheckout}
         />
 
@@ -584,7 +669,7 @@ export function VillageCatalogPage({
               onWaBlocked={(result) => setWaBlockedUrl(result?.url || '')}
               village={village}
               products={products}
-              now={now}
+              now={effectiveNow}
             />
           </Suspense>
         )}

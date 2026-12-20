@@ -36,6 +36,10 @@ import {
 import { useAuth } from './AuthContext';
 import { BarcodeScannerModal } from './BarcodeScannerModal';
 import { normalizeDeliveryOption } from '../features/checkout/checkoutUtils';
+import {
+  isDeliveryEnabled,
+  normalizePaymentMethods,
+} from '../lib/villageOptions';
 import { computeOrderItemsCount } from './adminOrderUtils';
 import {
   getProductPackOption,
@@ -115,13 +119,43 @@ export function AdminOrderFormPage({
   );
 
   // Form states
+  const activeVillage = auth?.activeVillage || null;
+  const villageDeliveryEnabled = isDeliveryEnabled(activeVillage);
+  const activePaymentMethods = activeVillage?.payment_methods;
+  const initialOrderPaymentMethod = effectiveInitialOrder?.payment_method;
+  const villagePaymentOptions = useMemo(() => {
+    const base = Array.isArray(activePaymentMethods)
+      ? normalizePaymentMethods(activePaymentMethods)
+      : ['Cash', 'COD', 'Tunai', 'Transfer-QRIS'];
+    const extras = ['COD', 'Tunai', 'Transfer-QRIS', initialOrderPaymentMethod];
+    const seen = new Set(base.map((m) => m.toLowerCase()));
+    const combined = [...base];
+    for (const extra of extras) {
+      const clean = String(extra ?? '').trim();
+      if (!clean) continue;
+      if (!seen.has(clean.toLowerCase())) {
+        seen.add(clean.toLowerCase());
+        combined.push(clean);
+      }
+    }
+    return combined;
+  }, [activePaymentMethods, initialOrderPaymentMethod]);
+
   const [customerName, setCustomerName] = useState(() => effectiveInitialOrder?.customer_name || '');
   const [customerPhone, setCustomerPhone] = useState(() => effectiveInitialOrder?.customer_phone || '');
   const [deliveryMethod, setDeliveryMethod] = useState(() =>
-    normalizeDeliveryOption(effectiveInitialOrder?.delivery_method || 'Diantar')
+    effectiveInitialOrder?.delivery_method
+      ? normalizeDeliveryOption(effectiveInitialOrder.delivery_method)
+      : (villageDeliveryEnabled ? 'Diantar' : 'Ambil di Koperasi')
   );
   const [customerAddress, setCustomerAddress] = useState(() => effectiveInitialOrder?.customer_address || '');
-  const [paymentMethod, setPaymentMethod] = useState(() => effectiveInitialOrder?.payment_method || 'COD');
+  const [paymentMethod, setPaymentMethod] = useState(
+    () =>
+      effectiveInitialOrder?.payment_method ||
+      (Array.isArray(activeVillage?.payment_methods)
+        ? normalizePaymentMethods(activeVillage.payment_methods)[0]
+        : 'COD')
+  );
   const [status, setStatus] = useState(() => effectiveInitialOrder?.status || 'pending');
   const [note, setNote] = useState(() => effectiveInitialOrder?.note || '');
   const [customerNik, setCustomerNik] = useState(() => effectiveInitialOrder?.customer_nik || '');
@@ -1459,7 +1493,9 @@ export function AdminOrderFormPage({
                     onChange={(e) => setDeliveryMethod(e.target.value)}
                     className="min-h-11 w-full text-xs md:text-sm"
                   >
-                    <option value="Diantar">Diantar</option>
+                    {(villageDeliveryEnabled || deliveryMethod === 'Diantar') && (
+                      <option value="Diantar">Diantar</option>
+                    )}
                     <option value="Ambil di Koperasi">Ambil di Koperasi</option>
                   </Select>
                 </div>
@@ -1473,9 +1509,15 @@ export function AdminOrderFormPage({
                     onChange={(e) => setPaymentMethod(e.target.value)}
                     className="min-h-11 w-full text-xs md:text-sm"
                   >
-                    <option value="COD">COD (Bayar di Tempat)</option>
-                    <option value="Tunai">Tunai</option>
-                    <option value="Transfer-QRIS">Transfer / QRIS</option>
+                    {villagePaymentOptions.map((opt) => (
+                      <option key={opt} value={opt}>
+                        {opt === 'COD'
+                          ? 'COD (Bayar di Tempat)'
+                          : opt === 'Transfer-QRIS'
+                            ? 'Transfer / QRIS'
+                            : opt}
+                      </option>
+                    ))}
                   </Select>
                 </div>
               </div>

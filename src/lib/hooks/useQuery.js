@@ -94,11 +94,19 @@ export function useQuery(queryFn, deps = [], options = {}) {
     [execute]
   );
 
+  const setData = useCallback((updater) => {
+    setState((prev) => ({
+      ...prev,
+      data: typeof updater === 'function' ? updater(prev.data) : updater,
+    }));
+  }, []);
+
   return {
     data: state.data,
     error: state.error,
     isLoading: state.isLoading,
     refetch,
+    setData,
   };
 }
 

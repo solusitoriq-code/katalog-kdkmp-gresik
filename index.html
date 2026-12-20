@@ -6,7 +6,20 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="description" content="Katalog online Koperasi Desa/Kelurahan Merah Putih (KDKMP) Kabupaten Gresik." />
     <meta name="theme-color" content="#d7262f" />
-    <link rel="manifest" href="/manifest.json" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+    <meta name="apple-mobile-web-app-title" content="Katalog KDKMP" />
+    <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
+    <link id="app-manifest" rel="manifest" href="/manifest.json" />
+    <script>
+      if (/^\/admin(?:\/|$)/.test(window.location.pathname)) {
+        var manifestLink = document.getElementById('app-manifest');
+        if (manifestLink) manifestLink.setAttribute('href', '/admin-manifest.json');
+        var appleTitle = document.querySelector('meta[name="apple-mobile-web-app-title"]');
+        if (appleTitle) appleTitle.setAttribute('content', 'Admin KDKMP');
+      }
+    </script>
     <meta property="og:site_name" content="Katalog KDKMP Gresik" />
     <meta property="og:locale" content="id_ID" />
     <meta property="og:title" content="Katalog KDKMP Gresik" />

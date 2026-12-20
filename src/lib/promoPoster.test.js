@@ -2109,4 +2109,30 @@ describe('promoPoster engine & helpers', () => {
     expect(reorderedPages[0][0].id).toBe('k-15');
     expect(reorderedPages[0][1].id).toBe('k-1');
   });
+
+  it('uses per-day operating_hours summary in poster footer when days differ', () => {
+    const canvas = createMockCanvas();
+    drawPromoPosterToCanvas(canvas, {
+      village: {
+        ...SAMPLE_VILLAGE,
+        operating_hours: {
+          mon: { is_open: true, open: '08:00', close: '17:00' },
+          tue: { is_open: true, open: '08:00', close: '17:00' },
+          wed: { is_open: true, open: '08:00', close: '17:00' },
+          thu: { is_open: true, open: '08:00', close: '17:00' },
+          fri: { is_open: true, open: '08:00', close: '17:00' },
+          sat: { is_open: true, open: '08:00', close: '17:00' },
+          sun: { is_open: false, open: '08:00', close: '17:00' },
+        },
+      },
+      products: [SAMPLE_PRODUCTS[0]],
+      formatId: 'feed',
+      styleId: 'red-spotlight',
+    });
+    expect(
+      canvas.ctx.fillText.mock.calls.some(
+        (call) => call[0] === 'Jam Buka: Sen–Sab 08.00–17.00 WIB'
+      )
+    ).toBe(true);
+  });
 });

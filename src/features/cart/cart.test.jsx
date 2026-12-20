@@ -408,4 +408,87 @@ describe('Cart utilities & CartContext (S06)', () => {
     expect(panelHtml).toContain('24');
     expect(panelHtml).toContain('/ botol');
   });
+
+  it('disables Checkout button and renders closed notice in CartPanel & CartSheet when store is closed', () => {
+    const items = [
+      {
+        productId: 'p1',
+        name: 'Beras 5kg',
+        unit: 'karung',
+        price: 72000,
+        qty: 1,
+      },
+    ];
+
+    const openVillage = {
+      id: 'v-golokan',
+      business_name: 'KDKMP Desa Golokan',
+      opening_hour: '07:00',
+      closing_hour: '20:00',
+      is_temp_closed: false,
+      free_delivery_min: 0,
+    };
+
+    const openPanelHtml = renderToStaticMarkup(
+      <CartPanel
+        village={openVillage}
+        items={items}
+        now="2026-12-21T10:00:00+07:00"
+      />
+    );
+    expect(openPanelHtml).toContain('>Checkout</button>');
+    expect(openPanelHtml).not.toContain('Koperasi tutup');
+    expect(openPanelHtml).not.toContain('Koperasi sedang tutup');
+
+    const closedByHoursHtml = renderToStaticMarkup(
+      <CartPanel
+        village={{
+          ...openVillage,
+          operating_hours: {
+            mon: { is_open: true, open: '08:00', close: '17:00' },
+            tue: { is_open: true, open: '08:00', close: '17:00' },
+            wed: { is_open: true, open: '08:00', close: '17:00' },
+            thu: { is_open: true, open: '08:00', close: '17:00' },
+            fri: { is_open: true, open: '08:00', close: '17:00' },
+            sat: { is_open: true, open: '08:00', close: '17:00' },
+            sun: { is_open: false, open: '08:00', close: '17:00' },
+          },
+        }}
+        items={items}
+        now="2026-12-20T10:00:00+07:00"
+      />
+    );
+    expect(closedByHoursHtml).toContain('Koperasi tutup. Buka kembali Senin 08.00 WIB.');
+    expect(closedByHoursHtml).toContain('disabled=""');
+
+    const closedBySwitchSheetHtml = renderToStaticMarkup(
+      <CartSheet
+        open
+        onClose={() => {}}
+        village={{
+          ...openVillage,
+          is_temp_closed: true,
+          temp_close_note: 'Sedang rapat',
+        }}
+        items={items}
+        now="2026-12-21T10:00:00+07:00"
+      />
+    );
+    expect(closedBySwitchSheetHtml).toContain('Tutup: Sedang rapat');
+    expect(closedBySwitchSheetHtml).toContain('disabled=""');
+
+    const noDeliveryPanelHtml = renderToStaticMarkup(
+      <CartPanel
+        village={{
+          ...openVillage,
+          delivery_enabled: false,
+          free_delivery_min: 50000,
+        }}
+        items={items}
+        now="2026-12-21T10:00:00+07:00"
+      />
+    );
+    expect(noDeliveryPanelHtml).not.toContain('untuk gratis ongkir');
+    expect(noDeliveryPanelHtml).not.toContain('Gratis ongkir terpenuhi');
+  });
 });

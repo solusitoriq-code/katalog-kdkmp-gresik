@@ -151,5 +151,28 @@ describe('whatsapp.js', () => {
     expect(msg).toContain('2. Cleo 220ml (1 ctn @24 botol)');
     expect(msg).toContain('Rp 70.000');
   });
+
+  it('forces Ambil di Koperasi and preserves custom payment label when delivery_enabled is false', () => {
+    const msg = buildOrderMessage({
+      village: {
+        business_name: 'KDKMP Desa Golokan',
+        delivery_enabled: false,
+        delivery_fee: 5000,
+      },
+      items: [{ name: 'Beras 5kg', unit: 'karung', qty: 1, price: 72000 }],
+      buyer: {
+        name: 'Ibu Ani',
+        address: 'RT 01 RW 02 tidak boleh tampil',
+        deliveryMethod: 'Diantar',
+        paymentMethod: 'QRIS',
+      },
+      now: '2026-12-20T10:00:00+07:00',
+    });
+
+    expect(msg).toContain('- Pengiriman : Ambil di Koperasi');
+    expect(msg).toContain('- Pembayaran : QRIS');
+    expect(msg).not.toContain('- Alamat');
+    expect(msg).not.toContain('Ongkir');
+  });
 });
 

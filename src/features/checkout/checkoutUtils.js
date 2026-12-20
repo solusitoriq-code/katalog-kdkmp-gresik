@@ -1,5 +1,9 @@
 import { computeDeliveryFee } from '../../lib/inventory';
 import { isValidKk, isValidNik, sanitizeDigitId } from '../../lib/purchaseLimit';
+import {
+  DEFAULT_PAYMENT_METHODS,
+  isDeliveryEnabled,
+} from '../../lib/villageOptions';
 import { calculateCartTotals } from '../cart/cartUtils';
 
 export const BUYER_STORAGE_KEY = 'kdkmp:buyer';
@@ -10,8 +14,7 @@ export const DELIVERY_OPTIONS = [
 ];
 
 export const PAYMENT_OPTIONS = [
-  { value: 'COD', label: 'COD' },
-  { value: 'Transfer-QRIS', label: 'Transfer-QRIS' },
+  { value: 'Cash', label: 'Cash' },
 ];
 
 function getStorage(customStorage) {
@@ -42,27 +45,26 @@ export function normalizeDeliveryOption(rawValue) {
   return 'Diantar';
 }
 
-export function normalizePaymentOption(rawValue) {
-  const lower = String(rawValue ?? '')
-    .trim()
-    .toLowerCase();
-
-  if (
-    lower === 'transfer' ||
-    lower === 'qris' ||
-    lower === 'transfer-qris' ||
-    lower === 'transfer / qris'
-  ) {
-    return 'Transfer-QRIS';
+export function normalizePaymentOption(rawValue, allowedMethods = null) {
+  const trimmed = String(rawValue ?? '').trim();
+  if (Array.isArray(allowedMethods) && allowedMethods.length > 0) {
+    if (trimmed) {
+      const matched = allowedMethods.find(
+        (m) => String(m).trim().toLowerCase() === trimmed.toLowerCase()
+      );
+      if (matched) return String(matched).trim();
+    }
+    return String(allowedMethods[0]).trim() || DEFAULT_PAYMENT_METHODS[0];
   }
-  return 'COD';
+
+  return trimmed || DEFAULT_PAYMENT_METHODS[0];
 }
 
 export const DEFAULT_BUYER_PREFS = Object.freeze({
   name: '',
   address: '',
   deliveryMethod: 'Diantar',
-  paymentMethod: 'COD',
+  paymentMethod: DEFAULT_PAYMENT_METHODS[0],
 });
 
 export function sanitizeBuyerPrefs(buyer = {}) {
@@ -110,13 +112,13 @@ export function writeBuyerToStorage(buyer, customStorage) {
 
 export function validateCheckoutForm(
   buyer = {},
-  { requireNik = false, requireKk = false } = {}
+  { requireNik = false, requireKk = false, deliveryEnabled = true } = {}
 ) {
   const errors = {};
   const trimmedName = String(buyer?.name ?? '').trim();
-  const deliveryMethod = normalizeDeliveryOption(
-    buyer?.deliveryMethod ?? buyer?.delivery
-  );
+  const deliveryMethod = deliveryEnabled
+    ? normalizeDeliveryOption(buyer?.deliveryMethod ?? buyer?.delivery)
+    : 'Ambil di Koperasi';
   const trimmedAddress = String(buyer?.address ?? '').trim();
   const cleanNik = sanitizeDigitId(buyer?.nik, 16);
   const cleanKk = sanitizeDigitId(buyer?.kkNumber ?? buyer?.kk, 16);
@@ -156,7 +158,10 @@ export function computeOrderPricing({
       ? Math.max(0, Math.round(Number(itemsTotal) || 0))
       : calculateCartTotals(items).totalPrice;
 
-  const normalizedMethod = normalizeDeliveryOption(deliveryMethod);
+  const deliveryEnabled = village ? isDeliveryEnabled(village) : true;
+  const normalizedMethod = deliveryEnabled
+    ? normalizeDeliveryOption(deliveryMethod)
+    : 'Ambil di Koperasi';
   const fee = computeDeliveryFee({
     itemsTotal: resolvedItemsTotal,
     deliveryMethod: normalizedMethod,

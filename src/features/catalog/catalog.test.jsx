@@ -3,6 +3,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { MemoryRouter, Routes, Route } from 'react-router';
 import {
   StoreHeader,
+  OperatingHoursSheet,
   ProductCard,
   ProductDetailSheet,
   CatalogToolbar,
@@ -78,6 +79,55 @@ describe('Catalog components (S05)', () => {
     );
     expect(htmlMiddayClosed).toContain('Tutup · Buka 16.00');
     expect(htmlMiddayClosed).toContain('bg-mute-50');
+    expect(htmlOpen).toContain('Lihat detail');
+
+    // Popup detail seluruh hari saat diklik (initialScheduleOpen) + hari libur
+    const weeklyVillage = {
+      ...golokan,
+      is_temp_closed: true,
+      temp_close_note: 'Inventarisasi barang',
+      operating_hours: {
+        mon: { is_open: true, open: '07:00', close: '20:00' },
+        tue: { is_open: true, open: '07:00', close: '20:00' },
+        wed: { is_open: true, open: '07:00', close: '20:00' },
+        thu: { is_open: true, open: '07:00', close: '20:00' },
+        fri: { is_open: true, open: '07:00', close: '16:30' },
+        sat: { is_open: true, open: '08:00', close: '15:00' },
+        sun: { is_open: false, open: '08:00', close: '15:00' },
+      },
+    };
+    const popupHtml = renderToStaticMarkup(
+      <StoreHeader
+        village={weeklyVillage}
+        now="2026-12-20T10:00:00+07:00"
+        initialScheduleOpen
+      />
+    );
+    expect(popupHtml).toContain('Jam Operasional');
+    expect(popupHtml).toContain('Jadwal operasional mingguan');
+    expect(popupHtml).toContain('Senin');
+    expect(popupHtml).toContain('Minggu');
+    expect(popupHtml).toContain('Hari ini');
+    expect(popupHtml).toContain('07.00');
+    expect(popupHtml).toContain('16.30');
+    expect(popupHtml).toContain('Tutup: Inventarisasi barang');
+    expect(typeof OperatingHoursSheet).toBe('function');
+
+    const noDeliveryHeaderHtml = renderToStaticMarkup(
+      <StoreHeader
+        village={{
+          ...golokan,
+          delivery_enabled: false,
+          delivery_fee: 5000,
+          free_delivery_min: 50000,
+          delivery_note: 'Gratis ongkir min. Rp 50.000',
+        }}
+        now="10:00"
+      />
+    );
+    expect(noDeliveryHeaderHtml).not.toContain('Ongkir');
+    expect(noDeliveryHeaderHtml).not.toContain('Gratis ongkir min.');
+    expect(noDeliveryHeaderHtml).not.toContain('Rp 50.000');
   });
 
   it('renders ProductCard with aspect-[4/3] bg-white object-contain, stock badges (ok/warn/mute), opacity-60 when habis, Money price, strikethrough Money + discount Num%, and Tambah button', () => {
@@ -511,6 +561,22 @@ describe('Catalog components (S05)', () => {
       <ProductDetailSheet product={retailOnlyCleo} open onClose={() => {}} />
     );
     expect(retailOnlyDetailHtml).not.toContain('aria-label="Pilih satuan pembelian"');
+
+    // Saat koperasi tutup, tombol + Keranjang di ProductCard & ProductDetailSheet tetap aktif
+    const closedStoreCardHtml = renderToStaticMarkup(
+      <ProductCard
+        product={{
+          id: 'p-open-stock',
+          name: 'Gula Pasir 1kg',
+          price: 17500,
+          unit: 'kg',
+          stock_status: 'ready',
+        }}
+        onAdd={() => {}}
+      />
+    );
+    expect(closedStoreCardHtml).toContain('Tambah');
+    expect(closedStoreCardHtml).not.toContain('disabled=""');
   });
 });
 

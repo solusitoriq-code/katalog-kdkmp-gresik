@@ -4,13 +4,17 @@ import {
   Check,
   Download,
   ExternalLink,
+  Plus,
+  X,
 } from 'lucide-react';
 import {
+  Badge,
   Button,
   EmptyState,
   Input,
   Num,
   Skeleton,
+  Switch,
 } from '../components/ui';
 import { CooperativeLogo } from '../components/CooperativeLogo';
 import { StoreHeader } from '../features/catalog/StoreHeader';
@@ -28,6 +32,18 @@ import {
   generateCooperativeLogoPngDataUrl,
 } from '../lib/cooperativeLogo';
 import { formatDigitsInput, parseFormattedInt } from '../lib/format';
+import {
+  WEEK_DAYS,
+  deriveSummaryHoursFromOperatingHours,
+  isValidClockTime,
+  normalizeOperatingHours,
+} from '../lib/storeHours';
+import {
+  MAX_PAYMENT_METHODS,
+  MAX_PAYMENT_METHOD_LENGTH,
+  normalizePaymentMethods,
+  validatePaymentMethods,
+} from '../lib/villageOptions';
 import { useAuth } from './AuthContext';
 
 // eslint-disable-next-line react-refresh/only-export-components
@@ -51,6 +67,8 @@ function VillageSettingsEditor({
   initialQrDataUrl = '',
   onSaved,
 }) {
+  const closeSwitchId = useId();
+  const deliverySwitchId = useId();
   const addressId = useId();
   const deliveryNoteId = useId();
 
@@ -62,11 +80,12 @@ function VillageSettingsEditor({
   );
   const [address, setAddress] = useState(() => village?.address ?? '');
   const [gmapsUrl, setGmapsUrl] = useState(() => village?.gmaps_url ?? '');
-  const [openingHour, setOpeningHour] = useState(() =>
-    String(village?.opening_hour ?? '07:00').slice(0, 5)
-  );
-  const [closingHour, setClosingHour] = useState(() =>
-    String(village?.closing_hour ?? '20:00').slice(0, 5)
+  const [operatingHours, setOperatingHours] = useState(() =>
+    normalizeOperatingHours(
+      village?.operating_hours,
+      String(village?.opening_hour ?? '07:00').slice(0, 5),
+      String(village?.closing_hour ?? '20:00').slice(0, 5)
+    )
   );
   const [isTempClosed, setIsTempClosed] = useState(() =>
     Boolean(village?.is_temp_closed)
@@ -74,6 +93,13 @@ function VillageSettingsEditor({
   const [tempCloseNote, setTempCloseNote] = useState(
     () => village?.temp_close_note ?? ''
   );
+  const [deliveryEnabled, setDeliveryEnabled] = useState(
+    () => village?.delivery_enabled !== false
+  );
+  const [paymentMethods, setPaymentMethods] = useState(() =>
+    normalizePaymentMethods(village?.payment_methods)
+  );
+  const [newPaymentInput, setNewPaymentInput] = useState('');
   const [deliveryFeeInput, setDeliveryFeeInput] = useState(() =>
     village?.delivery_fee !== undefined && village?.delivery_fee !== null
       ? formatDigitsInput(village.delivery_fee)
@@ -130,6 +156,11 @@ function VillageSettingsEditor({
     const normalizedWa = cleanWaDigits ? `62${cleanWaDigits}` : '';
     const parsedDeliveryFee = parseFormattedInt(deliveryFeeInput) ?? 0;
     const parsedFreeMin = parseFormattedInt(freeDeliveryMinInput) ?? 0;
+    const summaryHours = deriveSummaryHoursFromOperatingHours(
+      operatingHours,
+      String(village?.opening_hour ?? '07:00').slice(0, 5),
+      String(village?.closing_hour ?? '20:00').slice(0, 5)
+    );
     return {
       ...village,
       business_name: businessName.trim() || village?.business_name || 'KDKMP',
@@ -137,13 +168,16 @@ function VillageSettingsEditor({
       address: address.trim() || null,
       gmaps_url: gmapsUrl.trim() || null,
       logo_url: null,
-      opening_hour: openingHour || '07:00',
-      closing_hour: closingHour || '20:00',
+      opening_hour: summaryHours.opening_hour,
+      closing_hour: summaryHours.closing_hour,
+      operating_hours: operatingHours,
+      delivery_enabled: deliveryEnabled,
+      payment_methods: paymentMethods,
       is_temp_closed: isTempClosed,
       temp_close_note: tempCloseNote.trim() || null,
-      delivery_fee: parsedDeliveryFee,
-      free_delivery_min: parsedFreeMin,
-      delivery_note: deliveryNote.trim() || null,
+      delivery_fee: deliveryEnabled ? parsedDeliveryFee : 0,
+      free_delivery_min: deliveryEnabled ? parsedFreeMin : 0,
+      delivery_note: deliveryEnabled ? (deliveryNote.trim() || null) : null,
     };
   }, [
     village,
@@ -151,8 +185,9 @@ function VillageSettingsEditor({
     whatsappInput,
     address,
     gmapsUrl,
-    openingHour,
-    closingHour,
+    operatingHours,
+    deliveryEnabled,
+    paymentMethods,
     isTempClosed,
     tempCloseNote,
     deliveryFeeInput,
@@ -230,6 +265,105 @@ function VillageSettingsEditor({
     document.body.removeChild(link);
   };
 
+  const handleDayToggle = (dayKey, nextOpen) => {
+    setOperatingHours((prev) => ({
+      ...prev,
+      [dayKey]: {
+        ...prev[dayKey],
+        is_open: Boolean(nextOpen),
+      },
+    }));
+  };
+
+  const handleDayTimeChange = (dayKey, field, value) => {
+    setOperatingHours((prev) => ({
+      ...prev,
+      [dayKey]: {
+        ...prev[dayKey],
+        [field]: value,
+      },
+    }));
+    const errKey = `operating_hours_${dayKey}_${field}`;
+    if (errors[errKey]) {
+      setErrors((prev) => ({ ...prev, [errKey]: '' }));
+    }
+  };
+
+  const handleApplyHoursToAllDays = () => {
+    const sourceDay =
+      WEEK_DAYS.find((d) => operatingHours[d.key]?.is_open) || WEEK_DAYS[0];
+    const sourceEntry = operatingHours[sourceDay.key] || {
+      open: '07:00',
+      close: '20:00',
+    };
+    const nextSchedule = {};
+    for (const day of WEEK_DAYS) {
+      nextSchedule[day.key] = {
+        is_open: true,
+        open: sourceEntry.open,
+        close: sourceEntry.close,
+      };
+    }
+    setOperatingHours(nextSchedule);
+    setErrors((prev) => {
+      const cleaned = { ...prev };
+      for (const day of WEEK_DAYS) {
+        delete cleaned[`operating_hours_${day.key}_open`];
+        delete cleaned[`operating_hours_${day.key}_close`];
+      }
+      return cleaned;
+    });
+  };
+
+  const handleAddPaymentMethod = () => {
+    const clean = newPaymentInput
+      .trim()
+      .replace(/\s+/g, ' ')
+      .slice(0, MAX_PAYMENT_METHOD_LENGTH);
+
+    if (!clean) {
+      setErrors((prev) => ({
+        ...prev,
+        payment_methods: 'Nama pilihan pembayaran wajib diisi.',
+      }));
+      return;
+    }
+
+    if (
+      paymentMethods.some((m) => m.toLowerCase() === clean.toLowerCase())
+    ) {
+      setErrors((prev) => ({
+        ...prev,
+        payment_methods: 'Pilihan pembayaran sudah ada.',
+      }));
+      return;
+    }
+
+    if (paymentMethods.length >= MAX_PAYMENT_METHODS) {
+      setErrors((prev) => ({
+        ...prev,
+        payment_methods: `Maksimal ${MAX_PAYMENT_METHODS} pilihan pembayaran.`,
+      }));
+      return;
+    }
+
+    setPaymentMethods((prev) => [...prev, clean]);
+    setNewPaymentInput('');
+    if (errors.payment_methods) {
+      setErrors((prev) => ({ ...prev, payment_methods: '' }));
+    }
+  };
+
+  const handleRemovePaymentMethod = (targetMethod) => {
+    setPaymentMethods((prev) => {
+      if (prev.length <= 1) return prev;
+      return prev.filter((m) => m !== targetMethod);
+    });
+    if (errors.payment_methods) {
+      setErrors((prev) => ({ ...prev, payment_methods: '' }));
+    }
+  };
+
   const handleSubmit = async (event) => {
     event.preventDefault();
     setFormError('');
@@ -268,27 +402,41 @@ function VillageSettingsEditor({
       nextErrors.gmaps_url = 'URL Maps harus diawali http:// atau https://.';
     }
 
-    if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(openingHour)) {
-      nextErrors.opening_hour = 'Format jam buka tidak valid.';
-    }
-    if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(closingHour)) {
-      nextErrors.closing_hour = 'Format jam tutup tidak valid.';
+    for (const day of WEEK_DAYS) {
+      const entry = operatingHours[day.key];
+      if (!isValidClockTime(entry?.open)) {
+        nextErrors[`operating_hours_${day.key}_open`] =
+          `Format jam buka ${day.label} tidak valid.`;
+      }
+      if (!isValidClockTime(entry?.close)) {
+        nextErrors[`operating_hours_${day.key}_close`] =
+          `Format jam tutup ${day.label} tidak valid.`;
+      }
     }
 
     const cleanTempNote = tempCloseNote.trim();
     if (cleanTempNote.length > 120) {
-      nextErrors.temp_close_note = 'Catatan tutup sementara maksimal 120 karakter.';
+      nextErrors.temp_close_note = 'Catatan tutup maksimal 120 karakter.';
     }
 
-    const parsedDeliveryFee = parseFormattedInt(deliveryFeeInput) ?? 0;
-    if (parsedDeliveryFee < 0) {
+    const parsedDeliveryFee = deliveryEnabled
+      ? (parseFormattedInt(deliveryFeeInput) ?? 0)
+      : Math.max(0, Math.round(Number(village?.delivery_fee ?? 0) || 0));
+    if (deliveryEnabled && parsedDeliveryFee < 0) {
       nextErrors.delivery_fee = 'Tarif ongkir dasar harus minimal Rp 0.';
     }
 
-    const parsedFreeDelivery = parseFormattedInt(freeDeliveryMinInput) ?? 0;
-    if (parsedFreeDelivery < 0) {
+    const parsedFreeDelivery = deliveryEnabled
+      ? (parseFormattedInt(freeDeliveryMinInput) ?? 0)
+      : Math.max(0, Math.round(Number(village?.free_delivery_min ?? 0) || 0));
+    if (deliveryEnabled && parsedFreeDelivery < 0) {
       nextErrors.free_delivery_min =
         'Minimal gratis ongkir harus minimal Rp 0.';
+    }
+
+    const paymentCheck = validatePaymentMethods(paymentMethods);
+    if (!paymentCheck.isValid) {
+      nextErrors.payment_methods = paymentCheck.error;
     }
 
     if (Object.keys(nextErrors).length > 0) {
@@ -299,6 +447,12 @@ function VillageSettingsEditor({
     setErrors({});
     setIsSubmitting(true);
 
+    const summaryHours = deriveSummaryHoursFromOperatingHours(
+      operatingHours,
+      String(village?.opening_hour ?? '07:00').slice(0, 5),
+      String(village?.closing_hour ?? '20:00').slice(0, 5)
+    );
+
     try {
       const updated = await updateAdminVillageSettings(
         village.id,
@@ -308,8 +462,11 @@ function VillageSettingsEditor({
           address: address.trim() || null,
           gmaps_url: cleanMaps || null,
           logo_url: null,
-          opening_hour: openingHour,
-          closing_hour: closingHour,
+          opening_hour: summaryHours.opening_hour,
+          closing_hour: summaryHours.closing_hour,
+          operating_hours: operatingHours,
+          delivery_enabled: deliveryEnabled,
+          payment_methods: paymentCheck.methods,
           is_temp_closed: isTempClosed,
           temp_close_note: cleanTempNote || null,
           delivery_fee: parsedDeliveryFee,
@@ -439,61 +596,116 @@ function VillageSettingsEditor({
             </div>
           </div>
 
-          <div className="grid grid-cols-2 gap-3">
-            <Input
-              label="Jam Buka (WIB)"
-              type="time"
-              value={openingHour}
-              onChange={(e) => {
-                setOpeningHour(e.target.value);
-                if (errors.opening_hour) {
-                  setErrors((prev) => ({ ...prev, opening_hour: '' }));
-                }
-              }}
-              error={errors.opening_hour}
-              className="tabular-nums"
-              required
-            />
+          <div className="space-y-3 rounded-xl border border-border bg-surface p-3.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-sm font-medium text-text">
+                Jam Operasional (WIB)
+              </span>
+              <Button
+                type="button"
+                variant="secondary"
+                size="sm"
+                onClick={handleApplyHoursToAllDays}
+                disabled={isSubmitting}
+              >
+                Samakan semua hari
+              </Button>
+            </div>
 
-            <Input
-              label="Jam Tutup (WIB)"
-              type="time"
-              value={closingHour}
-              onChange={(e) => {
-                setClosingHour(e.target.value);
-                if (errors.closing_hour) {
-                  setErrors((prev) => ({ ...prev, closing_hour: '' }));
-                }
-              }}
-              error={errors.closing_hour}
-              className="tabular-nums"
-              required
-            />
+            <div className="divide-y divide-border rounded-lg border border-border">
+              {WEEK_DAYS.map((day) => {
+                const entry = operatingHours[day.key] || {
+                  is_open: true,
+                  open: '07:00',
+                  close: '20:00',
+                };
+                const openError = errors[`operating_hours_${day.key}_open`];
+                const closeError = errors[`operating_hours_${day.key}_close`];
+                return (
+                  <div
+                    key={day.key}
+                    className="flex flex-col gap-2.5 p-3 sm:flex-row sm:items-center sm:justify-between sm:gap-3"
+                  >
+                    <div className="flex items-center justify-between gap-2 sm:w-44 sm:shrink-0">
+                      <span className="text-sm font-medium text-text">
+                        {day.label}
+                      </span>
+                      <div className="flex items-center gap-1.5">
+                        <Badge variant={entry.is_open ? 'ok' : 'mute'}>
+                          {entry.is_open ? 'Buka' : 'Tutup'}
+                        </Badge>
+                        <Switch
+                          checked={entry.is_open}
+                          onChange={(nextVal) =>
+                            handleDayToggle(day.key, nextVal)
+                          }
+                          aria-label={`Status operasional ${day.label}`}
+                          disabled={isSubmitting}
+                        />
+                      </div>
+                    </div>
+
+                    {entry.is_open ? (
+                      <div className="grid grid-cols-2 gap-2 sm:flex-1">
+                        <Input
+                          label="Buka"
+                          type="time"
+                          aria-label={`Jam buka ${day.label}`}
+                          value={entry.open}
+                          onChange={(e) =>
+                            handleDayTimeChange(day.key, 'open', e.target.value)
+                          }
+                          error={openError}
+                          className="tabular-nums"
+                          required
+                        />
+                        <Input
+                          label="Tutup"
+                          type="time"
+                          aria-label={`Jam tutup ${day.label}`}
+                          value={entry.close}
+                          onChange={(e) =>
+                            handleDayTimeChange(
+                              day.key,
+                              'close',
+                              e.target.value
+                            )
+                          }
+                          error={closeError}
+                          className="tabular-nums"
+                          required
+                        />
+                      </div>
+                    ) : (
+                      <div className="text-xs font-medium text-text-3 sm:flex-1 sm:text-right">
+                        Libur / Tutup seharian
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
           </div>
 
           <div className="space-y-3 rounded-xl border border-border bg-surface p-3.5">
             <div className="flex items-center justify-between gap-3">
-              <span className="text-sm font-medium text-text">
-                Tutup Sementara
-              </span>
-              <button
-                type="button"
-                role="switch"
-                aria-checked={isTempClosed}
-                aria-label="Tutup Sementara"
-                onClick={() => setIsTempClosed((prev) => !prev)}
-                className={`inline-flex min-h-11 min-w-16 shrink-0 items-center justify-center rounded-lg border px-3 py-1.5 text-xs font-semibold transition-colors cursor-pointer ${
-                  isTempClosed
-                    ? 'border-primary-700 bg-primary-700 text-white'
-                    : 'border-border bg-surface-3 text-text-2'
-                }`}
+              <label
+                htmlFor={closeSwitchId}
+                className="text-sm font-medium text-text cursor-pointer"
               >
-                {isTempClosed ? 'Aktif' : 'Nonaktif'}
-              </button>
+                Tutup
+              </label>
+              <Switch
+                id={closeSwitchId}
+                checked={isTempClosed}
+                onChange={setIsTempClosed}
+                aria-label="Tutup"
+                disabled={isSubmitting}
+              />
             </div>
 
             <Input
-              label="Catatan Tutup Sementara"
+              label="Catatan Tutup"
               type="text"
               maxLength={120}
               value={tempCloseNote}
@@ -514,55 +726,141 @@ function VillageSettingsEditor({
             />
           </div>
 
-          <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
-            <Input
-              label="Tarif Ongkir Dasar (Rp)"
-              type="text"
-              inputMode="numeric"
-              value={deliveryFeeInput}
-              onChange={(e) => {
-                setDeliveryFeeInput(formatDigitsInput(e.target.value));
-                if (errors.delivery_fee) {
-                  setErrors((prev) => ({ ...prev, delivery_fee: '' }));
-                }
-              }}
-              error={errors.delivery_fee}
-              placeholder="0"
-              className="tabular-nums text-right"
-            />
+          <div className="space-y-3 rounded-xl border border-border bg-surface p-3.5">
+            <div className="flex items-center justify-between gap-3">
+              <label
+                htmlFor={deliverySwitchId}
+                className="text-sm font-medium text-text cursor-pointer"
+              >
+                Melayani Pengiriman
+              </label>
+              <Switch
+                id={deliverySwitchId}
+                checked={deliveryEnabled}
+                onChange={setDeliveryEnabled}
+                aria-label="Melayani Pengiriman"
+                disabled={isSubmitting}
+              />
+            </div>
 
-            <Input
-              label="Minimal Gratis Ongkir (Rp)"
-              type="text"
-              inputMode="numeric"
-              value={freeDeliveryMinInput}
-              onChange={(e) => {
-                setFreeDeliveryMinInput(formatDigitsInput(e.target.value));
-                if (errors.free_delivery_min) {
-                  setErrors((prev) => ({ ...prev, free_delivery_min: '' }));
-                }
-              }}
-              error={errors.free_delivery_min}
-              placeholder="0"
-              className="tabular-nums text-right"
-            />
+            {deliveryEnabled && (
+              <>
+                <div className="grid grid-cols-1 gap-3 border-t border-border pt-3 md:grid-cols-2">
+                  <Input
+                    label="Tarif Ongkir Dasar (Rp)"
+                    type="text"
+                    inputMode="numeric"
+                    value={deliveryFeeInput}
+                    onChange={(e) => {
+                      setDeliveryFeeInput(formatDigitsInput(e.target.value));
+                      if (errors.delivery_fee) {
+                        setErrors((prev) => ({ ...prev, delivery_fee: '' }));
+                      }
+                    }}
+                    error={errors.delivery_fee}
+                    placeholder="0"
+                    className="tabular-nums text-right"
+                  />
+
+                  <Input
+                    label="Minimal Gratis Ongkir (Rp)"
+                    type="text"
+                    inputMode="numeric"
+                    value={freeDeliveryMinInput}
+                    onChange={(e) => {
+                      setFreeDeliveryMinInput(formatDigitsInput(e.target.value));
+                      if (errors.free_delivery_min) {
+                        setErrors((prev) => ({ ...prev, free_delivery_min: '' }));
+                      }
+                    }}
+                    error={errors.free_delivery_min}
+                    placeholder="0"
+                    className="tabular-nums text-right"
+                  />
+                </div>
+
+                <div>
+                  <label
+                    htmlFor={deliveryNoteId}
+                    className="mb-1.5 block text-sm font-medium text-text"
+                  >
+                    Catatan Pengantaran
+                  </label>
+                  <textarea
+                    id={deliveryNoteId}
+                    rows={2}
+                    value={deliveryNote}
+                    onChange={(e) => setDeliveryNote(e.target.value)}
+                    placeholder="Contoh: Gratis ongkir area desa min. belanja Rp 50.000"
+                    className="w-full rounded-lg border border-border bg-surface px-3.5 py-2.5 text-sm text-text placeholder:text-text-3 outline-none transition focus:border-primary-700 focus:ring-1 focus:ring-primary-700"
+                  />
+                </div>
+              </>
+            )}
           </div>
 
-          <div>
-            <label
-              htmlFor={deliveryNoteId}
-              className="mb-1.5 block text-sm font-medium text-text"
-            >
-              Catatan Pengantaran
-            </label>
-            <textarea
-              id={deliveryNoteId}
-              rows={2}
-              value={deliveryNote}
-              onChange={(e) => setDeliveryNote(e.target.value)}
-              placeholder="Contoh: Gratis ongkir area desa min. belanja Rp 50.000"
-              className="w-full rounded-lg border border-border bg-surface px-3.5 py-2.5 text-sm text-text placeholder:text-text-3 outline-none transition focus:border-primary-700 focus:ring-1 focus:ring-primary-700"
-            />
+          <div className="space-y-3 rounded-xl border border-border bg-surface p-3.5">
+            <span className="block text-sm font-medium text-text">
+              Pilihan Pembayaran
+            </span>
+
+            <div className="flex flex-wrap gap-2">
+              {paymentMethods.map((method) => (
+                <span
+                  key={method}
+                  className="inline-flex min-h-11 items-center gap-1 rounded-lg border border-border bg-surface-3 px-3 py-1.5 text-xs font-semibold text-text"
+                >
+                  <span>{method}</span>
+                  {paymentMethods.length > 1 && (
+                    <button
+                      type="button"
+                      onClick={() => handleRemovePaymentMethod(method)}
+                      aria-label={`Hapus pembayaran ${method}`}
+                      disabled={isSubmitting}
+                      className="-my-2 -mr-1.5 inline-flex min-h-11 min-w-11 items-center justify-center rounded-lg text-text-3 transition-colors hover:text-primary-700 focus-visible:ring-2 focus-visible:ring-primary-600 outline-none cursor-pointer"
+                    >
+                      <X className="h-3.5 w-3.5" aria-hidden="true" />
+                    </button>
+                  )}
+                </span>
+              ))}
+            </div>
+
+            <div className="flex items-start gap-2">
+              <div className="min-w-0 flex-1">
+                <Input
+                  type="text"
+                  aria-label="Tambah pilihan pembayaran"
+                  maxLength={MAX_PAYMENT_METHOD_LENGTH}
+                  value={newPaymentInput}
+                  onChange={(e) => {
+                    setNewPaymentInput(e.target.value);
+                    if (errors.payment_methods) {
+                      setErrors((prev) => ({ ...prev, payment_methods: '' }));
+                    }
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      handleAddPaymentMethod();
+                    }
+                  }}
+                  error={errors.payment_methods}
+                  placeholder="Tambah metode (contoh: QRIS, Transfer Bank)"
+                  disabled={isSubmitting || paymentMethods.length >= MAX_PAYMENT_METHODS}
+                />
+              </div>
+              <Button
+                type="button"
+                variant="secondary"
+                onClick={handleAddPaymentMethod}
+                disabled={isSubmitting || paymentMethods.length >= MAX_PAYMENT_METHODS}
+                className="shrink-0"
+              >
+                <Plus className="h-4 w-4" aria-hidden="true" />
+                <span>Tambah</span>
+              </Button>
+            </div>
           </div>
 
           <div className="sticky bottom-14 z-20 -mx-4 border-t border-border bg-surface px-4 py-3 md:static md:mx-0 md:border-0 md:bg-transparent md:p-0">

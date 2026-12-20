@@ -49,6 +49,9 @@ export default function AdminApp({
   initialUnits = null,
   initialWilayahTab = 'kecamatan',
   initialPasswordModalOpen = false,
+  initialInstallSheetOpen = false,
+  initialPwaState = null,
+  initialPwaPlatform = null,
   initialVillagePage = 1,
   initialSubdistrictPage = 1,
   initialAdminPage = 1,
@@ -67,6 +70,9 @@ export default function AdminApp({
             <AdminGuard>
               <AdminLayout
                 initialPasswordModalOpen={initialPasswordModalOpen}
+                initialInstallSheetOpen={initialInstallSheetOpen}
+                initialPwaState={initialPwaState}
+                initialPwaPlatform={initialPwaPlatform}
               />
             </AdminGuard>
           }

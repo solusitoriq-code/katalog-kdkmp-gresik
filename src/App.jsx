@@ -1,7 +1,8 @@
-import { lazy, Suspense } from 'react';
-import { BrowserRouter, Routes, Route } from 'react-router';
+import { lazy, Suspense, useEffect } from 'react';
+import { BrowserRouter, Routes, Route, useLocation } from 'react-router';
 import { PublicLayout } from './components/PublicLayout';
 import { Skeleton } from './components/ui';
+import { syncDocumentPwaMeta } from './lib/pwaInstall';
 import { NotFoundPage } from './pages/NotFoundPage';
 
 const HomePage = lazy(() =>
@@ -27,9 +28,18 @@ function PageFallback() {
   );
 }
 
+function PwaRouteSync() {
+  const { pathname } = useLocation();
+  useEffect(() => {
+    syncDocumentPwaMeta(pathname);
+  }, [pathname]);
+  return null;
+}
+
 export default function App() {
   return (
     <BrowserRouter>
+      <PwaRouteSync />
       <Suspense fallback={<PageFallback />}>
         <Routes>
           <Route path="/admin/*" element={<AdminApp />} />

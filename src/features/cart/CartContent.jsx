@@ -1,6 +1,8 @@
 import { useState } from 'react';
 import { Trash2, X } from 'lucide-react';
 import { Button, Money, Num } from '../../components/ui';
+import { getStoreClosedNoticeInfo } from '../../lib/storeHours';
+import { isDeliveryEnabled } from '../../lib/villageOptions';
 import { useOptionalCart } from './CartContext';
 import { QtyStepper } from './QtyStepper';
 import {
@@ -79,10 +81,23 @@ export function CartRevalidationBanner({ notice, onDismiss }) {
 export function CartSummaryFooter({
   totalPrice = 0,
   disabled = false,
+  closedMessage = '',
   onCheckout,
 }) {
+  const isCheckoutDisabled = disabled || Boolean(closedMessage);
+
   return (
     <div className="space-y-3">
+      {closedMessage && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="rounded-lg border border-warn-700/25 bg-warn-50 px-3 py-2 text-xs font-medium tabular-nums text-warn-700"
+        >
+          {closedMessage}
+        </div>
+      )}
+
       <div className="flex items-baseline justify-between gap-2">
         <span className="text-sm font-semibold text-text">Total</span>
         <Money
@@ -94,7 +109,7 @@ export function CartSummaryFooter({
       <Button
         variant="primary"
         size="md"
-        disabled={disabled}
+        disabled={isCheckoutDisabled}
         onClick={onCheckout}
         className="min-h-11 w-full"
       >
@@ -106,6 +121,7 @@ export function CartSummaryFooter({
 
 export function CartContent({
   village,
+  now,
   items: propItems,
   revalidationNotice: propNotice,
   onDismissNotice,
@@ -124,7 +140,11 @@ export function CartContent({
   const dismissNotice = onDismissNotice ?? cart?.dismissNotice;
 
   const { totalItems, totalPrice } = calculateCartTotals(items);
-  const freeDeliveryMin = Number(village?.free_delivery_min ?? 0);
+  const deliveryEnabled = isDeliveryEnabled(village);
+  const freeDeliveryMin = deliveryEnabled
+    ? Number(village?.free_delivery_min ?? 0)
+    : 0;
+  const closedInfo = getStoreClosedNoticeInfo(village, now);
 
   const handleIncrement = (item) => {
     if (onIncrement) {
@@ -152,7 +172,7 @@ export function CartContent({
   };
 
   const handleCheckout = () => {
-    if (items.length === 0) return;
+    if (items.length === 0 || closedInfo.isClosed) return;
     onCheckout?.({
       village,
       items,
@@ -171,9 +191,20 @@ export function CartContent({
       />
 
       {items.length === 0 ? (
-        <p className="py-6 text-center text-sm text-text-3">
-          Keranjang masih kosong.
-        </p>
+        <div className="space-y-3">
+          {closedInfo.isClosed && (
+            <div
+              role="status"
+              aria-live="polite"
+              className="rounded-lg border border-warn-700/25 bg-warn-50 px-3 py-2 text-xs font-medium tabular-nums text-warn-700"
+            >
+              {closedInfo.message}
+            </div>
+          )}
+          <p className="py-6 text-center text-sm text-text-3">
+            Keranjang masih kosong.
+          </p>
+        </div>
       ) : (
         <>
           <div className="flex items-center justify-between gap-2">
@@ -270,7 +301,8 @@ export function CartContent({
             <div className="border-t border-border pt-3">
               <CartSummaryFooter
                 totalPrice={totalPrice}
-                disabled={items.length === 0}
+                disabled={items.length === 0 || closedInfo.isClosed}
+                closedMessage={closedInfo.message}
                 onCheckout={handleCheckout}
               />
             </div>

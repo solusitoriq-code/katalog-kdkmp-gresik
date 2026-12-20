@@ -8,9 +8,10 @@ import {
   drawCompactCooperativeLogoToCanvas,
   formatCooperativeLogoLabel,
 } from './cooperativeLogo';
-import { calcDiscountPercent, formatRupiah, formatTime } from './format';
+import { calcDiscountPercent, formatRupiah } from './format';
 import { resolveProductImageSources } from './image';
 import { formatPurchaseLimitLabel } from './purchaseLimit';
+import { formatOperatingScheduleSummary } from './storeHours';
 
 export const MAX_PROMO_PRODUCTS = 12;
 export const MAX_CARD_PROMO_PRODUCTS = 6;
@@ -3436,13 +3437,11 @@ function resolvePromoCooperativeName(village) {
 }
 
 function resolvePromoScheduleLabel(village) {
-  const rawOpen = String(village?.opening_hour ?? '07:00').trim() || '07:00';
-  const rawClose = String(village?.closing_hour ?? '20:00').trim() || '20:00';
-  const openStr = formatTime(rawOpen);
-  const closeStr = formatTime(rawClose);
-  const safeOpen = openStr && openStr !== '-' ? openStr : '07.00';
-  const safeClose = closeStr && closeStr !== '-' ? closeStr : '20.00';
-  return `Jam Buka: ${safeOpen}–${safeClose} WIB`;
+  return formatOperatingScheduleSummary(
+    village?.operating_hours,
+    village?.opening_hour || '07:00',
+    village?.closing_hour || '20:00'
+  );
 }
 
 function drawHeaderBar(

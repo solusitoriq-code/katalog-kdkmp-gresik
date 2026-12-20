@@ -115,6 +115,14 @@ describe('inventory.js pure helpers', () => {
           village: { delivery_fee: -500, free_delivery_min: 0 },
         })
       ).toBe(0);
+
+      expect(
+        computeDeliveryFee({
+          itemsTotal: 10000,
+          deliveryMethod: 'Diantar',
+          village: { delivery_enabled: false, delivery_fee: 5000, free_delivery_min: 50000 },
+        })
+      ).toBe(0);
     });
   });
 

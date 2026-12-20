@@ -32,6 +32,10 @@ export function computeDeliveryFee({
   freeDeliveryMin,
   village = null,
 } = {}) {
+  if (village && village.delivery_enabled === false) {
+    return 0;
+  }
+
   if (isPickupDeliveryMethod(deliveryMethod)) {
     return 0;
   }

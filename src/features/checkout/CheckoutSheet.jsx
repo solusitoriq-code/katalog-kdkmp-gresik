@@ -17,12 +17,16 @@ import {
   isValidNik,
   sanitizeDigitId,
 } from '../../lib/purchaseLimit';
-import { getStoreStatus } from '../../lib/storeHours';
+import { getStoreClosedNoticeInfo } from '../../lib/storeHours';
+import {
+  getVillagePaymentOptions,
+  isDeliveryEnabled,
+  resolveVillagePaymentMethod,
+} from '../../lib/villageOptions';
 import { useOptionalCart } from '../cart/CartContext';
 import { calculateCartTotals, getCartItemKey } from '../cart/cartUtils';
 import {
   DELIVERY_OPTIONS,
-  PAYMENT_OPTIONS,
   applyCheckoutSuccess,
   computeOrderPricing,
   normalizeDeliveryOption,
@@ -44,10 +48,14 @@ export function CheckoutOrderSummary({
   deliveryFee: propDeliveryFee,
   freeDeliveryMin: propFreeDeliveryMin,
 }) {
+  const deliveryEnabled = isDeliveryEnabled(village);
+  const effectiveDeliveryMethod = deliveryEnabled
+    ? deliveryMethod
+    : 'Ambil di Koperasi';
   const { totalItems } = calculateCartTotals(items);
   const pricing = computeOrderPricing({
     items,
-    deliveryMethod,
+    deliveryMethod: effectiveDeliveryMethod,
     deliveryFee: propDeliveryFee,
     freeDeliveryMin: propFreeDeliveryMin,
     village,
@@ -56,7 +64,7 @@ export function CheckoutOrderSummary({
     0,
     Math.round(Number(propDeliveryFee ?? village?.delivery_fee ?? 0) || 0)
   );
-  const isWaivedFree = baseDeliveryFee > 0 && pricing.deliveryFee === 0;
+  const isWaivedFree = deliveryEnabled && baseDeliveryFee > 0 && pricing.deliveryFee === 0;
 
   return (
     <section
@@ -117,19 +125,21 @@ export function CheckoutOrderSummary({
           />
         </div>
 
-        <div className="flex items-baseline justify-between gap-3 text-xs text-text-2">
-          <span>
-            Ongkir
-            {isWaivedFree ? (
-              <span className="ml-1 font-semibold text-ok-700">(Gratis)</span>
-            ) : null}
-          </span>
-          <Money
-            value={pricing.deliveryFee}
-            className={`ml-auto shrink-0 text-right font-semibold ${isWaivedFree ? 'text-ok-700' : 'text-text'
-              }`}
-          />
-        </div>
+        {deliveryEnabled && (
+          <div className="flex items-baseline justify-between gap-3 text-xs text-text-2">
+            <span>
+              Ongkir
+              {isWaivedFree ? (
+                <span className="ml-1 font-semibold text-ok-700">(Gratis)</span>
+              ) : null}
+            </span>
+            <Money
+              value={pricing.deliveryFee}
+              className={`ml-auto shrink-0 text-right font-semibold ${isWaivedFree ? 'text-ok-700' : 'text-text'
+                }`}
+            />
+          </div>
+        )}
 
         <div className="flex items-baseline justify-between gap-3 border-t border-border pt-2">
           <span className="text-sm font-semibold text-text">Total Akhir</span>
@@ -144,29 +154,18 @@ export function CheckoutOrderSummary({
 }
 
 export function CheckoutClosedNotice({ village, now }) {
-  const storeStatus = getStoreStatus(
-    village?.opening_hour,
-    village?.closing_hour,
-    now,
-    {
-      isTempClosed: village?.is_temp_closed,
-      tempCloseNote: village?.temp_close_note,
-    }
-  );
+  const closedInfo = getStoreClosedNoticeInfo(village, now);
+  if (!closedInfo.isClosed) return null;
 
-  if (storeStatus.isOpen) return null;
-
-  if (storeStatus.isTempClosed) {
+  if (closedInfo.isTempClosed || !closedInfo.nextOpenTime) {
     return (
       <div
         role="status"
         aria-live="polite"
-        title={storeStatus.tempCloseNote || undefined}
+        title={closedInfo.tempCloseNote || undefined}
         className="truncate rounded-lg border border-warn-700/25 bg-warn-50 px-3 py-2 text-xs font-medium text-warn-700"
       >
-        {storeStatus.tempCloseNote
-          ? `Tutup Sementara: ${storeStatus.tempCloseNote}`
-          : 'Koperasi tutup sementara.'}
+        {closedInfo.message}
       </div>
     );
   }
@@ -177,8 +176,9 @@ export function CheckoutClosedNotice({ village, now }) {
       aria-live="polite"
       className="truncate rounded-lg border border-warn-700/25 bg-warn-50 px-3 py-2 text-xs font-medium text-warn-700"
     >
-      Koperasi tutup. Diproses mulai{' '}
-      <DateText value={village?.opening_hour || '07:00'} mode="time" /> WIB.
+      Koperasi tutup. Buka kembali{' '}
+      {closedInfo.nextOpenDayLabel ? `${closedInfo.nextOpenDayLabel} ` : ''}
+      <DateText value={closedInfo.nextOpenTime} mode="time" /> WIB.
     </div>
   );
 }
@@ -310,7 +310,19 @@ export function CheckoutSheet({
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [blockedWaUrl, setBlockedWaUrl] = useState(initialBlockedWaUrl);
 
-  const isPickup = buyer.deliveryMethod === 'Ambil di Koperasi';
+  const deliveryEnabled = isDeliveryEnabled(village);
+  const effectiveDeliveryMethod = deliveryEnabled
+    ? buyer.deliveryMethod
+    : 'Ambil di Koperasi';
+  const isPickup = !deliveryEnabled || effectiveDeliveryMethod === 'Ambil di Koperasi';
+  const paymentOptions = useMemo(
+    () => getVillagePaymentOptions(village),
+    [village]
+  );
+  const effectivePaymentMethod = useMemo(
+    () => resolveVillagePaymentMethod(buyer.paymentMethod, village),
+    [buyer.paymentMethod, village]
+  );
 
   const cleanNik = sanitizeDigitId(nik, 16);
   const cleanKk = sanitizeDigitId(kkNumber, 16);
@@ -513,17 +525,35 @@ export function CheckoutSheet({
     });
   };
 
+  const closedInfo = getStoreClosedNoticeInfo(village, now);
+  const isStoreClosed = closedInfo.isClosed;
+
   const handleSubmit = async (e) => {
     e?.preventDefault?.();
     if (items.length === 0 || isSubmitting || limitCheckState.loading) return;
 
+    if (isStoreClosed) {
+      setSubmitError('Koperasi sedang tutup. Checkout tidak dapat diproses.');
+      return;
+    }
+
     setSubmitError('');
 
+    const effectiveBuyer = {
+      ...buyer,
+      deliveryMethod: effectiveDeliveryMethod,
+      address: isPickup ? '' : buyer.address,
+      paymentMethod: effectivePaymentMethod,
+      nik: cleanNik,
+      kkNumber: cleanKk,
+    };
+
     const validation = validateCheckoutForm(
-      { ...buyer, nik: cleanNik, kkNumber: cleanKk },
+      effectiveBuyer,
       {
         requireNik: hasLimitedItems,
         requireKk: requireKkForValidation,
+        deliveryEnabled,
       }
     );
     if (!validation.isValid) {
@@ -547,7 +577,7 @@ export function CheckoutSheet({
         const result = await submitCheckoutOrderWithLimits({
           village,
           items,
-          buyer: { ...buyer, nik: cleanNik, kkNumber: cleanKk },
+          buyer: effectiveBuyer,
           nik: cleanNik,
           kkNumber: cleanKk,
           note,
@@ -576,7 +606,7 @@ export function CheckoutSheet({
     const result = submitCheckoutOrder({
       village,
       items,
-      buyer,
+      buyer: effectiveBuyer,
       note,
       now,
       onRecordOrderLog,
@@ -613,7 +643,8 @@ export function CheckoutSheet({
               items.length === 0 ||
               isSubmitting ||
               limitCheckState.loading ||
-              quotaBlocked
+              quotaBlocked ||
+              isStoreClosed
             }
             className="min-h-11 w-full"
           >
@@ -643,7 +674,7 @@ export function CheckoutSheet({
         <CheckoutOrderSummary
           items={items}
           village={village}
-          deliveryMethod={buyer.deliveryMethod}
+          deliveryMethod={effectiveDeliveryMethod}
         />
 
         <form
@@ -771,48 +802,50 @@ export function CheckoutSheet({
             </section>
           )}
 
-          <div>
-            <span
-              id={deliveryLabelId}
-              className="mb-1.5 block text-sm font-medium text-text"
-            >
-              Pengiriman *
-            </span>
-            <div
-              role="radiogroup"
-              aria-labelledby={deliveryLabelId}
-              className="grid grid-cols-2 gap-2"
-            >
-              {DELIVERY_OPTIONS.map((opt) => {
-                const active = buyer.deliveryMethod === opt.value;
-                return (
-                  <button
-                    key={opt.value}
-                    type="button"
-                    role="radio"
-                    aria-checked={active}
-                    onClick={() =>
-                      handleFieldChange('deliveryMethod', opt.value)
-                    }
-                    className={`inline-flex min-h-11 items-center justify-center rounded-lg border px-3 py-2 text-xs font-semibold transition-colors outline-none focus-visible:ring-2 focus-visible:ring-primary-600 cursor-pointer ${active
-                        ? 'border-primary-700 bg-primary-50 text-primary-700'
-                        : 'border-border bg-surface text-text-2 hover:bg-surface-3 hover:text-text'
-                      }`}
-                  >
-                    {opt.label}
-                  </button>
-                );
-              })}
-            </div>
-            {errors.deliveryMethod && (
-              <p
-                role="alert"
-                className="mt-1 truncate text-xs text-primary-700"
+          {deliveryEnabled && (
+            <div>
+              <span
+                id={deliveryLabelId}
+                className="mb-1.5 block text-sm font-medium text-text"
               >
-                {errors.deliveryMethod}
-              </p>
-            )}
-          </div>
+                Pengiriman *
+              </span>
+              <div
+                role="radiogroup"
+                aria-labelledby={deliveryLabelId}
+                className="grid grid-cols-2 gap-2"
+              >
+                {DELIVERY_OPTIONS.map((opt) => {
+                  const active = effectiveDeliveryMethod === opt.value;
+                  return (
+                    <button
+                      key={opt.value}
+                      type="button"
+                      role="radio"
+                      aria-checked={active}
+                      onClick={() =>
+                        handleFieldChange('deliveryMethod', opt.value)
+                      }
+                      className={`inline-flex min-h-11 items-center justify-center rounded-lg border px-3 py-2 text-xs font-semibold transition-colors outline-none focus-visible:ring-2 focus-visible:ring-primary-600 cursor-pointer ${active
+                          ? 'border-primary-700 bg-primary-50 text-primary-700'
+                          : 'border-border bg-surface text-text-2 hover:bg-surface-3 hover:text-text'
+                        }`}
+                    >
+                      {opt.label}
+                    </button>
+                  );
+                })}
+              </div>
+              {errors.deliveryMethod && (
+                <p
+                  role="alert"
+                  className="mt-1 truncate text-xs text-primary-700"
+                >
+                  {errors.deliveryMethod}
+                </p>
+              )}
+            </div>
+          )}
 
           {!isPickup && (
             <Input
@@ -835,10 +868,12 @@ export function CheckoutSheet({
             <div
               role="radiogroup"
               aria-labelledby={paymentLabelId}
-              className="grid grid-cols-2 gap-2"
+              className={`grid gap-2 ${
+                paymentOptions.length === 1 ? 'grid-cols-1' : 'grid-cols-2'
+              }`}
             >
-              {PAYMENT_OPTIONS.map((opt) => {
-                const active = buyer.paymentMethod === opt.value;
+              {paymentOptions.map((opt) => {
+                const active = effectivePaymentMethod === opt.value;
                 return (
                   <button
                     key={opt.value}

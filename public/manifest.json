@@ -1,18 +1,31 @@
 {
+  "id": "/",
   "name": "Katalog KDKMP Gresik",
   "short_name": "Katalog KDKMP",
   "description": "Katalog online Koperasi Desa/Kelurahan Merah Putih (KDKMP) Kabupaten Gresik",
   "start_url": "/",
+  "scope": "/",
   "display": "standalone",
   "background_color": "#ffffff",
   "theme_color": "#d7262f",
   "icons": [
     {
-      "src": "/logo-kdkmp.jpg",
-      "sizes": "192x192 512x512",
-      "type": "image/jpeg",
-      "purpose": "any maskable"
+      "src": "/icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icons/icon-maskable-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
     }
   ]
 }
-

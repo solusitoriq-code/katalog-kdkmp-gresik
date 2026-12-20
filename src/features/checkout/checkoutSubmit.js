@@ -1,7 +1,31 @@
 import { buildOrderMessage, buildWaUrl } from '../../lib/whatsapp';
 import { recordOrderLog, createOrder, submitPublicOrder } from '../../lib/publicApi';
 import { sanitizeDigitId } from '../../lib/purchaseLimit';
+import { getStoreClosedNoticeInfo } from '../../lib/storeHours';
+import {
+  isDeliveryEnabled,
+  resolveVillagePaymentMethod,
+} from '../../lib/villageOptions';
 import { calculateCartTotals } from '../cart/cartUtils';
+
+function resolveCheckoutBuyerPrefs(buyer, village) {
+  const deliveryEnabled = isDeliveryEnabled(village);
+  const normalizedBuyer = {
+    ...(buyer || {}),
+    deliveryMethod: deliveryEnabled
+      ? (buyer?.deliveryMethod ?? buyer?.delivery ?? 'Diantar')
+      : 'Ambil di Koperasi',
+    address: deliveryEnabled ? (buyer?.address ?? '') : '',
+    paymentMethod:
+      village && Array.isArray(village.payment_methods)
+        ? resolveVillagePaymentMethod(
+            buyer?.paymentMethod ?? buyer?.payment,
+            village
+          )
+        : (buyer?.paymentMethod ?? buyer?.payment ?? 'Cash'),
+  };
+  return writeBuyerToStorage(normalizedBuyer);
+}
 import {
   computeOrderPricing,
   openWhatsAppUrl,
@@ -65,8 +89,13 @@ export function submitCheckoutOrder({
   onCreateOrder,
   onOpenWa,
 } = {}) {
+  const closedInfo = getStoreClosedNoticeInfo(village, now);
+  if (closedInfo.isClosed) {
+    throw new Error('Koperasi sedang tutup. Checkout tidak dapat diproses.');
+  }
+
   const { totalItems, totalPrice } = calculateCartTotals(items);
-  const savedPrefs = writeBuyerToStorage(buyer);
+  const savedPrefs = resolveCheckoutBuyerPrefs(buyer, village);
   const pricing = computeOrderPricing({
     items,
     itemsTotal: totalPrice,
@@ -160,8 +189,20 @@ export async function submitCheckoutOrderWithLimits({
   onOpenWa,
   targetWindow = null,
 } = {}) {
+  const closedInfo = getStoreClosedNoticeInfo(village, now);
+  if (closedInfo.isClosed) {
+    if (targetWindow && !targetWindow.closed) {
+      try {
+        targetWindow.close?.();
+      } catch {
+        // Ignore close errors
+      }
+    }
+    throw new Error('Koperasi sedang tutup. Checkout tidak dapat diproses.');
+  }
+
   const { totalItems, totalPrice } = calculateCartTotals(items);
-  const savedPrefs = writeBuyerToStorage(buyer);
+  const savedPrefs = resolveCheckoutBuyerPrefs(buyer, village);
   const pricing = computeOrderPricing({
     items,
     itemsTotal: totalPrice,

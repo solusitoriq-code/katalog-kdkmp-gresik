@@ -43,6 +43,7 @@ import { buildOperationalReportCsv } from '../lib/reportCsv';
 import { getJakartaTodayDateString, shiftIsoDate } from '../lib/inventory';
 import { computeOrderItemsCount } from './adminOrderUtils';
 import { BarcodeScannerModal } from './BarcodeScannerModal';
+import { PwaInstallSheet } from './PwaInstallSheet';
 import { ChangePasswordModal } from './ChangePasswordModal';
 import {
   summarizeProductsByStock,
@@ -1137,8 +1138,12 @@ describe('Admin Pengaturan Koperasi (S10)', () => {
     expect(html).not.toContain('Unggah Logo');
     expect(html).not.toContain('URL Logo (Alternatif)');
     expect(html).not.toContain('Hapus Logo');
-    expect(html).toContain('Jam Buka (WIB)');
-    expect(html).toContain('Jam Tutup (WIB)');
+    expect(html).toContain('Jam Operasional (WIB)');
+    expect(html).toContain('Samakan semua hari');
+    expect(html).toContain('Senin');
+    expect(html).toContain('Minggu');
+    expect(html).toContain('aria-label="Jam buka Senin"');
+    expect(html).toContain('aria-label="Jam tutup Minggu"');
     expect(html).toContain('Minimal Gratis Ongkir (Rp)');
     expect(html).toContain('Catatan Pengantaran');
     expect(html).toContain('<textarea');
@@ -4181,7 +4186,7 @@ describe('Operasional Kondisi Koperasi & Manajemen Stok UI (F2-03)', () => {
     villages: [GOLOKAN_VILLAGE],
   };
 
-  it('renders Tutup Sementara switch, note input (max 120), Tarif Ongkir Dasar, and live StoreHeader preview in AdminSettingsPage', () => {
+  it('renders Tutup switch component, per-day schedule, note input (max 120), Tarif Ongkir Dasar, and live StoreHeader preview in AdminSettingsPage', () => {
     const html = renderToStaticMarkup(
       <MemoryRouter initialEntries={['/admin/pengaturan']}>
         <AuthProvider initialState={GOLOKAN_MANAGER_AUTH}>
@@ -4192,6 +4197,15 @@ describe('Operasional Kondisi Koperasi & Manajemen Stok UI (F2-03)', () => {
               temp_close_note: 'Sedang stok opname bulanan',
               delivery_fee: 5000,
               free_delivery_min: 100000,
+              operating_hours: {
+                mon: { is_open: true, open: '08:00', close: '17:00' },
+                tue: { is_open: true, open: '08:00', close: '17:00' },
+                wed: { is_open: true, open: '08:00', close: '17:00' },
+                thu: { is_open: true, open: '08:00', close: '17:00' },
+                fri: { is_open: true, open: '08:00', close: '17:00' },
+                sat: { is_open: true, open: '09:00', close: '14:00' },
+                sun: { is_open: false, open: '08:00', close: '17:00' },
+              },
             }}
             initialQrDataUrl="data:image/png;base64,iVBORw0KGgo="
           />
@@ -4199,26 +4213,39 @@ describe('Operasional Kondisi Koperasi & Manajemen Stok UI (F2-03)', () => {
       </MemoryRouter>
     );
 
-    expect(html).toContain('Tutup Sementara');
-    expect(html).toContain('aria-label="Tutup Sementara"');
-    expect(html).toContain('Catatan Tutup Sementara');
+    expect(html).toContain('role="switch"');
+    expect(html).toContain('aria-label="Tutup"');
+    expect(html).toContain('Catatan Tutup');
+    expect(html).toContain('Libur / Tutup seharian');
     expect(html).toContain('maxLength="120"');
     expect(html).toContain('Sedang stok opname bulanan');
     expect(html).toContain('Tarif Ongkir Dasar (Rp)');
     expect(html).toContain('5.000');
-    // Live StoreHeader preview includes both status & delivery fee
+    // Live StoreHeader preview includes both status, Lihat detail button & delivery fee
+    expect(html).toContain('Lihat detail');
     expect(html).toContain('Ongkir');
     expect(html).toContain('Rp 5.000');
   });
 
-  it('persists is_temp_closed, temp_close_note, and delivery_fee via updateAdminVillageSettings', async () => {
+  it('persists per-day operating_hours, is_temp_closed, temp_close_note, and delivery_fee via updateAdminVillageSettings', async () => {
+    const weeklySchedule = {
+      mon: { is_open: true, open: '08:00', close: '17:00' },
+      tue: { is_open: true, open: '08:00', close: '17:00' },
+      wed: { is_open: true, open: '08:00', close: '17:00' },
+      thu: { is_open: true, open: '08:00', close: '17:00' },
+      fri: { is_open: true, open: '08:00', close: '16:00' },
+      sat: { is_open: true, open: '09:00', close: '14:00' },
+      sun: { is_open: false, open: '08:00', close: '17:00' },
+    };
+
     const updated = await updateAdminVillageSettings(
       GOLOKAN_VILLAGE.id,
       {
         business_name: GOLOKAN_VILLAGE.business_name,
         whatsapp_number: '6281234567801',
-        opening_hour: '07:00',
-        closing_hour: '20:00',
+        opening_hour: '08:00',
+        closing_hour: '17:00',
+        operating_hours: weeklySchedule,
         is_temp_closed: true,
         temp_close_note: 'Rapat pengurus desa',
         delivery_fee: 6500,
@@ -4231,6 +4258,12 @@ describe('Operasional Kondisi Koperasi & Manajemen Stok UI (F2-03)', () => {
     expect(updated.temp_close_note).toBe('Rapat pengurus desa');
     expect(updated.delivery_fee).toBe(6500);
     expect(updated.free_delivery_min).toBe(75000);
+    expect(updated.operating_hours.fri).toEqual({
+      is_open: true,
+      open: '08:00',
+      close: '16:00',
+    });
+    expect(updated.operating_hours.sun.is_open).toBe(false);
 
     const catalog = await getVillageCatalog('sidayu', 'golokan', {
       demo: true,
@@ -4239,6 +4272,70 @@ describe('Operasional Kondisi Koperasi & Manajemen Stok UI (F2-03)', () => {
     expect(catalog.village.is_temp_closed).toBe(true);
     expect(catalog.village.temp_close_note).toBe('Rapat pengurus desa');
     expect(catalog.village.delivery_fee).toBe(6500);
+    expect(catalog.village.operating_hours.sun.is_open).toBe(false);
+  });
+
+  it('toggles Tarif Ongkir Dasar & Minimal Gratis Ongkir by Melayani Pengiriman switch and renders Pilihan Pembayaran (default Cash)', async () => {
+    const enabledHtml = renderToStaticMarkup(
+      <MemoryRouter initialEntries={['/admin/pengaturan']}>
+        <AuthProvider initialState={GOLOKAN_MANAGER_AUTH}>
+          <AdminSettingsPage
+            initialVillage={{
+              ...GOLOKAN_VILLAGE,
+              delivery_enabled: true,
+              delivery_fee: 5000,
+              free_delivery_min: 100000,
+            }}
+            initialQrDataUrl="data:image/png;base64,iVBORw0KGgo="
+          />
+        </AuthProvider>
+      </MemoryRouter>
+    );
+    expect(enabledHtml).toContain('Melayani Pengiriman');
+    expect(enabledHtml).toContain('aria-label="Melayani Pengiriman"');
+    expect(enabledHtml).toContain('Tarif Ongkir Dasar (Rp)');
+    expect(enabledHtml).toContain('Minimal Gratis Ongkir (Rp)');
+    expect(enabledHtml).toContain('Pilihan Pembayaran');
+    expect(enabledHtml).toContain('>Cash<');
+    expect(enabledHtml).toContain('aria-label="Tambah pilihan pembayaran"');
+
+    const disabledHtml = renderToStaticMarkup(
+      <MemoryRouter initialEntries={['/admin/pengaturan']}>
+        <AuthProvider initialState={GOLOKAN_MANAGER_AUTH}>
+          <AdminSettingsPage
+            initialVillage={{
+              ...GOLOKAN_VILLAGE,
+              delivery_enabled: false,
+              delivery_fee: 5000,
+              free_delivery_min: 100000,
+              payment_methods: ['Cash', 'QRIS'],
+            }}
+            initialQrDataUrl="data:image/png;base64,iVBORw0KGgo="
+          />
+        </AuthProvider>
+      </MemoryRouter>
+    );
+    expect(disabledHtml).toContain('Melayani Pengiriman');
+    expect(disabledHtml).not.toContain('Tarif Ongkir Dasar (Rp)');
+    expect(disabledHtml).not.toContain('Minimal Gratis Ongkir (Rp)');
+    expect(disabledHtml).not.toContain('Catatan Pengantaran');
+    expect(disabledHtml).not.toContain('Ongkir');
+    expect(disabledHtml).toContain('>Cash<');
+    expect(disabledHtml).toContain('>QRIS<');
+    expect(disabledHtml).toContain('aria-label="Hapus pembayaran QRIS"');
+
+    const saved = await updateAdminVillageSettings(
+      GOLOKAN_VILLAGE.id,
+      {
+        business_name: GOLOKAN_VILLAGE.business_name,
+        whatsapp_number: '6281234567801',
+        delivery_enabled: false,
+        payment_methods: ['Cash', 'QRIS', 'Transfer Bank'],
+      },
+      { isDemo: true, actorUserId: DEMO_GOLOKAN_ADMIN_ID }
+    );
+    expect(saved.delivery_enabled).toBe(false);
+    expect(saved.payment_methods).toEqual(['Cash', 'QRIS', 'Transfer Bank']);
   });
 
   it('renders HPP input, Margin Laba preview (<Money> + <Num>), and track_stock/qty/min inputs in ProductFormSheet', () => {
@@ -7045,6 +7142,120 @@ describe('Pembatasan Pembelian Produk per KDKMP Desa', () => {
     expect(poRetailRestockHtml).toContain('aria-label="Pilih satuan pembelian"');
   });
 });
+
+describe('PWA Install Button & Platform Guidance (Admin Dashboard)', () => {
+  const ADMIN_ID = '00000000-0000-4000-9000-352509200800';
+  const authState = {
+    isLoading: false,
+    session: {
+      is_demo: true,
+      user: { id: ADMIN_ID, email: 'golokan@kdkmp-gresik.id' },
+    },
+    admin: {
+      user_id: ADMIN_ID,
+      role: 'village_admin',
+      village_id: GOLOKAN.id,
+    },
+    villages: [GOLOKAN],
+  };
+
+  it('renders Instal Aplikasi button in AdminLayout header when not standalone and hides it when installed/standalone', () => {
+    const browserTabHtml = renderToStaticMarkup(
+      <MemoryRouter initialEntries={['/admin']}>
+        <Routes>
+          <Route
+            path="/admin/*"
+            element={
+              <AdminApp
+                initialAuthState={authState}
+                initialSummary={{ total: 5, ready: 5, habis: 0, preOrder: 0 }}
+                initialPwaState={{
+                  canPrompt: true,
+                  isStandalone: false,
+                  isInstalled: false,
+                }}
+              />
+            }
+          />
+        </Routes>
+      </MemoryRouter>
+    );
+
+    expect(browserTabHtml).toContain('aria-label="Instal Aplikasi"');
+    expect(browserTabHtml).toContain('Instal');
+    expect(browserTabHtml).toContain('Aplikasi');
+    expect(browserTabHtml).toContain('min-h-11');
+
+    const standaloneHtml = renderToStaticMarkup(
+      <MemoryRouter initialEntries={['/admin']}>
+        <Routes>
+          <Route
+            path="/admin/*"
+            element={
+              <AdminApp
+                initialAuthState={authState}
+                initialSummary={{ total: 5, ready: 5, habis: 0, preOrder: 0 }}
+                initialPwaState={{
+                  canPrompt: false,
+                  isStandalone: true,
+                  isInstalled: false,
+                }}
+              />
+            }
+          />
+        </Routes>
+      </MemoryRouter>
+    );
+
+    expect(standaloneHtml).not.toContain('aria-label="Instal Aplikasi"');
+  });
+
+  it('renders PwaInstallSheet with Android, iOS, and Laptop instructions and R1-R4 compliance', () => {
+    const iosHtml = renderToStaticMarkup(
+      <PwaInstallSheet
+        open
+        onClose={() => {}}
+        platform={{ os: 'ios', browser: 'safari', isInApp: false }}
+      />
+    );
+    expect(iosHtml).toContain('Instal Aplikasi Admin KDKMP');
+    expect(iosHtml).toContain('Instal di iPhone / iPad');
+    expect(iosHtml).toContain('Tambahkan ke Layar Utama');
+    expect(iosHtml).toContain('tabular-nums');
+    expect(iosHtml).not.toContain('bg-gradient');
+
+    const androidHtml = renderToStaticMarkup(
+      <PwaInstallSheet
+        open
+        onClose={() => {}}
+        platform={{ os: 'android', browser: 'chrome', isInApp: false }}
+      />
+    );
+    expect(androidHtml).toContain('Instal di Android');
+    expect(androidHtml).toContain('Instal aplikasi');
+
+    const macSafariHtml = renderToStaticMarkup(
+      <PwaInstallSheet
+        open
+        onClose={() => {}}
+        platform={{ os: 'macos', browser: 'safari', isInApp: false }}
+      />
+    );
+    expect(macSafariHtml).toContain('Instal di Laptop (Safari)');
+    expect(macSafariHtml).toContain('Tambahkan ke Dock');
+
+    const laptopHtml = renderToStaticMarkup(
+      <PwaInstallSheet
+        open
+        onClose={() => {}}
+        platform={{ os: 'windows', browser: 'chrome', isInApp: false }}
+      />
+    );
+    expect(laptopHtml).toContain('Instal di Laptop');
+    expect(laptopHtml).toContain('Instal Admin KDKMP');
+  });
+});
+
 
 
 

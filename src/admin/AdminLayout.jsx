@@ -1,4 +1,4 @@
-import { useState, useMemo } from 'react';
+import { useState, useMemo, useEffect } from 'react';
 import { NavLink, Outlet, useLocation } from 'react-router';
 import {
   LayoutDashboard,
@@ -14,10 +14,18 @@ import {
   BarChart3,
   ImagePlus,
   Users,
+  Download,
 } from 'lucide-react';
 import { Badge, Button, Sheet } from '../components/ui';
+import {
+  detectPwaPlatform,
+  syncDocumentPwaMeta,
+  triggerPwaInstall,
+  usePwaInstall,
+} from '../lib/pwaInstall';
 import { useAuth } from './AuthContext';
 import { ChangePasswordModal } from './ChangePasswordModal';
+import { PwaInstallSheet } from './PwaInstallSheet';
 
 const OVERVIEW_ITEM = { to: '/admin', label: 'Ringkasan', mobileLabel: 'Ringkasan', icon: LayoutDashboard, end: true };
 const ORDERS_ITEM = { to: '/admin/transaksi', label: 'Transaksi', mobileLabel: 'Transaksi', icon: ReceiptText, end: false };
@@ -43,12 +51,52 @@ const WILAYAH_NAV_ITEM = {
   end: false,
 };
 
-export function AdminLayout({ children, initialPasswordModalOpen = false }) {
+export function AdminLayout({
+  children,
+  initialPasswordModalOpen = false,
+  initialInstallSheetOpen = false,
+  initialPwaState = null,
+  initialPwaPlatform = null,
+}) {
   const location = useLocation();
   const [isPasswordModalOpen, setIsPasswordModalOpen] = useState(
     initialPasswordModalOpen
   );
+  const [isInstallSheetOpen, setIsInstallSheetOpen] = useState(
+    initialInstallSheetOpen
+  );
+  const [installPlatform, setInstallPlatform] = useState(
+    () =>
+      initialPwaPlatform ??
+      (typeof navigator !== 'undefined'
+        ? detectPwaPlatform(navigator.userAgent, navigator.maxTouchPoints)
+        : { os: 'desktop', browser: 'chrome', isInApp: false })
+  );
   const [isMoreOpen, setIsMoreOpen] = useState(false);
+  const pwaInstall = usePwaInstall();
+  const effectivePwa = initialPwaState ?? pwaInstall;
+  const showInstallButton =
+    !effectivePwa.isStandalone && !effectivePwa.isInstalled;
+
+  useEffect(() => {
+    syncDocumentPwaMeta(location.pathname);
+  }, [location.pathname]);
+
+  const handleInstallClick = async () => {
+    if (effectivePwa.canPrompt) {
+      const result = await triggerPwaInstall();
+      if (result?.outcome === 'accepted' || result?.outcome === 'dismissed') {
+        return;
+      }
+    }
+    if (!initialPwaPlatform && typeof navigator !== 'undefined') {
+      setInstallPlatform(
+        detectPwaPlatform(navigator.userAgent, navigator.maxTouchPoints)
+      );
+    }
+    setIsInstallSheetOpen(true);
+  };
+
   const {
     role,
     activeVillage,
@@ -118,7 +166,7 @@ export function AdminLayout({ children, initialPasswordModalOpen = false }) {
   return (
     <div className="min-h-dvh bg-surface text-text">
       <header className="sticky top-0 z-30 border-b border-border bg-surface">
-        <div className="flex h-14 items-center justify-between gap-3 px-4 md:h-16 md:px-6 lg:px-8">
+        <div className="flex h-14 items-center justify-between gap-2 px-4 md:h-16 md:gap-3 md:px-6 lg:px-8">
           <div className="flex min-w-0 flex-1 items-center gap-2.5">
             <img
               src="/logo-kdkmp.jpg"
@@ -135,7 +183,26 @@ export function AdminLayout({ children, initialPasswordModalOpen = false }) {
             </span>
           </div>
 
-          <div className="flex shrink-0 items-center gap-2">
+          <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
+            {showInstallButton && (
+              <Button
+                type="button"
+                variant="secondary"
+                size="sm"
+                onClick={handleInstallClick}
+                title="Instal Aplikasi"
+                aria-label="Instal Aplikasi"
+                className="px-2.5 sm:px-3"
+              >
+                <Download
+                  className="h-4 w-4 shrink-0 text-primary-700"
+                  aria-hidden="true"
+                />
+                <span>
+                  Instal<span className="hidden sm:inline"> Aplikasi</span>
+                </span>
+              </Button>
+            )}
             <Button
               type="button"
               variant="secondary"
@@ -143,6 +210,7 @@ export function AdminLayout({ children, initialPasswordModalOpen = false }) {
               onClick={() => setIsPasswordModalOpen(true)}
               title="Ganti Kata Sandi"
               aria-label="Ganti Kata Sandi"
+              className="px-2.5 sm:px-3"
             >
               <KeyRound className="h-4 w-4 shrink-0" aria-hidden="true" />
               <span className="hidden sm:inline">Ganti Sandi</span>
@@ -152,6 +220,7 @@ export function AdminLayout({ children, initialPasswordModalOpen = false }) {
               variant="secondary"
               size="sm"
               onClick={signOut}
+              className="px-2.5 sm:px-3"
             >
               Keluar
             </Button>
@@ -306,6 +375,12 @@ export function AdminLayout({ children, initialPasswordModalOpen = false }) {
       <ChangePasswordModal
         open={isPasswordModalOpen}
         onClose={() => setIsPasswordModalOpen(false)}
+      />
+
+      <PwaInstallSheet
+        open={isInstallSheetOpen}
+        onClose={() => setIsInstallSheetOpen(false)}
+        platform={installPlatform}
       />
     </div>
   );

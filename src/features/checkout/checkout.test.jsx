@@ -211,7 +211,7 @@ describe('Checkout & WhatsApp (S07)', () => {
     const closedHtml = renderToStaticMarkup(
       <CheckoutClosedNotice village={SAMPLE_VILLAGE} now="21:15" />
     );
-    expect(closedHtml).toContain('Koperasi tutup. Diproses mulai');
+    expect(closedHtml).toContain('Koperasi tutup. Buka kembali');
     expect(closedHtml).toContain('07.00');
     expect(closedHtml).toContain('WIB.');
     expect(closedHtml).toContain('truncate');
@@ -225,7 +225,7 @@ describe('Checkout & WhatsApp (S07)', () => {
     const closedOvernightHtml = renderToStaticMarkup(
       <CheckoutClosedNotice village={overnightVillage} now="09:00" />
     );
-    expect(closedOvernightHtml).toContain('Koperasi tutup. Diproses mulai');
+    expect(closedOvernightHtml).toContain('Koperasi tutup. Buka kembali');
     expect(closedOvernightHtml).toContain('16.00');
     expect(closedOvernightHtml).toContain('WIB.');
   });
@@ -272,7 +272,8 @@ describe('Checkout & WhatsApp (S07)', () => {
     expect(diantarHtml).toContain('Alamat / Patokan RT-RW *');
     expect(diantarHtml).toContain('Nama penerima wajib diisi.');
     expect(diantarHtml).toContain('Alamat / patokan RT-RW wajib diisi.');
-    expect(diantarHtml).toContain('Koperasi tutup. Diproses mulai');
+    expect(diantarHtml).toContain('Koperasi tutup. Buka kembali');
+    expect(diantarHtml).toContain('disabled=""');
     expect(diantarHtml).not.toContain('Kosongkan keranjang');
 
     const pickupHtml = renderToStaticMarkup(
@@ -441,6 +442,7 @@ describe('Checkout & WhatsApp (S07)', () => {
           deliveryMethod: 'Ambil di Koperasi',
           paymentMethod: 'COD',
         },
+        now: '2026-12-01T10:00:00+07:00',
         onSubmitPublicOrder: async () => {
           throw new Error('Kuota habis.');
         },
@@ -475,6 +477,7 @@ describe('Checkout & WhatsApp (S07)', () => {
         paymentMethod: 'COD',
       },
       note: 'Jangan dibanting',
+      now: '2026-12-01T10:00:00+07:00',
       onRecordOrderLog: (payload) => recordOrderLog(payload, { isDemo: true }),
       onCreateOrder: (payload) => createOrder(payload, { isDemo: true }),
       onOpenWa: mockOpenWa,
@@ -553,6 +556,7 @@ describe('Checkout & WhatsApp (S07)', () => {
           deliveryMethod: 'Diantar',
           paymentMethod: 'COD',
         },
+        now: '2026-12-01T10:00:00+07:00',
         onOpenWa: vi.fn(() => ({ method: 'window.open' })),
       });
 
@@ -642,7 +646,7 @@ describe('Checkout & WhatsApp (S07)', () => {
     expect(freeSummaryHtml).toContain('Rp 35.000');
   });
 
-  it('shows Tutup Sementara notice with note even during opening hours (F2-03)', () => {
+  it('shows Tutup notice with note and blocks checkout when is_temp_closed or closed day', async () => {
     const htmlWithNote = renderToStaticMarkup(
       <CheckoutClosedNotice
         village={{
@@ -653,7 +657,7 @@ describe('Checkout & WhatsApp (S07)', () => {
         now="10:00"
       />
     );
-    expect(htmlWithNote).toContain('Tutup Sementara: Rapat pengurus koperasi');
+    expect(htmlWithNote).toContain('Tutup: Rapat pengurus koperasi');
 
     const htmlNoNote = renderToStaticMarkup(
       <CheckoutClosedNotice
@@ -665,7 +669,66 @@ describe('Checkout & WhatsApp (S07)', () => {
         now="10:00"
       />
     );
-    expect(htmlNoNote).toContain('Koperasi tutup sementara.');
+    expect(htmlNoNote).toContain('Koperasi sedang tutup.');
+
+    const closedSheetHtml = renderToStaticMarkup(
+      <CheckoutSheet
+        open
+        village={{
+          ...SAMPLE_VILLAGE,
+          is_temp_closed: true,
+          temp_close_note: 'Tutup mendadak',
+        }}
+        items={SAMPLE_ITEMS}
+        now="10:00"
+      />
+    );
+    expect(closedSheetHtml).toContain('Tutup: Tutup mendadak');
+    expect(closedSheetHtml).toContain('disabled=""');
+
+    expect(() =>
+      submitCheckoutOrder({
+        village: {
+          ...SAMPLE_VILLAGE,
+          is_temp_closed: true,
+        },
+        items: SAMPLE_ITEMS,
+        buyer: {
+          name: 'Pak Budi',
+          address: 'RT 01',
+          deliveryMethod: 'Diantar',
+          paymentMethod: 'COD',
+        },
+        now: '2026-12-01T10:00:00+07:00',
+        onOpenWa: vi.fn(),
+      })
+    ).toThrow(/Koperasi sedang tutup/i);
+
+    await expect(
+      submitCheckoutOrderWithLimits({
+        village: {
+          ...SAMPLE_VILLAGE,
+          operating_hours: {
+            mon: { is_open: true, open: '08:00', close: '17:00' },
+            tue: { is_open: true, open: '08:00', close: '17:00' },
+            wed: { is_open: true, open: '08:00', close: '17:00' },
+            thu: { is_open: true, open: '08:00', close: '17:00' },
+            fri: { is_open: true, open: '08:00', close: '17:00' },
+            sat: { is_open: true, open: '08:00', close: '17:00' },
+            sun: { is_open: false, open: '08:00', close: '17:00' },
+          },
+        },
+        items: SAMPLE_ITEMS,
+        buyer: {
+          name: 'Pak Budi',
+          address: 'RT 01',
+          deliveryMethod: 'Diantar',
+          paymentMethod: 'COD',
+        },
+        now: '2026-12-20T10:00:00+07:00',
+        onOpenWa: vi.fn(),
+      })
+    ).rejects.toThrow(/Koperasi sedang tutup/i);
   });
 
   it('includes delivery fee in submitCheckoutOrder WA message and total (F2-03)', async () => {
@@ -993,6 +1056,93 @@ describe('Checkout & WhatsApp (S07)', () => {
     ]);
     expect(submitRes.message).toContain('Cleo 220ml (4x)');
     expect(submitRes.message).toContain('Cleo 220ml (1 ctn @24 botol)');
+  });
+
+  it('hides delivery options & ongkir when delivery_enabled is false and renders dynamic payment_methods (default Cash)', () => {
+    // 1. validateCheckoutForm with deliveryEnabled = false does not require address
+    const validPickupOnly = validateCheckoutForm(
+      {
+        name: 'Ibu Dewi',
+        address: '',
+        deliveryMethod: 'Diantar',
+        paymentMethod: 'Cash',
+      },
+      { deliveryEnabled: false }
+    );
+    expect(validPickupOnly.isValid).toBe(true);
+    expect(validPickupOnly.errors).toEqual({});
+
+    // 2. Default payment_methods is ['Cash'] and delivery_enabled = false hides Pengiriman, Alamat, & Ongkir
+    const pickupOnlyHtml = renderToStaticMarkup(
+      <CheckoutSheet
+        open
+        village={{
+          ...SAMPLE_VILLAGE,
+          delivery_enabled: false,
+          delivery_fee: 5000,
+          free_delivery_min: 100000,
+        }}
+        items={SAMPLE_ITEMS}
+        now="10:00"
+      />
+    );
+    expect(pickupOnlyHtml).not.toContain('Pengiriman *');
+    expect(pickupOnlyHtml).not.toContain('Alamat / Patokan RT-RW *');
+    expect(pickupOnlyHtml).not.toContain('>Ongkir');
+    expect(pickupOnlyHtml).toContain('Pembayaran *');
+    expect(pickupOnlyHtml).toContain('>Cash<');
+
+    // 3. Custom payment_methods added by admin appear in CheckoutSheet
+    const customPaymentHtml = renderToStaticMarkup(
+      <CheckoutSheet
+        open
+        village={{
+          ...SAMPLE_VILLAGE,
+          delivery_enabled: true,
+          payment_methods: ['Cash', 'QRIS', 'Transfer Bank'],
+        }}
+        items={SAMPLE_ITEMS}
+        now="10:00"
+        initialBuyer={{
+          name: 'Pak Rudi',
+          address: 'RT 01',
+          deliveryMethod: 'Diantar',
+          paymentMethod: 'QRIS',
+        }}
+      />
+    );
+    expect(customPaymentHtml).toContain('Pengiriman *');
+    expect(customPaymentHtml).toContain('>Cash<');
+    expect(customPaymentHtml).toContain('>QRIS<');
+    expect(customPaymentHtml).toContain('>Transfer Bank<');
+
+    // 4. submitCheckoutOrder forces Ambil di Koperasi & 0 deliveryFee when delivery_enabled is false
+    const result = submitCheckoutOrder({
+      village: {
+        ...SAMPLE_VILLAGE,
+        delivery_enabled: false,
+        delivery_fee: 5000,
+        payment_methods: ['Cash', 'QRIS'],
+      },
+      items: [{ productId: 'p1', name: 'Beras 5kg', unit: 'karung', price: 72000, qty: 1 }],
+      buyer: {
+        name: 'Ibu Dewi',
+        address: 'Alamat Lama Di Storage',
+        deliveryMethod: 'Diantar',
+        paymentMethod: 'QRIS',
+      },
+      now: '2026-12-01T10:00:00+07:00',
+      onRecordOrderLog: vi.fn(),
+      onCreateOrder: vi.fn(),
+      onOpenWa: vi.fn(() => ({ method: 'window.open' })),
+    });
+    expect(result.deliveryFee).toBe(0);
+    expect(result.grandTotal).toBe(72000);
+    expect(result.buyer.deliveryMethod).toBe('Ambil di Koperasi');
+    expect(result.buyer.paymentMethod).toBe('QRIS');
+    expect(result.message).toContain('- Pengiriman : Ambil di Koperasi');
+    expect(result.message).toContain('- Pembayaran : QRIS');
+    expect(result.message).not.toContain('- Alamat');
   });
 });
 

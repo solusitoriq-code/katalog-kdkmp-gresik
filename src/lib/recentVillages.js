@@ -56,6 +56,11 @@ function toVillageSnapshot(village) {
     logo_url: village.logo_url || null,
     opening_hour: village.opening_hour || '07:00',
     closing_hour: village.closing_hour || '20:00',
+    operating_hours: village.operating_hours ?? null,
+    delivery_enabled: village.delivery_enabled !== false,
+    payment_methods: Array.isArray(village.payment_methods) ? village.payment_methods : null,
+    is_temp_closed: Boolean(village.is_temp_closed),
+    temp_close_note: village.temp_close_note ?? null,
     product_count: Number(village.product_count ?? 0),
   };
 }

@@ -13,6 +13,7 @@ import {
   DateText,
   SearchableSelect,
   Pagination,
+  Switch,
 } from './index';
 
 describe('UI primitives', () => {
@@ -204,6 +205,24 @@ describe('UI primitives', () => {
     );
     expect(htmlSingle).toContain('Menampilkan');
     expect(htmlSingle).not.toContain('Halaman 2');
+  });
+
+  it('renders Switch with role="switch", aria-checked, 44px touch target, and disabled state', () => {
+    const offHtml = renderToStaticMarkup(
+      <Switch checked={false} onChange={() => {}} aria-label="Tutup" />
+    );
+    expect(offHtml).toContain('role="switch"');
+    expect(offHtml).toContain('aria-checked="false"');
+    expect(offHtml).toContain('aria-label="Tutup"');
+    expect(offHtml).toContain('min-h-11 min-w-11');
+    expect(offHtml).toContain('bg-surface-3');
+
+    const onHtml = renderToStaticMarkup(
+      <Switch checked={true} onChange={() => {}} aria-label="Tutup" disabled />
+    );
+    expect(onHtml).toContain('aria-checked="true"');
+    expect(onHtml).toContain('bg-primary-700');
+    expect(onHtml).toContain('disabled=""');
   });
 });
 

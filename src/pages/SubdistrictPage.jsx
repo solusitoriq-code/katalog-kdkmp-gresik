@@ -11,10 +11,15 @@ import {
 import { getSubdistricts, getVillageDirectory } from '../lib/publicApi';
 import { useQuery } from '../lib/hooks/useQuery';
 import { useDebouncedValue } from '../lib/hooks/useDebouncedValue';
+import { useLiveClock } from '../lib/hooks/useLiveClock';
+import { usePublicFreshness } from '../lib/hooks/usePublicFreshness';
 import { matchesTextFields } from '../lib/search';
 import { NotFoundPage } from './NotFoundPage';
 
+const DIRECTORY_BUST_PREFIXES = ['directory:', 'subdistricts:'];
+
 export function SubdistrictPage() {
+  const liveNow = useLiveClock();
   const { kecamatan } = useParams();
   const kecSlug = String(kecamatan ?? '').trim().toLowerCase();
   const isReserved = !kecSlug || isReservedSlug(kecSlug);
@@ -63,6 +68,20 @@ export function SubdistrictPage() {
     [kecSlug],
     { enabled: !isReserved }
   );
+
+  const handleFreshnessSync = useCallback(() => {
+    void refetch({ force: true });
+  }, [refetch]);
+
+  usePublicFreshness({
+    enabled: !isReserved,
+    hasData: Boolean(data),
+    cacheKey: kecSlug ? `directory:${kecSlug}` : '',
+    bustPrefixes: DIRECTORY_BUST_PREFIXES,
+    mountStaleMs: 15_000,
+    focusThrottleMs: 15_000,
+    onSync: handleFreshnessSync,
+  });
 
   const handleClearSearch = useCallback(() => {
     lastSyncedQRef.current = '';
@@ -192,6 +211,7 @@ export function SubdistrictPage() {
             <VillageCard
               key={village.id || `${village.subdistrict_slug}-${village.slug}`}
               village={village}
+              now={liveNow}
             />
           ))}
         </div>

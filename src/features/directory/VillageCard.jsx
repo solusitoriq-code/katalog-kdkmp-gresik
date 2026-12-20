@@ -1,7 +1,7 @@
 import { Link } from 'react-router';
 import { Badge, Num } from '../../components/ui';
 import { CooperativeLogo } from '../../components/CooperativeLogo';
-import { getStoreStatus } from '../../lib/storeHours';
+import { getVillageStoreStatus } from '../../lib/storeHours';
 import {
   formatVillageLocation,
   saveLastVisitedVillage,
@@ -12,15 +12,7 @@ export function VillageCard({ village, now, onSelect, className = '' }) {
 
   const href = `/${village.subdistrict_slug}/${village.slug}`;
   const locationLabel = formatVillageLocation(village);
-  const storeStatus = getStoreStatus(
-    village.opening_hour,
-    village.closing_hour,
-    now,
-    {
-      isTempClosed: village.is_temp_closed,
-      tempCloseNote: village.temp_close_note,
-    }
-  );
+  const storeStatus = getVillageStoreStatus(village, now);
   const productCount = Number(village.product_count ?? 0);
 
   const handleClick = () => {

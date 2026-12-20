@@ -5,12 +5,24 @@ import {
   isGoogleDriveImageUrl,
   resolveProductImageSources,
 } from './image';
-import { getCache, setCache, clearCache, invalidateCache, withCache } from './cache';
+import {
+  getCache,
+  getCacheEntry,
+  setCache,
+  clearCache,
+  invalidateCache,
+  withCache,
+  CACHE_BUST_PREFIX,
+} from './cache';
 import { isSupabaseConfigured, isDemoMode } from './supabase';
 import {
   getSubdistricts,
   getVillageDirectory,
   getVillageCatalog,
+  getVillageLiveStatus,
+  patchCachedVillage,
+  hasVillageLiveChanges,
+  mergeVillageLivePatch,
   recordOrderLog,
   createOrder,
   checkPublicPurchaseLimit,
@@ -2053,6 +2065,7 @@ describe('Per-KDKMP Product Purchase Limits (Demo & Live RPC)', () => {
           deliveryMethod: 'Ambil di Koperasi',
           paymentMethod: 'COD',
           items: [{ product_id: adoptedCleo.id, name: adoptedCleo.name, qty: 1, price: 30000, unit: 'ctn' }],
+          now: '2026-12-01T10:00:00+07:00',
         },
         { demo: true }
       )
@@ -2134,6 +2147,7 @@ describe('Per-KDKMP Product Purchase Limits (Demo & Live RPC)', () => {
           { product_id: adoptedCleo.id, name: refreshedCleo.name, qty: 4, price: 2500, unit: 'botol' },
           { product_id: adoptedCleo.id, name: refreshedCleo.name, qty: 2, price: 999999, unit: 'ctn' },
         ],
+        now: '2026-12-01T10:00:00+07:00',
       },
       { demo: true }
     );
@@ -2232,9 +2246,320 @@ describe('Per-KDKMP Product Purchase Limits (Demo & Live RPC)', () => {
               conversion_factor: 12,
             },
           ],
+          now: '2026-12-01T10:00:00+07:00',
         },
         { demo: true }
       )
     ).rejects.toThrow(/hanya dapat dibeli eceran/i);
+
+    // 6. Per-day operating_hours + Tutup switch persistence & checkout block
+    const updatedHours = {
+      mon: { is_open: true, open: '08:00', close: '17:00' },
+      tue: { is_open: true, open: '08:00', close: '17:00' },
+      wed: { is_open: true, open: '08:00', close: '17:00' },
+      thu: { is_open: true, open: '08:00', close: '17:00' },
+      fri: { is_open: true, open: '08:00', close: '15:00' },
+      sat: { is_open: true, open: '09:00', close: '14:00' },
+      sun: { is_open: false, open: '08:00', close: '17:00' },
+    };
+
+    const savedSchedule = await updateAdminVillageSettings(
+      GOLOKAN_VILLAGE_ID,
+      {
+        business_name: 'KDKMP Desa Golokan',
+        whatsapp_number: '6281234567801',
+        operating_hours: updatedHours,
+        is_temp_closed: false,
+      },
+      { isDemo: true, actorUserId: ADMIN_GOLOKAN_ID }
+    );
+    expect(savedSchedule.operating_hours.fri).toEqual({
+      is_open: true,
+      open: '08:00',
+      close: '15:00',
+    });
+    expect(savedSchedule.operating_hours.sun.is_open).toBe(false);
+
+    const catalogAfterHours = await apiGetVillageCatalog('sidayu', 'golokan', {
+      demo: true,
+      force: true,
+    });
+    expect(catalogAfterHours.village.operating_hours.sun.is_open).toBe(false);
+
+    // Closed day (Sunday) blocks submitPublicOrder
+    await expect(
+      submitPublicOrder(
+        {
+          villageId: GOLOKAN_VILLAGE_ID,
+          customerName: 'Ibu Minggu',
+          deliveryMethod: 'Ambil di Koperasi',
+          paymentMethod: 'COD',
+          items: [{ product_id: adoptedCleo.id, name: adoptedCleo.name, qty: 1, price: 2500, unit: 'botol' }],
+          now: '2026-12-20T10:00:00+07:00',
+        },
+        { demo: true }
+      )
+    ).rejects.toThrow(/Koperasi sedang tutup/i);
+
+    // Manual Tutup = true overrides open day & open hour
+    await updateAdminVillageSettings(
+      GOLOKAN_VILLAGE_ID,
+      {
+        business_name: 'KDKMP Desa Golokan',
+        whatsapp_number: '6281234567801',
+        operating_hours: updatedHours,
+        is_temp_closed: true,
+        temp_close_note: 'Tutup mendadak',
+      },
+      { isDemo: true, actorUserId: ADMIN_GOLOKAN_ID }
+    );
+    await expect(
+      submitPublicOrder(
+        {
+          villageId: GOLOKAN_VILLAGE_ID,
+          customerName: 'Ibu Senin',
+          deliveryMethod: 'Ambil di Koperasi',
+          paymentMethod: 'COD',
+          items: [{ product_id: adoptedCleo.id, name: adoptedCleo.name, qty: 1, price: 2500, unit: 'botol' }],
+          now: '2026-12-21T10:00:00+07:00',
+        },
+        { demo: true }
+      )
+    ).rejects.toThrow(/Koperasi sedang tutup/i);
+
+    // 7. delivery_enabled & payment_methods persistence + public checkout validation
+    const savedDeliveryAndPay = await updateAdminVillageSettings(
+      GOLOKAN_VILLAGE_ID,
+      {
+        business_name: 'KDKMP Desa Golokan',
+        whatsapp_number: '6281234567801',
+        operating_hours: updatedHours,
+        is_temp_closed: false,
+        delivery_enabled: false,
+        payment_methods: ['Cash', 'QRIS', 'Transfer Bank'],
+      },
+      { isDemo: true, actorUserId: ADMIN_GOLOKAN_ID }
+    );
+    expect(savedDeliveryAndPay.delivery_enabled).toBe(false);
+    expect(savedDeliveryAndPay.payment_methods).toEqual(['Cash', 'QRIS', 'Transfer Bank']);
+
+    const catalogDeliveryPay = await apiGetVillageCatalog('sidayu', 'golokan', {
+      demo: true,
+      force: true,
+    });
+    expect(catalogDeliveryPay.village.delivery_enabled).toBe(false);
+    expect(catalogDeliveryPay.village.payment_methods).toEqual(['Cash', 'QRIS', 'Transfer Bank']);
+
+    await expect(
+      submitPublicOrder(
+        {
+          villageId: GOLOKAN_VILLAGE_ID,
+          customerName: 'Ibu Delivery Blocked',
+          deliveryMethod: 'Diantar',
+          paymentMethod: 'Cash',
+          items: [{ product_id: adoptedCleo.id, name: adoptedCleo.name, qty: 1, price: 2500, unit: 'botol' }],
+          now: '2026-12-21T10:00:00+07:00',
+        },
+        { demo: true }
+      )
+    ).rejects.toThrow(/tidak melayani pengiriman/i);
+
+    await expect(
+      submitPublicOrder(
+        {
+          villageId: GOLOKAN_VILLAGE_ID,
+          customerName: 'Ibu Payment Invalid',
+          deliveryMethod: 'Ambil di Koperasi',
+          paymentMethod: 'Kartu Kredit',
+          items: [{ product_id: adoptedCleo.id, name: adoptedCleo.name, qty: 1, price: 2500, unit: 'botol' }],
+          now: '2026-12-21T10:00:00+07:00',
+        },
+        { demo: true }
+      )
+    ).rejects.toThrow(/Pilihan pembayaran tidak tersedia/i);
+
+    const validCustomOrder = await submitPublicOrder(
+      {
+        villageId: GOLOKAN_VILLAGE_ID,
+        customerName: 'Ibu QRIS',
+        deliveryMethod: 'Ambil di Koperasi',
+        paymentMethod: 'QRIS',
+        items: [{ product_id: adoptedCleo.id, name: adoptedCleo.name, qty: 1, price: 2500, unit: 'botol' }],
+        now: '2026-12-21T10:00:00+07:00',
+      },
+      { demo: true }
+    );
+    expect(validCustomOrder.delivery_method).toBe('Ambil di Koperasi');
+    expect(validCustomOrder.payment_method).toBe('QRIS');
+  });
+
+  it('invalidates cross-tab cache via localStorage bust tokens, syncs demo_villages across tabs, and patches live village status', async () => {
+    const createMemoryStorage = () => {
+      const store = new Map();
+      return {
+        get length() {
+          return store.size;
+        },
+        key(index) {
+          return Array.from(store.keys())[index] ?? null;
+        },
+        getItem(k) {
+          return store.has(k) ? store.get(k) : null;
+        },
+        setItem(k, v) {
+          store.set(String(k), String(v));
+        },
+        removeItem(k) {
+          store.delete(String(k));
+        },
+        clear() {
+          store.clear();
+        },
+      };
+    };
+
+    const prevWindow = globalThis.window;
+    const mockSessionStorage = createMemoryStorage();
+    const mockLocalStorage = createMemoryStorage();
+    globalThis.window = {
+      sessionStorage: mockSessionStorage,
+      localStorage: mockLocalStorage,
+    };
+
+    try {
+      clearCache();
+      resetDemoAdminData();
+
+      // 1. Hydrate from sessionStorage marks fromSession = true, while fresh setCache marks false
+      const sessionOnlyEntry = {
+        data: { village: { id: GOLOKAN_VILLAGE_ID, is_temp_closed: false }, products: [] },
+        cachedAt: Date.now() - 20_000,
+        expiresAt: Date.now() + 280_000,
+        bustToken: null,
+      };
+      mockSessionStorage.setItem(
+        'kdkmp_cache:catalog:sidayu:golokan',
+        JSON.stringify(sessionOnlyEntry)
+      );
+      const hydrated = getCacheEntry('catalog:sidayu:golokan');
+      expect(hydrated?.source).toBe('session');
+      expect(hydrated?.fromSession).toBe(true);
+      expect(hydrated?.data?.village?.is_temp_closed).toBe(false);
+
+      // 2. Cross-tab bust invalidation rejects older sessionStorage/memoryCache entries
+      invalidateVillageCatalogCache();
+      expect(mockLocalStorage.getItem(`${CACHE_BUST_PREFIX}catalog:`)).toBeTruthy();
+      expect(getCache('catalog:sidayu:golokan')).toBeUndefined();
+
+      // 3. Populate catalog & directory cache as a buyer tab
+      const initialCatalog = await getVillageCatalog('sidayu', 'golokan', {
+        demo: true,
+        force: true,
+      });
+      const initialDirectory = await getVillageDirectory({ demo: true, force: true });
+      expect(initialCatalog?.village?.is_temp_closed).toBe(false);
+      expect(initialDirectory.some((v) => v.slug === 'golokan' && !v.is_temp_closed)).toBe(true);
+
+      // Simulate another browser tab (admin) modifying kdkmp:demo_villages in localStorage
+      // without calling clearCache in this process's sessionStorage first
+      const updatedVillages = initialDirectory.map((v) =>
+        v.id === GOLOKAN_VILLAGE_ID
+          ? {
+              ...v,
+              is_temp_closed: true,
+              temp_close_note: 'Tutup mendadak',
+              operating_hours: {
+                ...v.operating_hours,
+                sun: { is_open: false, open: '07:00', close: '20:00' },
+              },
+              updated_at: '2026-12-20T09:00:00Z',
+            }
+          : v
+      );
+      mockLocalStorage.setItem(
+        'kdkmp:demo_villages',
+        JSON.stringify(updatedVillages)
+      );
+
+      // Live status check re-syncs demoVillages from localStorage and detects change
+      const liveVillage = await getVillageLiveStatus('sidayu', 'golokan', { demo: true });
+      expect(liveVillage?.is_temp_closed).toBe(true);
+      expect(liveVillage?.temp_close_note).toBe('Tutup mendadak');
+      expect(liveVillage?.operating_hours?.sun?.is_open).toBe(false);
+      expect(hasVillageLiveChanges(initialCatalog.village, liveVillage)).toBe(true);
+
+      // Patching cache updates both catalog and directory entries while preserving products
+      patchCachedVillage('sidayu', 'golokan', liveVillage);
+      const patchedCatalog = getCache('catalog:sidayu:golokan');
+      expect(patchedCatalog?.village?.is_temp_closed).toBe(true);
+      expect(patchedCatalog?.village?.operating_hours?.sun?.is_open).toBe(false);
+      expect(patchedCatalog?.products?.length).toBe(initialCatalog.products.length);
+      expect(hasVillageLiveChanges(patchedCatalog.village, liveVillage)).toBe(false);
+
+      const patchedDir = getCache('directory:all');
+      const patchedGolokanDir = patchedDir?.find((v) => v.id === GOLOKAN_VILLAGE_ID);
+      expect(patchedGolokanDir?.is_temp_closed).toBe(true);
+      expect(mergeVillageLivePatch(initialCatalog.village, liveVillage).temp_close_note).toBe(
+        'Tutup mendadak'
+      );
+    } finally {
+      clearCache();
+      resetDemoAdminData();
+      if (prevWindow === undefined) {
+        delete globalThis.window;
+      } else {
+        globalThis.window = prevWindow;
+      }
+    }
+  });
+
+  it('fetches single-row live status from v_village_directory in live Supabase mode', async () => {
+    vi.resetModules();
+    const eqCalls = [];
+    const liveRow = {
+      id: GOLOKAN_VILLAGE_ID,
+      subdistrict_slug: 'sidayu',
+      slug: 'golokan',
+      business_name: 'KDKMP Desa Golokan',
+      is_temp_closed: true,
+      temp_close_note: 'Tutup dari perangkat admin',
+      operating_hours: { sun: { is_open: false, open: '07:00', close: '20:00' } },
+      delivery_enabled: false,
+      payment_methods: ['Cash', 'QRIS'],
+      is_active: true,
+      updated_at: '2026-12-20T09:15:00Z',
+    };
+
+    vi.doMock('./supabase', () => ({
+      isDemoMode: () => false,
+      isSupabaseConfigured: () => true,
+      supabase: {
+        from: (table) => {
+          expect(table).toBe('v_village_directory');
+          const chain = {
+            select: () => chain,
+            eq: (col, val) => {
+              eqCalls.push([col, val]);
+              return chain;
+            },
+            maybeSingle: async () => ({ data: liveRow, error: null }),
+          };
+          return chain;
+        },
+      },
+    }));
+
+    try {
+      const freshPublicApi = await import('./publicApi');
+      const live = await freshPublicApi.getVillageLiveStatus(' Sidayu ', ' Golokan ');
+      expect(eqCalls).toEqual([
+        ['subdistrict_slug', 'sidayu'],
+        ['slug', 'golokan'],
+      ]);
+      expect(live).toEqual(liveRow);
+    } finally {
+      vi.doUnmock('./supabase');
+      vi.resetModules();
+    }
   });
 });

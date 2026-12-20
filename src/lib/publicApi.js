@@ -1,5 +1,12 @@
 import { supabase, isDemoMode } from './supabase';
-import { withCache, DEFAULT_TTL_MS, invalidateCache } from './cache';
+import {
+  withCache,
+  DEFAULT_TTL_MS,
+  invalidateCache,
+  getCacheEntry,
+  setCache,
+  CACHE_BUST_PREFIX,
+} from './cache';
 import { matchesTextFields } from './search';
 import { ORDER_STATUSES, readDemoSession } from './demoConstants';
 import { isValidKk, isValidNik, sanitizeDigitId } from './purchaseLimit';
@@ -33,6 +40,142 @@ export function invalidatePublicCache() {
   invalidateCache('subdistricts:');
   invalidateCache('directory:');
   invalidateCache('catalog:');
+}
+
+export { CACHE_BUST_PREFIX };
+
+const LIVE_VILLAGE_SYNC_FIELDS = [
+  'business_name',
+  'whatsapp_number',
+  'address',
+  'gmaps_url',
+  'logo_url',
+  'opening_hour',
+  'closing_hour',
+  'operating_hours',
+  'delivery_enabled',
+  'payment_methods',
+  'free_delivery_min',
+  'delivery_note',
+  'is_temp_closed',
+  'temp_close_note',
+  'delivery_fee',
+  'is_active',
+  'updated_at',
+];
+
+function areLiveFieldValuesEqual(a, b) {
+  if (a === b) return true;
+  if (a == null && b == null) return true;
+  if (a == null || b == null) return false;
+  if (typeof a === 'object' || typeof b === 'object') {
+    try {
+      return JSON.stringify(a) === JSON.stringify(b);
+    } catch {
+      return false;
+    }
+  }
+  return false;
+}
+
+export function hasVillageLiveChanges(currentVillage, liveVillage) {
+  if (!currentVillage && !liveVillage) return false;
+  if (!currentVillage || !liveVillage) return true;
+  return LIVE_VILLAGE_SYNC_FIELDS.some((field) => {
+    if (liveVillage[field] === undefined) return false;
+    return !areLiveFieldValuesEqual(currentVillage[field], liveVillage[field]);
+  });
+}
+
+export function mergeVillageLivePatch(currentVillage, liveVillage) {
+  if (!liveVillage) return currentVillage ?? null;
+  if (!currentVillage) return { ...liveVillage };
+  const merged = { ...currentVillage };
+  for (const field of LIVE_VILLAGE_SYNC_FIELDS) {
+    if (liveVillage[field] !== undefined) {
+      merged[field] = liveVillage[field];
+    }
+  }
+  return merged;
+}
+
+export async function getVillageLiveStatus(
+  kecamatan,
+  desa,
+  { demo = false } = {}
+) {
+  const kecSlug = String(kecamatan ?? '').trim().toLowerCase();
+  const desaSlug = String(desa ?? '').trim().toLowerCase();
+  if (!kecSlug || !desaSlug) return null;
+
+  if (isDemoActive(demo)) {
+    const { getDemoVillageCatalog } = await loadDemoData();
+    const catalog = getDemoVillageCatalog(kecSlug, desaSlug);
+    return catalog?.village ?? null;
+  }
+
+  const { data, error } = await supabase
+    .from('v_village_directory')
+    .select('*')
+    .eq('subdistrict_slug', kecSlug)
+    .eq('slug', desaSlug)
+    .maybeSingle();
+
+  if (error) throw error;
+  return data ?? null;
+}
+
+export function patchCachedVillage(
+  kecamatan,
+  desa,
+  liveVillage,
+  now = Date.now()
+) {
+  const kecSlug = String(kecamatan ?? '').trim().toLowerCase();
+  const desaSlug = String(desa ?? '').trim().toLowerCase();
+  if (!kecSlug || !desaSlug) return;
+
+  const catalogKey = `catalog:${kecSlug}:${desaSlug}`;
+  if (!liveVillage || liveVillage.is_active === false) {
+    invalidateCache(catalogKey);
+    invalidateCache('directory:');
+    return;
+  }
+
+  const catalogEntry = getCacheEntry(catalogKey, now);
+  if (catalogEntry?.data?.village) {
+    const remainingTtl = Math.max(1000, catalogEntry.expiresAt - now);
+    setCache(
+      catalogKey,
+      {
+        ...catalogEntry.data,
+        village: mergeVillageLivePatch(catalogEntry.data.village, liveVillage),
+      },
+      remainingTtl,
+      now
+    );
+  }
+
+  for (const dirKey of ['directory:all', `directory:${kecSlug}`]) {
+    const dirEntry = getCacheEntry(dirKey, now);
+    if (Array.isArray(dirEntry?.data)) {
+      const remainingTtl = Math.max(1000, dirEntry.expiresAt - now);
+      let updatedAny = false;
+      const nextRows = dirEntry.data.map((row) => {
+        const sameId =
+          liveVillage.id && row.id && String(row.id) === String(liveVillage.id);
+        const sameSlug =
+          String(row.subdistrict_slug ?? '').toLowerCase() === kecSlug &&
+          String(row.slug ?? '').toLowerCase() === desaSlug;
+        if (!sameId && !sameSlug) return row;
+        updatedAny = true;
+        return mergeVillageLivePatch(row, liveVillage);
+      });
+      if (updatedAny) {
+        setCache(dirKey, nextRows, remainingTtl, now);
+      }
+    }
+  }
 }
 
 export async function getSubdistricts({

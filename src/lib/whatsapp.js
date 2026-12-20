@@ -22,7 +22,14 @@ export function isValidPhone(rawPhone) {
   return /^62[0-9]{8,13}$/.test(normalized);
 }
 
-function resolveDeliveryInfo(buyer = {}) {
+function resolveDeliveryInfo(buyer = {}, village = null) {
+  if (village && typeof village === 'object' && village.delivery_enabled === false) {
+    return {
+      isPickup: true,
+      label: 'Ambil di Koperasi',
+    };
+  }
+
   const rawMethod = String(buyer.deliveryMethod || buyer.delivery || 'Diantar ke Rumah').trim();
   const lower = rawMethod.toLowerCase();
 
@@ -53,13 +60,13 @@ function resolveDeliveryInfo(buyer = {}) {
 }
 
 function resolvePaymentLabel(buyer = {}) {
-  const rawPayment = String(buyer.paymentMethod || buyer.payment || 'Bayar di Tempat (COD)').trim();
+  const rawPayment = String(buyer.paymentMethod || buyer.payment || 'Cash').trim();
   const lower = rawPayment.toLowerCase();
 
-  if (lower === 'cod' || lower === 'tunai' || lower.includes('bayar di tempat')) {
+  if (lower === 'cod' || lower.includes('bayar di tempat')) {
     return 'Bayar di Tempat (COD)';
   }
-  if (lower === 'transfer' || lower === 'qris' || lower === 'transfer-qris' || lower === 'transfer / qris') {
+  if (lower === 'transfer-qris' || lower === 'transfer / qris') {
     return 'Transfer / QRIS';
   }
   return rawPayment;
@@ -117,7 +124,7 @@ export function buildOrderMessage({
   const buyerNik = String(buyer?.nik || '').trim();
   const buyerAddress = String(buyer?.address || '').trim();
   const buyerNote = String(buyer?.note ?? buyer?.notes ?? buyer?.catatan ?? '').trim();
-  const { isPickup, label: deliveryLabel } = resolveDeliveryInfo(buyer);
+  const { isPickup, label: deliveryLabel } = resolveDeliveryInfo(buyer, village);
   const paymentLabel = resolvePaymentLabel(buyer);
 
   const shippingLines = [`- Nama       : ${buyerName}`];

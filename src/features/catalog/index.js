@@ -1,4 +1,4 @@
-export { StoreHeader } from './StoreHeader';
+export { StoreHeader, OperatingHoursSheet } from './StoreHeader';
 export { ProductCard } from './ProductCard';
 export { ProductDetailSheet } from './ProductDetailSheet';
 export {

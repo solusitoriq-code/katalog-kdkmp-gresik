@@ -10,13 +10,18 @@ import {
 import { getSubdistricts, getVillageDirectory } from '../lib/publicApi';
 import { useQuery } from '../lib/hooks/useQuery';
 import { useDebouncedValue } from '../lib/hooks/useDebouncedValue';
+import { useLiveClock } from '../lib/hooks/useLiveClock';
+import { usePublicFreshness } from '../lib/hooks/usePublicFreshness';
 import { matchesTextFields } from '../lib/search';
 import {
   getRecentVillages,
   resolveRecentVillages,
 } from '../lib/recentVillages';
 
+const DIRECTORY_BUST_PREFIXES = ['directory:', 'subdistricts:'];
+
 export function HomePage() {
+  const liveNow = useLiveClock();
   const [searchParams, setSearchParams] = useSearchParams();
   const urlQ = searchParams.get('q') ?? '';
   const selectedKec = (searchParams.get('kec') ?? '').trim().toLowerCase();
@@ -67,6 +72,26 @@ export function HomePage() {
     },
     []
   );
+
+  const handleFreshnessSync = useCallback(() => {
+    void refetch({ force: true });
+  }, [refetch]);
+
+  const handleStorageSync = useCallback(() => {
+    setRecentRaw(getRecentVillages());
+    void refetch({ force: true });
+  }, [refetch]);
+
+  usePublicFreshness({
+    enabled: true,
+    hasData: Boolean(data),
+    cacheKey: 'directory:all',
+    bustPrefixes: DIRECTORY_BUST_PREFIXES,
+    mountStaleMs: 15_000,
+    focusThrottleMs: 15_000,
+    onSync: handleFreshnessSync,
+    onStorageUpdate: handleStorageSync,
+  });
 
   const subdistricts = useMemo(() => data?.subdistricts ?? [], [data]);
   const allVillages = useMemo(() => data?.allVillages ?? [], [data]);
@@ -188,6 +213,7 @@ export function HomePage() {
               <VillageCard
                 key={`recent-${village.subdistrict_slug}-${village.slug}`}
                 village={village}
+                now={liveNow}
                 onSelect={() => setRecentRaw(getRecentVillages())}
               />
             ))}
@@ -236,6 +262,7 @@ export function HomePage() {
                       village.id || `${village.subdistrict_slug}-${village.slug}`
                     }
                     village={village}
+                    now={liveNow}
                     onSelect={() => setRecentRaw(getRecentVillages())}
                   />
                 ))}

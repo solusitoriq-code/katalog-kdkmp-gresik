@@ -14,6 +14,16 @@ import {
   normalizePurchaseLimitConfig,
   sanitizeDigitId,
 } from './purchaseLimit';
+import {
+  createDefaultOperatingHours,
+  getVillageStoreStatus,
+  normalizeOperatingHours,
+} from './storeHours';
+import {
+  DEFAULT_PAYMENT_METHODS,
+  isDeliveryEnabled,
+  normalizePaymentMethods,
+} from './villageOptions';
 
 export { SUPER_ADMIN_USER_ID, ORDER_STATUSES };
 
@@ -548,6 +558,9 @@ export const DEMO_VILLAGE_DIRECTORY = [
     logo_url: null,
     opening_hour: '07:00',
     closing_hour: '20:00',
+    operating_hours: createDefaultOperatingHours('07:00', '20:00'),
+    delivery_enabled: true,
+    payment_methods: [...DEFAULT_PAYMENT_METHODS],
     free_delivery_min: 50000,
     delivery_note: 'Gratis ongkir area Desa Golokan min. belanja Rp 50.000',
     is_temp_closed: false,
@@ -577,6 +590,9 @@ export const DEMO_VILLAGE_DIRECTORY = [
     logo_url: null,
     opening_hour: '16:00',
     closing_hour: '01:00',
+    operating_hours: createDefaultOperatingHours('16:00', '01:00'),
+    delivery_enabled: true,
+    payment_methods: [...DEFAULT_PAYMENT_METHODS],
     free_delivery_min: 40000,
     delivery_note: 'Gratis ongkir area Desa Sukorejo min. belanja Rp 40.000',
     is_temp_closed: false,
@@ -606,6 +622,9 @@ export const DEMO_VILLAGE_DIRECTORY = [
     logo_url: null,
     opening_hour: '07:00',
     closing_hour: '20:00',
+    operating_hours: createDefaultOperatingHours('07:00', '20:00'),
+    delivery_enabled: true,
+    payment_methods: [...DEFAULT_PAYMENT_METHODS],
     free_delivery_min: 50000,
     delivery_note: 'Gratis ongkir area Desa Sukorejo Kec. Bungah',
     is_temp_closed: false,
@@ -642,12 +661,20 @@ function toCatalogVillageShape(dirRow) {
     logo_url: dirRow.logo_url,
     opening_hour: dirRow.opening_hour,
     closing_hour: dirRow.closing_hour,
+    operating_hours: normalizeOperatingHours(
+      dirRow.operating_hours,
+      dirRow.opening_hour,
+      dirRow.closing_hour
+    ),
+    delivery_enabled: dirRow.delivery_enabled !== false,
+    payment_methods: normalizePaymentMethods(dirRow.payment_methods),
     free_delivery_min: dirRow.free_delivery_min,
     delivery_note: dirRow.delivery_note,
     is_temp_closed: Boolean(dirRow.is_temp_closed),
     temp_close_note: dirRow.temp_close_note ?? null,
     delivery_fee: Math.max(0, Math.round(Number(dirRow.delivery_fee ?? 0) || 0)),
     is_active: dirRow.is_active,
+    updated_at: dirRow.updated_at ?? null,
   };
 }
 
@@ -822,6 +849,24 @@ function writePersistedDemoSubdistricts(subdistricts) {
   }
 }
 
+let lastSyncedVillagesRaw = null;
+
+function normalizeDemoVillagesList(parsed) {
+  return parsed.map((v) => ({
+    ...v,
+    operating_hours: normalizeOperatingHours(
+      v.operating_hours,
+      v.opening_hour,
+      v.closing_hour
+    ),
+    delivery_enabled: v.delivery_enabled !== false,
+    payment_methods: normalizePaymentMethods(v.payment_methods),
+    is_temp_closed: Boolean(v.is_temp_closed),
+    temp_close_note: v.temp_close_note ?? null,
+    delivery_fee: Math.max(0, Math.round(Number(v.delivery_fee ?? 0) || 0)),
+  }));
+}
+
 function readPersistedDemoVillages() {
   try {
     if (typeof window !== 'undefined' && window.localStorage) {
@@ -829,31 +874,48 @@ function readPersistedDemoVillages() {
       if (raw) {
         const parsed = JSON.parse(raw);
         if (Array.isArray(parsed) && parsed.length > 0) {
-          return parsed.map((v) => ({
-            ...v,
-            is_temp_closed: Boolean(v.is_temp_closed),
-            temp_close_note: v.temp_close_note ?? null,
-            delivery_fee: Math.max(0, Math.round(Number(v.delivery_fee ?? 0) || 0)),
-          }));
+          lastSyncedVillagesRaw = raw;
+          return normalizeDemoVillagesList(parsed);
         }
       }
     }
   } catch {
     // ignore storage errors
   }
+  lastSyncedVillagesRaw = null;
   return INITIAL_VILLAGE_DIRECTORY.map((v) => ({ ...v }));
+}
+
+function syncDemoVillagesFromStorage() {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return;
+    const raw = window.localStorage.getItem(DEMO_VILLAGES_STORAGE_KEY);
+    if (raw === lastSyncedVillagesRaw) return;
+    if (!raw) {
+      demoVillages = INITIAL_VILLAGE_DIRECTORY.map((v) => ({ ...v }));
+      lastSyncedVillagesRaw = null;
+      return;
+    }
+    const parsed = JSON.parse(raw);
+    if (Array.isArray(parsed) && parsed.length > 0) {
+      demoVillages = normalizeDemoVillagesList(parsed);
+      lastSyncedVillagesRaw = raw;
+    }
+  } catch {
+    // ignore storage errors
+  }
 }
 
 function writePersistedDemoVillages(villages) {
   try {
     if (typeof window !== 'undefined' && window.localStorage) {
       if (villages) {
-        window.localStorage.setItem(
-          DEMO_VILLAGES_STORAGE_KEY,
-          JSON.stringify(villages)
-        );
+        const serialized = JSON.stringify(villages);
+        window.localStorage.setItem(DEMO_VILLAGES_STORAGE_KEY, serialized);
+        lastSyncedVillagesRaw = serialized;
       } else {
         window.localStorage.removeItem(DEMO_VILLAGES_STORAGE_KEY);
+        lastSyncedVillagesRaw = null;
       }
     }
   } catch {
@@ -1144,6 +1206,7 @@ export const DEMO_CATALOGS = {
 };
 
 export function getDemoSubdistricts({ all = false } = {}) {
+  syncDemoVillagesFromStorage();
   const list = demoSubdistricts.map((s) => {
     const vCount = demoVillages.filter((v) => v.subdistrict_id === s.id).length;
     return {
@@ -1237,6 +1300,7 @@ export function toggleDemoSubdistrictActive(id, isActive) {
 }
 
 export function getDemoVillages({ all = true, subdistrictId = '' } = {}) {
+  syncDemoVillagesFromStorage();
   let list = demoVillages.map((v) => {
     const prods = demoProductsByVillage[v.id] || [];
     const sub = demoSubdistricts.find((s) => s.id === v.subdistrict_id);
@@ -1310,6 +1374,13 @@ export function createDemoVillage(payload = {}) {
     logo_url: null,
     opening_hour: payload.opening_hour || '07:00',
     closing_hour: payload.closing_hour || '20:00',
+    operating_hours: normalizeOperatingHours(
+      payload.operating_hours,
+      payload.opening_hour || '07:00',
+      payload.closing_hour || '20:00'
+    ),
+    delivery_enabled: payload.delivery_enabled !== false,
+    payment_methods: normalizePaymentMethods(payload.payment_methods),
     free_delivery_min: Number(payload.free_delivery_min) || 0,
     delivery_note: String(payload.delivery_note ?? '').trim() || null,
     is_temp_closed: Boolean(payload.is_temp_closed),
@@ -1399,6 +1470,7 @@ export function toggleDemoVillageActive(id, isActive) {
 }
 
 export function getDemoVillageDirectory() {
+  syncDemoVillagesFromStorage();
   return demoVillages.map((v) => {
     const prods = demoProductsByVillage[v.id] || [];
     return {
@@ -1410,6 +1482,7 @@ export function getDemoVillageDirectory() {
 }
 
 export function getDemoVillageById(villageId) {
+  syncDemoVillagesFromStorage();
   const vid = String(villageId ?? '').trim();
   if (!vid) return null;
   const found = demoVillages.find((v) => v.id === vid);
@@ -1423,6 +1496,7 @@ export function getDemoVillageById(villageId) {
 }
 
 export function updateDemoVillageById(villageId, patch = {}) {
+  syncDemoVillagesFromStorage();
   const vid = String(villageId ?? '').trim();
   if (!vid) return null;
   const idx = demoVillages.findIndex((v) => v.id === vid);
@@ -1438,6 +1512,7 @@ export function updateDemoVillageById(villageId, patch = {}) {
 }
 
 export function getDemoVillageCatalog(kecamatan, desa) {
+  syncDemoVillagesFromStorage();
   const kecSlug = String(kecamatan ?? '').trim().toLowerCase();
   const desaSlug = String(desa ?? '').trim().toLowerCase();
   const key = `${kecSlug}/${desaSlug}`;
@@ -4066,11 +4141,31 @@ export function checkDemoAdminPurchaseLimit({
 }
 
 export function submitDemoPublicOrder(payload = {}) {
+  syncDemoVillagesFromStorage();
   const vid = String(payload.villageId ?? payload.village_id ?? '').trim();
   const village = demoVillages.find((v) => v.id === vid);
   const sub = village ? demoSubdistricts.find((s) => s.id === village.subdistrict_id) : null;
   if (!village || !village.is_active || !sub || !sub.is_active) {
     throw new Error('KDKMP tidak aktif atau tidak ditemukan.');
+  }
+
+  const storeStatus = getVillageStoreStatus(village, payload.now || new Date());
+  if (!storeStatus.isOpen) {
+    throw new Error('Koperasi sedang tutup. Checkout tidak dapat diproses.');
+  }
+
+  const rawDelivery = String(payload.deliveryMethod ?? payload.delivery_method ?? 'Diantar').trim() || 'Diantar';
+  if (!isDeliveryEnabled(village) && rawDelivery !== 'Ambil di Koperasi') {
+    throw new Error('Koperasi ini tidak melayani pengiriman.');
+  }
+
+  const rawPayment = String(payload.paymentMethod ?? payload.payment_method ?? DEFAULT_PAYMENT_METHODS[0]).trim() || DEFAULT_PAYMENT_METHODS[0];
+  const allowedMethods = normalizePaymentMethods(village.payment_methods);
+  const paymentMatched = allowedMethods.some(
+    (m) => m.toLowerCase() === rawPayment.toLowerCase()
+  ) || (rawPayment.toLowerCase() === 'cod' && allowedMethods.some((m) => m.toLowerCase() === 'cash'));
+  if (!paymentMatched) {
+    throw new Error('Pilihan pembayaran tidak tersedia untuk koperasi ini.');
   }
 
   const cleanName = String(payload.customerName ?? payload.customer_name ?? '').trim();

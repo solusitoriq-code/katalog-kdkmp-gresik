@@ -18,6 +18,10 @@ import {
   invalidateVillageCatalogCache,
   invalidateSubdistrictCache,
   invalidatePublicCache,
+  getVillageLiveStatus,
+  patchCachedVillage,
+  hasVillageLiveChanges,
+  mergeVillageLivePatch,
 } from './publicApi';
 import {
   PURCHASE_LIMIT_IDENTITY_OPTIONS,
@@ -29,6 +33,16 @@ import {
 } from './purchaseLimit';
 import { isReservedSlug } from '../config/reservedSlugs';
 import { normalizePhone, isValidPhone } from './whatsapp';
+import {
+  deriveSummaryHoursFromOperatingHours,
+  normalizeOperatingHours,
+  validateOperatingHours,
+} from './storeHours';
+import {
+  DEFAULT_PAYMENT_METHODS,
+  normalizePaymentMethods,
+  validatePaymentMethods,
+} from './villageOptions';
 import { getJakartaTodayDateString, shiftIsoDate } from './inventory';
 import {
   PRODUCT_IMAGES_BUCKET,
@@ -156,6 +170,8 @@ function normalizeAdminVillage(row) {
   const sub = Array.isArray(row.subdistricts)
     ? row.subdistricts[0]
     : row.subdistricts;
+  const openingHour = String(row.opening_hour ?? '07:00').slice(0, 5);
+  const closingHour = String(row.closing_hour ?? '20:00').slice(0, 5);
   return {
     id: row.id,
     code: row.code,
@@ -172,8 +188,15 @@ function normalizeAdminVillage(row) {
     address: row.address,
     gmaps_url: row.gmaps_url,
     logo_url: row.logo_url,
-    opening_hour: String(row.opening_hour ?? '07:00').slice(0, 5),
-    closing_hour: String(row.closing_hour ?? '20:00').slice(0, 5),
+    opening_hour: openingHour,
+    closing_hour: closingHour,
+    operating_hours: normalizeOperatingHours(
+      row.operating_hours,
+      openingHour,
+      closingHour
+    ),
+    delivery_enabled: row.delivery_enabled !== false,
+    payment_methods: normalizePaymentMethods(row.payment_methods),
     free_delivery_min: Number(row.free_delivery_min ?? 0),
     delivery_note: row.delivery_note,
     is_temp_closed: Boolean(row.is_temp_closed),
@@ -458,7 +481,7 @@ async function fetchAdminProfileUncached(uid, useDemo) {
     const { data: villageRow, error: villageErr } = await supabase
       .from('villages')
       .select(
-        'id, code, subdistrict_id, name, slug, type, business_name, whatsapp_number, address, gmaps_url, logo_url, opening_hour, closing_hour, free_delivery_min, delivery_note, is_temp_closed, temp_close_note, delivery_fee, is_active, subdistricts(id, code, name, slug, is_active, sort_order)'
+        'id, code, subdistrict_id, name, slug, type, business_name, whatsapp_number, address, gmaps_url, logo_url, opening_hour, closing_hour, operating_hours, delivery_enabled, payment_methods, free_delivery_min, delivery_note, is_temp_closed, temp_close_note, delivery_fee, is_active, subdistricts(id, code, name, slug, is_active, sort_order)'
       )
       .eq('id', adminRow.village_id)
       .maybeSingle();
@@ -474,7 +497,7 @@ async function fetchAdminProfileUncached(uid, useDemo) {
   const { data: activeVillages, error: villagesErr } = await supabase
     .from('villages')
     .select(
-      'id, code, subdistrict_id, name, slug, type, business_name, whatsapp_number, address, gmaps_url, logo_url, opening_hour, closing_hour, free_delivery_min, delivery_note, is_temp_closed, temp_close_note, delivery_fee, is_active, subdistricts(id, code, name, slug, is_active, sort_order)'
+      'id, code, subdistrict_id, name, slug, type, business_name, whatsapp_number, address, gmaps_url, logo_url, opening_hour, closing_hour, operating_hours, delivery_enabled, payment_methods, free_delivery_min, delivery_note, is_temp_closed, temp_close_note, delivery_fee, is_active, subdistricts(id, code, name, slug, is_active, sort_order)'
     )
     .eq('is_active', true)
     .order('name', { ascending: true });
@@ -2928,14 +2951,34 @@ export function validateAndSanitizeVillageSettings(payload = {}) {
   const rawLogo = String(payload.logo_url ?? '').trim();
   const cleanLogoUrl = rawLogo ? driveImageUrl(rawLogo) : null;
 
-  const openingHour = normalizeTimeString(payload.opening_hour, '07:00');
+  let openingHour = normalizeTimeString(payload.opening_hour, '07:00');
   if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(openingHour)) {
     throw new Error('Format jam buka tidak valid (gunakan HH:MM).');
   }
 
-  const closingHour = normalizeTimeString(payload.closing_hour, '20:00');
+  let closingHour = normalizeTimeString(payload.closing_hour, '20:00');
   if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(closingHour)) {
     throw new Error('Format jam tutup tidak valid (gunakan HH:MM).');
+  }
+
+  let sanitizedOperatingHours;
+  if (payload.operating_hours !== undefined) {
+    const checkHours = validateOperatingHours(payload.operating_hours);
+    if (!checkHours.isValid) {
+      throw new Error(checkHours.error);
+    }
+    sanitizedOperatingHours = normalizeOperatingHours(
+      payload.operating_hours,
+      openingHour,
+      closingHour
+    );
+    const derived = deriveSummaryHoursFromOperatingHours(
+      sanitizedOperatingHours,
+      openingHour,
+      closingHour
+    );
+    openingHour = derived.opening_hour;
+    closingHour = derived.closing_hour;
   }
 
   const rawFreeDelivery =
@@ -2963,6 +3006,10 @@ export function validateAndSanitizeVillageSettings(payload = {}) {
     delivery_note: cleanDeliveryNote,
   };
 
+  if (sanitizedOperatingHours !== undefined) {
+    out.operating_hours = sanitizedOperatingHours;
+  }
+
   if (payload.is_temp_closed !== undefined) {
     out.is_temp_closed = Boolean(payload.is_temp_closed);
   }
@@ -2970,7 +3017,7 @@ export function validateAndSanitizeVillageSettings(payload = {}) {
   if (payload.temp_close_note !== undefined) {
     const rawTempNote = String(payload.temp_close_note ?? '').trim();
     if (rawTempNote.length > 120) {
-      throw new Error('Catatan tutup sementara maksimal 120 karakter.');
+      throw new Error('Catatan tutup maksimal 120 karakter.');
     }
     out.temp_close_note = rawTempNote || null;
   }
@@ -2984,6 +3031,18 @@ export function validateAndSanitizeVillageSettings(payload = {}) {
       throw new Error('Ongkos kirim harus berupa angka minimal Rp 0.');
     }
     out.delivery_fee = Math.round(rawDeliveryFee);
+  }
+
+  if (payload.delivery_enabled !== undefined) {
+    out.delivery_enabled = Boolean(payload.delivery_enabled);
+  }
+
+  if (payload.payment_methods !== undefined) {
+    const checkPayments = validatePaymentMethods(payload.payment_methods);
+    if (!checkPayments.isValid) {
+      throw new Error(checkPayments.error);
+    }
+    out.payment_methods = checkPayments.methods;
   }
 
   return out;
@@ -3006,7 +3065,7 @@ export async function getAdminVillageSettings(
   const { data, error } = await supabase
     .from('villages')
     .select(
-      'id, code, subdistrict_id, name, slug, type, business_name, whatsapp_number, address, gmaps_url, logo_url, opening_hour, closing_hour, free_delivery_min, delivery_note, is_temp_closed, temp_close_note, delivery_fee, is_active, subdistricts(id, code, name, slug, is_active, sort_order)'
+      'id, code, subdistrict_id, name, slug, type, business_name, whatsapp_number, address, gmaps_url, logo_url, opening_hour, closing_hour, operating_hours, delivery_enabled, payment_methods, free_delivery_min, delivery_note, is_temp_closed, temp_close_note, delivery_fee, is_active, subdistricts(id, code, name, slug, is_active, sort_order)'
     )
     .eq('id', vid)
     .maybeSingle();
@@ -3182,7 +3241,7 @@ export async function updateAdminVillageSettings(
     .update(sanitized)
     .eq('id', vid)
     .select(
-      'id, code, subdistrict_id, name, slug, type, business_name, whatsapp_number, address, gmaps_url, logo_url, opening_hour, closing_hour, free_delivery_min, delivery_note, is_temp_closed, temp_close_note, delivery_fee, is_active, subdistricts(id, code, name, slug, is_active, sort_order)'
+      'id, code, subdistrict_id, name, slug, type, business_name, whatsapp_number, address, gmaps_url, logo_url, opening_hour, closing_hour, operating_hours, delivery_enabled, payment_methods, free_delivery_min, delivery_note, is_temp_closed, temp_close_note, delivery_fee, is_active, subdistricts(id, code, name, slug, is_active, sort_order)'
     )
     .single();
 
@@ -3426,9 +3485,21 @@ export function validateVillagePayload(payload = {}, existingVillages = [], curr
   if (payload.temp_close_note !== undefined) {
     const rawTempNote = String(payload.temp_close_note ?? '').trim();
     if (rawTempNote.length > 120) {
-      return { isValid: false, error: 'Catatan tutup sementara maksimal 120 karakter.' };
+      return { isValid: false, error: 'Catatan tutup maksimal 120 karakter.' };
     }
     sanitized.temp_close_note = rawTempNote || null;
+  }
+
+  if (payload.operating_hours !== undefined) {
+    const checkHours = validateOperatingHours(payload.operating_hours);
+    if (!checkHours.isValid) {
+      return { isValid: false, error: checkHours.error };
+    }
+    sanitized.operating_hours = normalizeOperatingHours(
+      payload.operating_hours,
+      sanitized.opening_hour,
+      sanitized.closing_hour
+    );
   }
 
   if (payload.delivery_fee !== undefined) {
@@ -3440,6 +3511,18 @@ export function validateVillagePayload(payload = {}, existingVillages = [], curr
       return { isValid: false, error: 'Ongkos kirim harus berupa angka minimal Rp 0.' };
     }
     sanitized.delivery_fee = Math.round(rawDeliveryFee);
+  }
+
+  if (payload.delivery_enabled !== undefined) {
+    sanitized.delivery_enabled = Boolean(payload.delivery_enabled);
+  }
+
+  if (payload.payment_methods !== undefined) {
+    const checkPayments = validatePaymentMethods(payload.payment_methods);
+    if (!checkPayments.isValid) {
+      return { isValid: false, error: checkPayments.error };
+    }
+    sanitized.payment_methods = checkPayments.methods;
   }
 
   return {
@@ -3475,6 +3558,9 @@ export async function getAdminVillages({ subdistrictId = '', force = false, demo
           logo_url,
           opening_hour,
           closing_hour,
+          operating_hours,
+          delivery_enabled,
+          payment_methods,
           free_delivery_min,
           delivery_note,
           is_temp_closed,
@@ -3525,6 +3611,13 @@ export async function getAdminVillages({ subdistrictId = '', force = false, demo
           logo_url: v.logo_url,
           opening_hour: v.opening_hour,
           closing_hour: v.closing_hour,
+          operating_hours: normalizeOperatingHours(
+            v.operating_hours,
+            v.opening_hour,
+            v.closing_hour
+          ),
+          delivery_enabled: v.delivery_enabled !== false,
+          payment_methods: normalizePaymentMethods(v.payment_methods, DEFAULT_PAYMENT_METHODS),
           free_delivery_min: v.free_delivery_min,
           delivery_note: v.delivery_note,
           is_temp_closed: Boolean(v.is_temp_closed),
@@ -3569,6 +3662,9 @@ export async function createAdminVillage(payload, { demo = false } = {}) {
       logo_url,
       opening_hour,
       closing_hour,
+      operating_hours,
+      delivery_enabled,
+      payment_methods,
       free_delivery_min,
       delivery_note,
       is_temp_closed,
@@ -3599,6 +3695,13 @@ export async function createAdminVillage(payload, { demo = false } = {}) {
   invalidateAdminProfileCache();
   return {
     ...data,
+    operating_hours: normalizeOperatingHours(
+      data.operating_hours,
+      data.opening_hour,
+      data.closing_hour
+    ),
+    delivery_enabled: data.delivery_enabled !== false,
+    payment_methods: normalizePaymentMethods(data.payment_methods),
     is_temp_closed: Boolean(data.is_temp_closed),
     temp_close_note: data.temp_close_note ?? null,
     delivery_fee: Number(data.delivery_fee ?? 0),
@@ -3641,6 +3744,9 @@ export async function updateAdminVillage(id, payload, { demo = false } = {}) {
       logo_url,
       opening_hour,
       closing_hour,
+      operating_hours,
+      delivery_enabled,
+      payment_methods,
       free_delivery_min,
       delivery_note,
       is_temp_closed,
@@ -3671,6 +3777,13 @@ export async function updateAdminVillage(id, payload, { demo = false } = {}) {
   invalidateAdminProfileCache();
   return {
     ...data,
+    operating_hours: normalizeOperatingHours(
+      data.operating_hours,
+      data.opening_hour,
+      data.closing_hour
+    ),
+    delivery_enabled: data.delivery_enabled !== false,
+    payment_methods: normalizePaymentMethods(data.payment_methods),
     is_temp_closed: Boolean(data.is_temp_closed),
     temp_close_note: data.temp_close_note ?? null,
     delivery_fee: Number(data.delivery_fee ?? 0),
@@ -5746,6 +5859,10 @@ export {
   invalidateVillageCatalogCache,
   invalidateSubdistrictCache,
   invalidatePublicCache,
+  getVillageLiveStatus,
+  patchCachedVillage,
+  hasVillageLiveChanges,
+  mergeVillageLivePatch,
   ORDER_STATUSES,
 };
 
