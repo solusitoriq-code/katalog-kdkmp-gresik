@@ -707,6 +707,7 @@ export function AdminOrderFormPage({
       if (onSave) {
         await onSave({
           villageId,
+          channel: isEditing ? (order?.channel || 'catalog_wa') : 'kopdes',
           customerName: customerName.trim(),
           customerPhone: customerPhone.trim(),
           customerAddress: deliveryMethod === 'Diantar' ? customerAddress.trim() : '',
@@ -793,6 +794,7 @@ export function AdminOrderFormPage({
         const created = await createOrder(
           {
             villageId,
+            channel: 'kopdes',
             customerName: customerName.trim(),
             customerPhone: customerPhone.trim(),
             customerAddress: deliveryMethod === 'Diantar' ? customerAddress.trim() : '',

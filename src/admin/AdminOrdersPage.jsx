@@ -30,7 +30,12 @@ import {
 } from '../lib/api';
 import { normalizePhone } from '../lib/whatsapp';
 import { useAuth } from './AuthContext';
-import { STATUS_CONFIG, STATUS_TABS } from './adminOrderUtils';
+import {
+  STATUS_CONFIG,
+  STATUS_TABS,
+  CHANNEL_FILTER_OPTIONS,
+  getOrderChannelConfig,
+} from './adminOrderUtils';
 export { AdminOrderFormPage, AdminOrderFormPage as OrderFormSheet } from './AdminOrderFormPage';
 
 const PAGE_SIZE = 10;
@@ -57,6 +62,7 @@ export function OrderDetailsSheet({
   if (!order) return null;
 
   const currentCfg = STATUS_CONFIG[order.status] || STATUS_CONFIG.pending;
+  const channelCfg = getOrderChannelConfig(order.channel);
   const items = Array.isArray(order.items) ? order.items : [];
   const cleanPhone = normalizePhone(order.customer_phone);
   const isTerminal = order.status === 'completed' || order.status === 'cancelled';
@@ -163,8 +169,8 @@ export function OrderDetailsSheet({
               <span className="font-mono text-xs font-bold text-text truncate">
                 {order.order_number}
               </span>
-              <Badge variant={order.channel === 'pos' ? 'primary' : 'mute'}>
-                {order.channel === 'pos' ? 'POS' : 'WA'}
+              <Badge variant={channelCfg.badgeVariant}>
+                {channelCfg.label}
               </Badge>
             </div>
             <Badge variant={currentCfg.badgeVariant}>
@@ -406,6 +412,7 @@ export function AdminOrdersPage({
   initialOrders = null,
   initialPage = 1,
   initialStatus = 'all',
+  initialChannel = 'all',
   initialSearch = '',
   initialSelectedOrder = null,
 }) {
@@ -430,6 +437,7 @@ export function AdminOrdersPage({
   const [orders, setOrders] = useState(() => initialOrders ?? []);
   const [loading, setLoading] = useState(() => initialOrders === null);
   const [statusFilter, setStatusFilter] = useState(initialStatus);
+  const [channelFilter, setChannelFilter] = useState(initialChannel);
   const [searchQuery, setSearchQuery] = useState(() => {
     if (initialSearch) return initialSearch;
     const params = new URLSearchParams(location.search || '');
@@ -464,6 +472,7 @@ export function AdminOrdersPage({
           {
             villageId: targetVillage,
             status: statusFilter,
+            channel: channelFilter,
             search: searchQuery,
             page,
             pageSize: PAGE_SIZE,
@@ -487,7 +496,7 @@ export function AdminOrdersPage({
     return () => {
       active = false;
     };
-  }, [initialOrders, isSuperAdmin, selectedVillageId, villageId, statusFilter, searchQuery, page, isDemo, showToast]);
+  }, [initialOrders, isSuperAdmin, selectedVillageId, villageId, statusFilter, channelFilter, searchQuery, page, isDemo, showToast]);
 
   const totalPages = Math.max(1, Math.ceil(totalOrders / PAGE_SIZE));
 
@@ -635,6 +644,23 @@ export function AdminOrdersPage({
             aria-label="Cari transaksi"
           />
         </div>
+        <div className="w-full sm:w-44 shrink-0">
+          <Select
+            value={channelFilter}
+            onChange={(e) => {
+              setChannelFilter(e.target.value);
+              setPage(1);
+            }}
+            className="min-h-11 text-xs md:text-sm"
+            aria-label="Filter sumber transaksi"
+          >
+            {CHANNEL_FILTER_OPTIONS.map((opt) => (
+              <option key={opt.value} value={opt.value}>
+                {opt.label}
+              </option>
+            ))}
+          </Select>
+        </div>
         {isSuperAdmin && (
           <div className="w-full sm:w-56 shrink-0">
             <Select
@@ -666,15 +692,20 @@ export function AdminOrdersPage({
         </div>
       ) : orders.length === 0 ? (
         <EmptyState
-          message={searchQuery || statusFilter !== 'all' ? 'Tidak ada transaksi yang cocok dengan filter.' : 'Belum ada transaksi.'}
+          message={
+            searchQuery || statusFilter !== 'all' || channelFilter !== 'all'
+              ? 'Tidak ada transaksi yang cocok dengan filter.'
+              : 'Belum ada transaksi.'
+          }
           action={
-            (searchQuery || statusFilter !== 'all') && (
+            (searchQuery || statusFilter !== 'all' || channelFilter !== 'all') && (
               <Button
                 variant="secondary"
                 size="sm"
                 onClick={() => {
                   setSearchQuery('');
                   setStatusFilter('all');
+                  setChannelFilter('all');
                   setPage(1);
                 }}
               >
@@ -689,6 +720,7 @@ export function AdminOrdersPage({
           <div className="space-y-3 lg:hidden" aria-label="Daftar transaksi mobile">
             {orders.map((o) => {
               const cfg = STATUS_CONFIG[o.status] || STATUS_CONFIG.pending;
+              const channelCfg = getOrderChannelConfig(o.channel);
               const isTerminal = o.status === 'completed' || o.status === 'cancelled';
               const showActions = !isSuperAdmin && !isTerminal;
 
@@ -705,9 +737,14 @@ export function AdminOrdersPage({
                   </div>
 
                   <div className="space-y-1 text-xs">
-                    <div className="flex items-baseline justify-between gap-2">
-                      <span className="font-semibold text-text text-sm">{o.customer_name}</span>
-                      <DateText value={o.created_at} mode="longDateTime" className="text-text-3 text-[11px]" />
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+                        <span className="font-semibold text-text text-sm">{o.customer_name}</span>
+                        <Badge variant={channelCfg.badgeVariant} className="text-[11px]">
+                          {channelCfg.label}
+                        </Badge>
+                      </div>
+                      <DateText value={o.created_at} mode="longDateTime" className="shrink-0 text-text-3 text-[11px]" />
                     </div>
                     {(o.customer_nik || o.customer_kk) && (
                       <div className="text-text-3 tabular-nums">
@@ -838,6 +875,7 @@ export function AdminOrdersPage({
               <tbody className="divide-y divide-border">
                 {orders.map((o, idx) => {
                   const cfg = STATUS_CONFIG[o.status] || STATUS_CONFIG.pending;
+                  const channelCfg = getOrderChannelConfig(o.channel);
                   const rowNum = (page - 1) * PAGE_SIZE + idx + 1;
                   const isTerminal = o.status === 'completed' || o.status === 'cancelled';
                   const showActions = !isSuperAdmin && !isTerminal;
@@ -854,9 +892,14 @@ export function AdminOrdersPage({
                         <DateText value={o.created_at} mode="longDateTime" />
                       </td>
                       <td className="py-3 px-3 font-semibold text-text">
-                        <div>{o.customer_name}</div>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span>{o.customer_name}</span>
+                          <Badge variant={channelCfg.badgeVariant} className="text-[11px]">
+                            {channelCfg.label}
+                          </Badge>
+                        </div>
                         {(o.customer_nik || o.customer_kk) && (
-                          <div className="text-[11px] font-normal text-text-3 tabular-nums">
+                          <div className="mt-0.5 text-[11px] font-normal text-text-3 tabular-nums">
                             {o.customer_nik ? `NIK ${o.customer_nik}` : ''}
                             {o.customer_nik && o.customer_kk ? ' · ' : ''}
                             {o.customer_kk ? `KK ${o.customer_kk}` : ''}

@@ -8,7 +8,8 @@ import {
   Check,
   ScanBarcode,
   History,
-  Truck,
+  Search,
+  X,
   Layers,
   ImagePlus,
 } from 'lucide-react';
@@ -66,6 +67,201 @@ function getStockLabel(status) {
   if (status === 'ready') return 'Tersedia';
   if (status === 'pre-order') return 'Pre-Order';
   return 'Habis';
+}
+
+function ProductSearchBar({
+  value,
+  onChange,
+  onClear,
+  onOpenScan,
+  placeholder,
+  inputAriaLabel,
+  clearAriaLabel,
+  scanTitle,
+  scanAriaLabel,
+}) {
+  return (
+    <div className="flex min-w-0 flex-1 items-center gap-1.5">
+      <div className="relative min-w-0 flex-1">
+        <Search
+          className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-text-3"
+          aria-hidden="true"
+        />
+        <Input
+          type="search"
+          enterKeyHint="search"
+          aria-label={inputAriaLabel}
+          placeholder={placeholder}
+          value={value}
+          onChange={onChange}
+          suffix={
+            value ? (
+              <button
+                type="button"
+                onClick={onClear}
+                aria-label={clearAriaLabel}
+                className="inline-flex min-h-9 min-w-9 items-center justify-center rounded-md text-text-3 hover:text-text cursor-pointer"
+              >
+                <X className="h-4 w-4" aria-hidden="true" />
+              </button>
+            ) : null
+          }
+          containerClassName="w-full"
+          className="pl-9 text-base md:text-sm"
+        />
+      </div>
+      <Button
+        type="button"
+        variant="secondary"
+        size="sm"
+        onClick={onOpenScan}
+        className="min-h-11 shrink-0 px-3 font-semibold flex items-center gap-1.5"
+        title={scanTitle}
+        aria-label={scanAriaLabel}
+      >
+        <ScanBarcode className="h-4 w-4 text-primary-700" aria-hidden="true" />
+        <span>Scan</span>
+      </Button>
+    </div>
+  );
+}
+
+function ProductMobileActions({
+  product,
+  isAvailable,
+  navigate,
+  onToggleStock,
+  onToggleFeatured,
+  onOpenStockCard,
+  onOpenEdit,
+  onConfirmDelete,
+}) {
+  const posterHref = `/admin/promosi?productId=${encodeURIComponent(product.id)}`;
+  const handlePosterClick = (e) => {
+    if (navigate) {
+      e.preventDefault();
+      navigate(posterHref);
+    }
+  };
+
+  const stockCardButton = (className) => (
+    <Button
+      type="button"
+      variant="secondary"
+      size="sm"
+      onClick={() => onOpenStockCard(product)}
+      aria-label={`Kartu stok ${product.name}`}
+      className={className}
+    >
+      <History className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+      <span>Kartu Stok</span>
+    </Button>
+  );
+
+  const posterLink = (className) => (
+    <a
+      href={posterHref}
+      onClick={handlePosterClick}
+      aria-label={`Buat poster ${product.name}`}
+      title="Buat Poster Promo"
+      className={`inline-flex min-h-11 items-center justify-center gap-1.5 rounded-lg border border-border bg-surface py-2 text-xs font-medium text-text transition-colors hover:bg-surface-3 focus-visible:ring-2 focus-visible:ring-primary-600 focus-visible:ring-offset-1 outline-none ${className}`.trim()}
+    >
+      <ImagePlus className="h-3.5 w-3.5 shrink-0 text-text-2" aria-hidden="true" />
+      <span>Poster</span>
+    </a>
+  );
+
+  const editButton = (className) => (
+    <Button
+      type="button"
+      variant="secondary"
+      size="sm"
+      onClick={() => onOpenEdit(product)}
+      aria-label={`Ubah ${product.name}`}
+      className={className}
+    >
+      <Pencil className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+      <span>Ubah</span>
+    </Button>
+  );
+
+  const deleteButton = (className) => (
+    <Button
+      type="button"
+      variant="secondary"
+      size="sm"
+      onClick={() => onConfirmDelete(product.id)}
+      aria-label={`Hapus ${product.name}`}
+      className={`min-h-11 text-primary-700 hover:bg-primary-50 ${className}`.trim()}
+    >
+      <Trash2 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+      <span>Hapus</span>
+    </Button>
+  );
+
+  return (
+    <div className="space-y-2 border-t border-border pt-2.5">
+      <div className="flex items-center gap-2">
+        {product.track_stock ? (
+          stockCardButton('min-h-11 flex-1')
+        ) : (
+          <button
+            type="button"
+            role="switch"
+            aria-checked={isAvailable}
+            aria-label={`Saklar stok ${product.name}`}
+            onClick={() => onToggleStock(product)}
+            className={`inline-flex min-h-11 flex-1 items-center justify-center gap-1.5 rounded-lg border px-3 py-2 text-xs font-semibold transition-colors cursor-pointer ${
+              isAvailable
+                ? 'border-border bg-ok-50 text-ok-700'
+                : 'border-border bg-mute-50 text-mute-700'
+            }`}
+          >
+            <span>{isAvailable ? 'Stok Tersedia' : 'Stok Habis'}</span>
+          </button>
+        )}
+
+        <button
+          type="button"
+          role="switch"
+          aria-checked={Boolean(product.is_featured)}
+          aria-label={`Unggulan ${product.name}`}
+          onClick={() => onToggleFeatured(product)}
+          className={`inline-flex min-h-11 shrink-0 items-center justify-center gap-1.5 rounded-lg border px-3 py-2 text-xs font-semibold transition-colors cursor-pointer ${
+            product.is_featured
+              ? 'border-primary-700 bg-primary-50 text-primary-700'
+              : 'border-border bg-surface text-text-2 hover:bg-surface-3'
+          }`}
+        >
+          <Star
+            className="h-3.5 w-3.5 shrink-0"
+            fill={product.is_featured ? 'currentColor' : 'none'}
+            aria-hidden="true"
+          />
+          <span>Unggulan</span>
+        </button>
+      </div>
+
+      {product.track_stock ? (
+        <div className="grid grid-cols-3 gap-2">
+          {posterLink('px-2.5')}
+          {editButton('min-h-11 w-full px-2.5')}
+          {deleteButton('w-full px-2.5')}
+        </div>
+      ) : (
+        <div className="space-y-2">
+          <div className="grid grid-cols-2 gap-2">
+            {stockCardButton('min-h-11 w-full')}
+            {posterLink('px-3')}
+          </div>
+          <div className="flex items-center gap-2">
+            {editButton('min-h-11 flex-1')}
+            {deleteButton('shrink-0 px-3.5')}
+          </div>
+        </div>
+      )}
+    </div>
+  );
 }
 
 export function AdminProductsPage(props) {
@@ -740,7 +936,7 @@ function AdminProductsBody({
 
   return (
     <div className="space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-3">
+      <div className="flex flex-wrap items-center justify-between gap-2.5 md:flex-nowrap">
         <div className="flex items-center gap-2.5">
           <h1 className="text-xl font-bold text-text md:text-2xl">Produk</h1>
           {isSuperAdmin && <Badge variant="mute">Semua KDKMP</Badge>}
@@ -752,94 +948,70 @@ function AdminProductsBody({
               type="button"
               variant="primary"
               onClick={handleOpenMasterCreate}
+              className="shrink-0"
             >
               <Plus className="h-4 w-4" aria-hidden="true" />
-              Tambah Master Produk
+              <span>Tambah Master Produk</span>
             </Button>
           )
+        ) : quickPriceMode ? (
+          <div className="flex items-center gap-2">
+            <Button
+              type="button"
+              variant="secondary"
+              onClick={handleCancelQuickPriceMode}
+              disabled={isSavingQuickPrices}
+            >
+              Batal
+            </Button>
+            <Button
+              type="button"
+              variant="primary"
+              onClick={handleSaveQuickPrices}
+              disabled={isSavingQuickPrices}
+            >
+              <Check className="h-4 w-4" aria-hidden="true" />
+              {isSavingQuickPrices ? 'Menyimpan...' : 'Simpan'}
+              {changedQuickPrices.length > 0 && (
+                <span>
+                  (<Num value={changedQuickPrices.length} />)
+                </span>
+              )}
+            </Button>
+          </div>
         ) : (
-          <div className="flex flex-wrap items-center gap-2">
-            {quickPriceMode ? (
-              <>
-                <Button
-                  type="button"
-                  variant="secondary"
-                  onClick={handleCancelQuickPriceMode}
-                  disabled={isSavingQuickPrices}
-                >
-                  Batal
-                </Button>
-                <Button
-                  type="button"
-                  variant="primary"
-                  onClick={handleSaveQuickPrices}
-                  disabled={isSavingQuickPrices}
-                >
-                  <Check className="h-4 w-4" aria-hidden="true" />
-                  {isSavingQuickPrices ? 'Menyimpan...' : 'Simpan'}
-                  {changedQuickPrices.length > 0 && (
-                    <span>
-                      (<Num value={changedQuickPrices.length} />)
-                    </span>
-                  )}
-                </Button>
-              </>
-            ) : (
-              <>
-                <a
-                  href="/admin/promosi"
-                  onClick={(e) => {
-                    if (navigate) {
-                      e.preventDefault();
-                      navigate('/admin/promosi');
-                    }
-                  }}
-                >
-                  <Button type="button" variant="secondary">
-                    <ImagePlus className="h-4 w-4" aria-hidden="true" />
-                    Poster Promo
-                  </Button>
-                </a>
-                <a
-                  href="/admin/pembelian/tambah"
-                  onClick={(e) => {
-                    if (navigate) {
-                      e.preventDefault();
-                      navigate('/admin/pembelian/tambah');
-                    }
-                  }}
-                >
-                  <Button type="button" variant="secondary">
-                    <Truck className="h-4 w-4" aria-hidden="true" />
-                    Catatan PO
-                  </Button>
-                </a>
-                <Button
-                  type="button"
-                  variant="secondary"
-                  onClick={handleEnterQuickPriceMode}
-                  disabled={!hasEditableLocalProducts}
-                >
-                  Ubah Harga Cepat
-                </Button>
-                <Button
-                  type="button"
-                  variant="secondary"
-                  onClick={() => handleOpenMasterPicker(null)}
-                >
-                  <Layers className="h-4 w-4" aria-hidden="true" />
-                  Pakai Produk Master
-                </Button>
-                <Button
-                  type="button"
-                  variant="primary"
-                  onClick={handleOpenCreate}
-                >
-                  <Plus className="h-4 w-4" aria-hidden="true" />
-                  Tambah Produk
-                </Button>
-              </>
-            )}
+          <div className="contents md:flex md:items-center md:gap-2">
+            <div className="order-3 flex w-full items-center gap-2 md:order-none md:w-auto">
+              <Button
+                type="button"
+                variant="secondary"
+                size="sm"
+                onClick={handleEnterQuickPriceMode}
+                disabled={!hasEditableLocalProducts}
+                className="min-h-11 flex-1 px-2.5 text-center leading-tight md:min-h-11 md:flex-initial md:px-4 md:text-sm"
+              >
+                Ubah Harga Cepat
+              </Button>
+              <Button
+                type="button"
+                variant="secondary"
+                size="sm"
+                onClick={() => handleOpenMasterPicker(null)}
+                className="min-h-11 flex-1 px-2.5 text-center leading-tight md:min-h-11 md:flex-initial md:px-4 md:text-sm"
+              >
+                <Layers className="h-4 w-4 shrink-0" aria-hidden="true" />
+                <span>Pakai Produk Master</span>
+              </Button>
+            </div>
+            <Button
+              type="button"
+              variant="primary"
+              onClick={handleOpenCreate}
+              className="order-2 shrink-0 md:order-none"
+            >
+              <Plus className="h-4 w-4" aria-hidden="true" />
+              <span>Tambah Produk</span>
+            </Button>
           </div>
         )}
       </div>
@@ -899,49 +1071,48 @@ function AdminProductsBody({
 
       {isSuperAdmin && activeTab === 'master' ? (
         <>
-          <div className="grid grid-cols-1 gap-2.5 md:grid-cols-3">
-            <div className="flex items-center gap-1.5">
-              <Input
-                aria-label="Cari master produk"
-                placeholder="Cari master produk..."
-                value={masterSearchQuery}
+          <div className="flex flex-col gap-2 md:flex-row md:items-center md:gap-2.5">
+            <ProductSearchBar
+              value={masterSearchQuery}
+              onChange={(e) => {
+                setMasterSearchQuery(e.target.value);
+                setMasterPage(1);
+              }}
+              onClear={() => {
+                setMasterSearchQuery('');
+                setMasterPage(1);
+              }}
+              onOpenScan={() => setIsMasterBarcodeOpen(true)}
+              placeholder="Cari master produk..."
+              inputAriaLabel="Cari master produk"
+              clearAriaLabel="Hapus pencarian master produk"
+              scanTitle="Pindai Barcode untuk Cari Master Produk"
+              scanAriaLabel="Pindai barcode untuk cari master produk"
+            />
+            <div className="grid grid-cols-2 gap-2 shrink-0 md:flex md:items-center">
+              <Select
+                aria-label="Filter kategori master"
+                value={masterCategoryFilter}
                 onChange={(e) => {
-                  setMasterSearchQuery(e.target.value);
+                  setMasterCategoryFilter(e.target.value);
                   setMasterPage(1);
                 }}
-                className="flex-1"
+                options={categoryFilterOptions}
+                containerClassName="min-w-0 md:w-44 lg:w-48"
+                className="text-base md:text-sm"
               />
-              <Button
-                type="button"
-                variant="secondary"
-                size="sm"
-                onClick={() => setIsMasterBarcodeOpen(true)}
-                className="min-h-11 shrink-0 px-2.5 font-semibold flex items-center gap-1"
-                title="Pindai Barcode untuk Cari Master Produk"
-                aria-label="Pindai barcode untuk cari master produk"
-              >
-                <ScanBarcode className="h-4 w-4 text-primary-700" aria-hidden="true" />
-                <span className="hidden sm:inline">Scan</span>
-              </Button>
+              <Select
+                aria-label="Filter status master"
+                value={masterStatusFilter}
+                onChange={(e) => {
+                  setMasterStatusFilter(e.target.value);
+                  setMasterPage(1);
+                }}
+                options={masterStatusOptions}
+                containerClassName="min-w-0 md:w-40 lg:w-44"
+                className="text-base md:text-sm"
+              />
             </div>
-            <Select
-              aria-label="Filter kategori master"
-              value={masterCategoryFilter}
-              onChange={(e) => {
-                setMasterCategoryFilter(e.target.value);
-                setMasterPage(1);
-              }}
-              options={categoryFilterOptions}
-            />
-            <Select
-              aria-label="Filter status master"
-              value={masterStatusFilter}
-              onChange={(e) => {
-                setMasterStatusFilter(e.target.value);
-                setMasterPage(1);
-              }}
-              options={masterStatusOptions}
-            />
           </div>
 
           {masterLoadError ? (
@@ -1004,10 +1175,10 @@ function AdminProductsBody({
 
                         <div className="min-w-0 flex-1">
                           <div className="flex items-start justify-between gap-2">
-                            <h2 className="line-clamp-2 text-sm font-semibold text-text">
+                            <h2 className="min-w-0 flex-1 line-clamp-2 text-sm font-semibold text-text break-words">
                               {item.name}
                             </h2>
-                            <Badge variant={activeFlag ? 'ok' : 'mute'}>
+                            <Badge variant={activeFlag ? 'ok' : 'mute'} className="shrink-0">
                               {activeFlag ? 'Aktif' : 'Nonaktif'}
                             </Badge>
                           </div>
@@ -1189,64 +1360,61 @@ function AdminProductsBody({
         </>
       ) : (
         <>
-          <div
-            className={`grid grid-cols-1 gap-2.5 ${
-              isSuperAdmin ? 'md:grid-cols-4' : 'md:grid-cols-3'
-            }`}
-          >
-            <div className="flex items-center gap-1.5">
-              <Input
-                aria-label="Cari produk"
-                placeholder="Cari produk..."
-                value={searchQuery}
-                onChange={(e) => {
-                  setSearchQuery(e.target.value);
-                  setPage(1);
-                }}
-                className="flex-1"
-              />
-              <Button
-                type="button"
-                variant="secondary"
-                size="sm"
-                onClick={() => setIsBarcodeSearchOpen(true)}
-                className="min-h-11 shrink-0 px-2.5 font-semibold flex items-center gap-1"
-                title="Pindai Barcode untuk Cari Produk"
-                aria-label="Pindai barcode untuk cari produk"
-              >
-                <ScanBarcode className="h-4 w-4 text-primary-700" aria-hidden="true" />
-                <span className="hidden sm:inline">Scan</span>
-              </Button>
-            </div>
-            {isSuperAdmin && (
+          <div className="flex flex-col gap-2 md:flex-row md:items-center md:gap-2.5">
+            <ProductSearchBar
+              value={searchQuery}
+              onChange={(e) => {
+                setSearchQuery(e.target.value);
+                setPage(1);
+              }}
+              onClear={() => {
+                setSearchQuery('');
+                setPage(1);
+              }}
+              onOpenScan={() => setIsBarcodeSearchOpen(true)}
+              placeholder="Cari produk..."
+              inputAriaLabel="Cari produk"
+              clearAriaLabel="Hapus pencarian produk"
+              scanTitle="Pindai Barcode untuk Cari Produk"
+              scanAriaLabel="Pindai barcode untuk cari produk"
+            />
+            <div className="grid grid-cols-2 gap-2 shrink-0 md:flex md:items-center">
+              {isSuperAdmin && (
+                <Select
+                  aria-label="Filter KDKMP"
+                  value={selectedVillage}
+                  onChange={(e) => {
+                    setSelectedVillage(e.target.value);
+                    setPage(1);
+                  }}
+                  options={villageFilterOptions}
+                  containerClassName="col-span-2 min-w-0 md:w-48 lg:w-52"
+                  className="text-base md:text-sm"
+                />
+              )}
               <Select
-                aria-label="Filter KDKMP"
-                value={selectedVillage}
+                aria-label="Filter kategori"
+                value={selectedCategory}
                 onChange={(e) => {
-                  setSelectedVillage(e.target.value);
+                  setSelectedCategory(e.target.value);
                   setPage(1);
                 }}
-                options={villageFilterOptions}
+                options={categoryFilterOptions}
+                containerClassName="min-w-0 md:w-44 lg:w-48"
+                className="text-base md:text-sm"
               />
-            )}
-            <Select
-              aria-label="Filter kategori"
-              value={selectedCategory}
-              onChange={(e) => {
-                setSelectedCategory(e.target.value);
-                setPage(1);
-              }}
-              options={categoryFilterOptions}
-            />
-            <Select
-              aria-label="Filter stok"
-              value={selectedStock}
-              onChange={(e) => {
-                setSelectedStock(e.target.value);
-                setPage(1);
-              }}
-              options={stockFilterOptions}
-            />
+              <Select
+                aria-label="Filter stok"
+                value={selectedStock}
+                onChange={(e) => {
+                  setSelectedStock(e.target.value);
+                  setPage(1);
+                }}
+                options={stockFilterOptions}
+                containerClassName="min-w-0 md:w-40 lg:w-44"
+                className="text-base md:text-sm"
+              />
+            </div>
           </div>
 
           {loadError ? (
@@ -1405,98 +1573,99 @@ function AdminProductsBody({
                       key={product.id}
                       className="flex flex-col justify-between gap-3 rounded-xl border border-border bg-surface p-3.5"
                     >
-                      <div className="flex items-start gap-3">
-                        <ProductImage
-                          src={product.image_url}
-                          alt={product.name}
-                          width="64"
-                          height="64"
-                          loading="lazy"
-                          decoding="async"
-                          className="h-16 w-16 shrink-0 rounded-lg border border-border bg-surface object-contain"
-                          fallbackClassName="flex h-16 w-16 shrink-0 items-center justify-center rounded-lg border border-border bg-surface-3 text-text-3"
-                          iconClassName="h-6 w-6"
-                        />
+                      <div className="space-y-2.5">
+                        <div className="flex items-start gap-3">
+                          <ProductImage
+                            src={product.image_url}
+                            alt={product.name}
+                            width="64"
+                            height="64"
+                            loading="lazy"
+                            decoding="async"
+                            className="h-16 w-16 shrink-0 rounded-lg border border-border bg-surface object-contain"
+                            fallbackClassName="flex h-16 w-16 shrink-0 items-center justify-center rounded-lg border border-border bg-surface-3 text-text-3"
+                            iconClassName="h-6 w-6"
+                          />
 
-                        <div className="min-w-0 flex-1">
-                          {isSuperAdmin && (
-                            <div className="mb-0.5 truncate text-xs font-semibold text-primary-700">
-                              {product.kdkmp_name || 'KDKMP'}
-                            </div>
-                          )}
-                          <div className="flex items-start justify-between gap-2">
-                            <h2 className="line-clamp-2 text-sm font-semibold text-text">
+                          <div className="min-w-0 flex-1">
+                            {isSuperAdmin && (
+                              <div className="mb-0.5 truncate text-xs font-semibold text-primary-700">
+                                {product.kdkmp_name || 'KDKMP'}
+                              </div>
+                            )}
+                            <h2 className="line-clamp-2 text-sm font-semibold text-text break-words">
                               {product.name}
                             </h2>
-                            <div className="flex shrink-0 flex-wrap items-center justify-end gap-1">
-                              {product.master_product_id && (
-                                <Badge variant="mute">Master</Badge>
-                              )}
-                              {product.master_product_id &&
-                                product.pack_unit &&
-                                Number(product.pack_qty) >= 2 &&
-                                product.retail_only &&
-                                !product.purchase_limit_enabled && (
-                                  <Badge variant="mute">Eceran saja</Badge>
-                                )}
-                              {product.purchase_limit_enabled && (
-                                <Badge variant="warn">
-                                  {formatPurchaseLimitLabel(product)}
-                                </Badge>
-                              )}
-                              {product.track_stock && (
-                                <Badge variant={isLowStock(product) ? 'warn' : 'mute'}>
-                                  Stok <Num value={product.stock_qty ?? 0} />
-                                </Badge>
-                              )}
-                              <Badge
-                                variant={getStockBadgeVariant(product.stock_status)}
-                              >
-                                {getStockLabel(product.stock_status)}
-                              </Badge>
-                            </div>
-                          </div>
 
-                          <div className="mt-0.5 flex items-center justify-between gap-2">
-                            <span className="truncate text-xs text-text-2">
-                              {product.category_name || 'Tanpa Kategori'}
-                            </span>
-                            {isSuperAdmin && product.is_featured && (
-                              <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-primary-700">
-                                <Star
-                                  className="h-3 w-3"
-                                  fill="currentColor"
-                                  aria-hidden="true"
-                                />
-                                Unggulan
+                            <div className="mt-0.5 flex items-center justify-between gap-2">
+                              <span className="truncate text-xs text-text-2">
+                                {product.category_name || 'Tanpa Kategori'}
                               </span>
-                            )}
-                          </div>
-
-                          <div className="mt-1.5 flex flex-wrap items-baseline gap-1.5">
-                            <Money
-                              value={product.price}
-                              className="text-sm font-bold text-primary-700"
-                            />
-                            <span className="text-xs text-text-2">
-                              / {product.unit}
-                            </span>
-                            {!product.purchase_limit_enabled &&
-                              !product.retail_only &&
-                              product.pack_unit &&
-                              Number(product.pack_qty) >= 2 && (
-                                <span className="text-xs text-text-3">
-                                  · <Money value={product.price * product.pack_qty} />/
-                                  {product.pack_unit} (×<Num value={product.pack_qty} />)
+                              {isSuperAdmin && product.is_featured && (
+                                <span className="inline-flex shrink-0 items-center gap-1 text-[11px] font-semibold text-primary-700">
+                                  <Star
+                                    className="h-3 w-3"
+                                    fill="currentColor"
+                                    aria-hidden="true"
+                                  />
+                                  Unggulan
                                 </span>
                               )}
-                            {product.original_price > product.price && (
+                            </div>
+
+                            <div className="mt-1.5 flex flex-wrap items-baseline gap-1.5">
                               <Money
-                                value={product.original_price}
-                                className="text-xs text-text-3 line-through"
+                                value={product.price}
+                                className="text-sm font-bold text-primary-700"
                               />
-                            )}
+                              <span className="text-xs text-text-2">
+                                / {product.unit}
+                              </span>
+                              {!product.purchase_limit_enabled &&
+                                !product.retail_only &&
+                                product.pack_unit &&
+                                Number(product.pack_qty) >= 2 && (
+                                  <span className="text-xs text-text-3">
+                                    · <Money value={product.price * product.pack_qty} />/
+                                    {product.pack_unit} (×<Num value={product.pack_qty} />)
+                                  </span>
+                                )}
+                              {product.original_price > product.price && (
+                                <Money
+                                  value={product.original_price}
+                                  className="text-xs text-text-3 line-through"
+                                />
+                              )}
+                            </div>
                           </div>
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <Badge
+                            variant={getStockBadgeVariant(product.stock_status)}
+                          >
+                            {getStockLabel(product.stock_status)}
+                          </Badge>
+                          {product.track_stock && (
+                            <Badge variant={isLowStock(product) ? 'warn' : 'mute'}>
+                              Stok <Num value={product.stock_qty ?? 0} />
+                            </Badge>
+                          )}
+                          {product.purchase_limit_enabled && (
+                            <Badge variant="warn">
+                              {formatPurchaseLimitLabel(product)}
+                            </Badge>
+                          )}
+                          {product.master_product_id && (
+                            <Badge variant="mute">Master</Badge>
+                          )}
+                          {product.master_product_id &&
+                            product.pack_unit &&
+                            Number(product.pack_qty) >= 2 &&
+                            product.retail_only &&
+                            !product.purchase_limit_enabled && (
+                              <Badge variant="mute">Eceran saja</Badge>
+                            )}
                         </div>
                       </div>
 
@@ -1528,133 +1697,16 @@ function AdminProductsBody({
                             </div>
                           </div>
                         ) : (
-                          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border pt-2.5">
-                            <div className="flex items-center gap-1.5">
-                              {product.track_stock ? (
-                                <Button
-                                  type="button"
-                                  variant="secondary"
-                                  size="sm"
-                                  onClick={() => setStockCardProduct(product)}
-                                  aria-label={`Kartu stok ${product.name}`}
-                                  className="min-h-11"
-                                >
-                                  <History
-                                    className="h-3.5 w-3.5"
-                                    aria-hidden="true"
-                                  />
-                                  Kartu Stok
-                                </Button>
-                              ) : (
-                                <button
-                                  type="button"
-                                  role="switch"
-                                  aria-checked={isAvailable}
-                                  aria-label={`Saklar stok ${product.name}`}
-                                  onClick={() => handleToggleStock(product)}
-                                  className={`inline-flex min-h-11 items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-semibold transition-colors cursor-pointer ${
-                                    isAvailable
-                                      ? 'border-border bg-ok-50 text-ok-700'
-                                      : 'border-border bg-mute-50 text-mute-700'
-                                  }`}
-                                >
-                                  <span>
-                                    {isAvailable ? 'Stok Tersedia' : 'Stok Habis'}
-                                  </span>
-                                </button>
-                              )}
-
-                              <button
-                                type="button"
-                                role="switch"
-                                aria-checked={Boolean(product.is_featured)}
-                                aria-label={`Unggulan ${product.name}`}
-                                onClick={() => handleToggleFeatured(product)}
-                                className={`inline-flex min-h-11 min-w-11 items-center justify-center rounded-lg border px-2.5 py-1.5 text-xs font-medium transition-colors cursor-pointer ${
-                                  product.is_featured
-                                    ? 'border-primary-700 bg-primary-50 text-primary-700'
-                                    : 'border-border bg-surface text-text-3 hover:bg-surface-3'
-                                }`}
-                              >
-                                <Star
-                                  className="h-4 w-4"
-                                  fill={
-                                    product.is_featured ? 'currentColor' : 'none'
-                                  }
-                                  aria-hidden="true"
-                                />
-                              </button>
-                            </div>
-
-                            <div className="flex flex-wrap items-center gap-1.5">
-                              {!product.track_stock && (
-                                <Button
-                                  type="button"
-                                  variant="secondary"
-                                  size="sm"
-                                  onClick={() => setStockCardProduct(product)}
-                                  aria-label={`Kartu stok ${product.name}`}
-                                  className="min-h-11"
-                                >
-                                  <History
-                                    className="h-3.5 w-3.5"
-                                    aria-hidden="true"
-                                  />
-                                  Kartu Stok
-                                </Button>
-                              )}
-                              <a
-                                href={`/admin/promosi?productId=${encodeURIComponent(product.id)}`}
-                                onClick={(e) => {
-                                  if (navigate) {
-                                    e.preventDefault();
-                                    navigate(
-                                      `/admin/promosi?productId=${encodeURIComponent(product.id)}`
-                                    );
-                                  }
-                                }}
-                                aria-label={`Buat poster ${product.name}`}
-                                title="Buat Poster Promo"
-                              >
-                                <Button
-                                  type="button"
-                                  variant="ghost"
-                                  size="sm"
-                                  className="min-h-11"
-                                >
-                                  <ImagePlus
-                                    className="h-4 w-4 text-text-2"
-                                    aria-hidden="true"
-                                  />
-                                </Button>
-                              </a>
-                              <Button
-                                type="button"
-                                variant="secondary"
-                                size="sm"
-                                onClick={() => handleOpenEdit(product)}
-                                aria-label={`Ubah ${product.name}`}
-                              >
-                                <Pencil
-                                  className="h-3.5 w-3.5"
-                                  aria-hidden="true"
-                                />
-                                Ubah
-                              </Button>
-                              <Button
-                                type="button"
-                                variant="ghost"
-                                size="sm"
-                                onClick={() => setConfirmDeleteId(product.id)}
-                                aria-label={`Hapus ${product.name}`}
-                              >
-                                <Trash2
-                                  className="h-4 w-4 text-primary-700"
-                                  aria-hidden="true"
-                                />
-                              </Button>
-                            </div>
-                          </div>
+                          <ProductMobileActions
+                            product={product}
+                            isAvailable={isAvailable}
+                            navigate={navigate}
+                            onToggleStock={handleToggleStock}
+                            onToggleFeatured={handleToggleFeatured}
+                            onOpenStockCard={setStockCardProduct}
+                            onOpenEdit={handleOpenEdit}
+                            onConfirmDelete={setConfirmDeleteId}
+                          />
                         ))}
                     </div>
                   );

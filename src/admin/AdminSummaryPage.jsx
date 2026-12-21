@@ -320,7 +320,7 @@ export function AdminSummaryPage({
     [activeVillageId, isDemo, initialSummary, isSuperAdmin, actorUserId]
   );
 
-  // 2. Query Statistik Checkout WA (order_logs)
+  // 2. Query Statistik Checkout WA (orders channel catalog_wa, non-cancelled)
   const {
     data: statsData,
     error: statsError,
@@ -521,7 +521,7 @@ export function AdminSummaryPage({
         )}
       </section>
 
-      {/* Bagian 2: Statistik Checkout WA (order_logs) */}
+      {/* Bagian 2: Statistik Checkout WA (orders channel catalog_wa, non-cancelled) */}
       <section aria-label="Statistik checkout WA" className="space-y-3">
         <h2 className="text-sm font-bold text-text">Statistik Checkout WA</h2>
 

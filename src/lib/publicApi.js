@@ -477,6 +477,7 @@ export async function recordOrderLog(
 export async function createOrder(
   {
     villageId,
+    channel = 'catalog_wa',
     customerName,
     customerPhone = '',
     customerAddress = '',
@@ -537,11 +538,16 @@ export async function createOrder(
   const safePhone = String(customerPhone || '').trim();
   const safeAddress = String(customerAddress || '').trim();
   const safeNote = String(note || '').trim();
+  const safeChannel =
+    String(channel || '').trim().toLowerCase() === 'kopdes'
+      ? 'kopdes'
+      : 'catalog_wa';
 
   if (isDemo) {
     const { createDemoOrder } = await loadDemoData();
     const created = createDemoOrder({
       villageId,
+      channel: safeChannel,
       customerName: safeName,
       customerPhone: safePhone,
       customerAddress: safeAddress,
@@ -562,6 +568,7 @@ export async function createOrder(
       .from('orders')
       .insert({
         village_id: villageId,
+        channel: safeChannel,
         customer_name: safeName,
         customer_phone: safePhone || null,
         customer_address: safeAddress || null,

@@ -2862,25 +2862,35 @@ export function getDemoVillageStats(
   const startParts = getJakartaDateParts(new Date(nowMs - (vDays - 1) * dayMs));
   const startDateStr = startParts.dateString;
 
-  const allLogs = getDemoOrderLogs();
-  const matchingLogs = allLogs.filter((log) => {
-    if (!isSuperAdmin && villageId && log.village_id !== villageId) {
+  const allOrders = getDemoOrders({ isSuperAdmin: true });
+  const matchingOrders = allOrders.filter((order) => {
+    if (!isSuperAdmin && villageId && order.village_id !== villageId) {
       return false;
     }
-    const logDateParts = getJakartaDateParts(new Date(log.created_at));
-    return logDateParts.dateString >= startDateStr && logDateParts.dateString <= todayParts.dateString;
+    const orderChannel = String(order.channel || 'catalog_wa').trim().toLowerCase();
+    if (orderChannel !== 'catalog_wa') {
+      return false;
+    }
+    if (order.status === 'cancelled') {
+      return false;
+    }
+    const orderDateParts = getJakartaDateParts(new Date(order.created_at));
+    return (
+      orderDateParts.dateString >= startDateStr &&
+      orderDateParts.dateString <= todayParts.dateString
+    );
   });
 
-  const checkoutCount = matchingLogs.length;
-  const totalValue = matchingLogs.reduce((sum, log) => sum + Number(log.total || 0), 0);
+  const checkoutCount = matchingOrders.length;
+  const totalValue = matchingOrders.reduce((sum, order) => sum + Number(order.total || 0), 0);
   const averageValue = checkoutCount > 0 ? Math.round(totalValue / checkoutCount) : 0;
 
   // Top 5 Produk
   const productTotals = new Map();
   const allProducts = getAllDemoAdminProducts();
-  for (const log of matchingLogs) {
-    if (Array.isArray(log.items)) {
-      for (const it of log.items) {
+  for (const order of matchingOrders) {
+    if (Array.isArray(order.items)) {
+      for (const it of order.items) {
         const pid = String(it.product_id ?? it.productId ?? '');
         const qty = Number(it.qty) || 0;
         const price = Number(it.price) || 0;
@@ -2920,12 +2930,12 @@ export function getDemoVillageStats(
     });
   }
 
-  for (const log of matchingLogs) {
-    const parts = getJakartaDateParts(new Date(log.created_at));
+  for (const order of matchingOrders) {
+    const parts = getJakartaDateParts(new Date(order.created_at));
     const entry = dailyMap.get(parts.dateString);
     if (entry) {
       entry.checkout_count += 1;
-      entry.total_value += Number(log.total || 0);
+      entry.total_value += Number(order.total || 0);
     }
   }
 
@@ -2936,11 +2946,11 @@ export function getDemoVillageStats(
   const villages = getDemoVillages();
   const subdistricts = getDemoSubdistricts();
 
-  for (const log of matchingLogs) {
-    const vid = log.village_id;
+  for (const order of matchingOrders) {
+    const vid = order.village_id;
     const cur = byVillageMap.get(vid) || { checkout_count: 0, total_value: 0 };
     cur.checkout_count += 1;
-    cur.total_value += Number(log.total || 0);
+    cur.total_value += Number(order.total || 0);
     byVillageMap.set(vid, cur);
   }
 
@@ -3040,7 +3050,7 @@ export function generateInitialDemoOrders(baseDate = new Date()) {
       note: 'Tolong diantar sebelum jam 12 siang',
       status: 'pending',
       daysAgo: 0,
-      hoursAgo: 1,
+      hoursAgo: 0,
     },
     {
       id: 'order-demo-2',
@@ -3166,7 +3176,7 @@ export function generateInitialDemoOrders(baseDate = new Date()) {
       id: 'order-demo-9',
       order_number: 'ORD-20261111-009',
       village_id: GOLOKAN_VILLAGE_ID,
-      channel: 'catalog_wa',
+      channel: 'kopdes',
       customer_name: 'Ibu Sulastri',
       customer_phone: '081234500009',
       customer_address: 'RT 02 RW 01 Desa Golokan',
@@ -3185,7 +3195,7 @@ export function generateInitialDemoOrders(baseDate = new Date()) {
       id: 'order-demo-10',
       order_number: 'ORD-20261110-010',
       village_id: SUKOREJO_VILLAGE_ID,
-      channel: 'catalog_wa',
+      channel: 'kopdes',
       customer_name: 'Pak Hendro',
       customer_phone: '081234500010',
       customer_address: 'RT 03 RW 02 Desa Sukorejo',
@@ -3292,6 +3302,7 @@ function writePersistedDemoOrders(orders) {
 export function getDemoOrders({
   villageId = null,
   status = 'all',
+  channel = 'all',
   search = '',
   isSuperAdmin = false,
 } = {}) {
@@ -3357,6 +3368,13 @@ export function getDemoOrders({
   // Filter status
   if (status && status !== 'all') {
     list = list.filter((o) => o.status === status);
+  }
+
+  // Filter sumber order (channel)
+  if (channel && channel !== 'all') {
+    list = list.filter(
+      (o) => String(o.channel || 'catalog_wa').trim().toLowerCase() === channel
+    );
   }
 
   // Filter search
@@ -3465,6 +3483,7 @@ function normalizeDemoOrderItemsWithPacks(villageId, rawItems = []) {
 
 export function createDemoOrder({
   villageId,
+  channel = 'catalog_wa',
   customerName,
   customerPhone = '',
   customerAddress = '',
@@ -3504,11 +3523,17 @@ export function createDemoOrder({
   const randCode = Math.random().toString(36).substring(2, 6).toUpperCase();
   const num = orderNumber || `ORD-${dateStr}-${randCode}`;
 
+  const safeChannel = ['catalog_wa', 'kopdes', 'pos'].includes(
+    String(channel || '').trim().toLowerCase()
+  )
+    ? String(channel).trim().toLowerCase()
+    : 'catalog_wa';
+
   const newOrder = {
     id: `order-demo-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
     order_number: num,
     village_id: String(villageId).trim(),
-    channel: 'catalog_wa',
+    channel: safeChannel,
     shift_id: null,
     customer_name: String(customerName).trim(),
     customer_phone: String(customerPhone || '').trim(),
@@ -4228,6 +4253,7 @@ export function submitDemoPublicOrder(payload = {}) {
 
   return createDemoOrder({
     villageId: vid,
+    channel: 'kopdes',
     customerName: cleanName,
     customerPhone: payload.customerPhone ?? payload.customer_phone ?? '',
     customerAddress: payload.customerAddress ?? payload.customer_address ?? '',
@@ -4363,6 +4389,7 @@ export function saveDemoAdminOrderWithLimits(
 
   return createDemoOrder({
     villageId: vid,
+    channel: 'kopdes',
     customerName: cleanName,
     customerPhone: payload.customerPhone ?? payload.customer_phone ?? '',
     customerAddress: payload.customerAddress ?? payload.customer_address ?? '',

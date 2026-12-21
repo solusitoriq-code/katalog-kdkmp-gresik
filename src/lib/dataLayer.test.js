@@ -1448,6 +1448,12 @@ describe('OPT-02 publicApi separation, light constants, & dynamic demoData impor
         customerName: 'Pembeli Live',
         items: [{ product_id: 'p1', name: 'Beras', qty: 1, price: 10000, unit: 'kg' }],
       });
+      const ordKopdes = await freshPublicApi.createOrder({
+        villageId: GOLOKAN_VILLAGE_ID,
+        channel: 'kopdes',
+        customerName: 'Pembeli Kopdes Live',
+        items: [{ product_id: 'p1', name: 'Beras', qty: 1, price: 10000, unit: 'kg' }],
+      });
 
       const adminCats = await freshApi.getAdminCategories(GOLOKAN_VILLAGE_ID);
       const adminUnits = await freshApi.getAdminProductUnits();
@@ -1458,6 +1464,8 @@ describe('OPT-02 publicApi separation, light constants, & dynamic demoData impor
       expect(cat.village.business_name).toBe('KDKMP Live');
       expect(log.id).toBe('live-1');
       expect(ord.id).toBe('live-1');
+      expect(ord.channel).toBe('catalog_wa');
+      expect(ordKopdes.channel).toBe('kopdes');
       expect(adminCats).toEqual([]);
       expect(adminUnits).toHaveLength(1);
       expect(report.section).toBe('sales');

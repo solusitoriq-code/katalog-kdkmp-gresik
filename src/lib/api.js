@@ -4193,6 +4193,7 @@ export async function getAdminOrders(
   {
     villageId = null,
     status = 'all',
+    channel = 'all',
     search = '',
     page = 1,
     pageSize = 10,
@@ -4209,6 +4210,7 @@ export async function getAdminOrders(
     const all = getDemoOrders({
       villageId,
       status,
+      channel,
       search,
       isSuperAdmin,
     });
@@ -4239,6 +4241,10 @@ export async function getAdminOrders(
     query = query.eq('status', status);
   }
 
+  if (channel && channel !== 'all') {
+    query = query.eq('channel', channel);
+  }
+
   if (search && String(search).trim()) {
     const term = `%${String(search).trim()}%`;
     query = query.or(`customer_name.ilike.${term},order_number.ilike.${term},customer_phone.ilike.${term},customer_nik.ilike.${term},customer_kk.ilike.${term}`);
@@ -4258,7 +4264,7 @@ export async function getAdminOrders(
   let finalOrders = data || [];
 
   // Sinkronisasi otomatis data transaksi terdahulu dari order_logs jika tabel orders masih kosong
-  if (total === 0 && !search && status === 'all') {
+  if (total === 0 && !search && status === 'all' && (!channel || channel === 'all')) {
     try {
       let logQuery = supabase.from('order_logs').select('*');
       if (!isSuperAdmin && villageId) {

@@ -41,7 +41,7 @@ import { AdminReportsPage } from './AdminReportsPage';
 import { AdminPromoPage, PromoFontSelect } from './AdminPromoPage';
 import { buildOperationalReportCsv } from '../lib/reportCsv';
 import { getJakartaTodayDateString, shiftIsoDate } from '../lib/inventory';
-import { computeOrderItemsCount } from './adminOrderUtils';
+import { computeOrderItemsCount, getOrderChannelConfig } from './adminOrderUtils';
 import { BarcodeScannerModal } from './BarcodeScannerModal';
 import { PwaInstallSheet } from './PwaInstallSheet';
 import { ChangePasswordModal } from './ChangePasswordModal';
@@ -101,6 +101,7 @@ import {
   recordOrderLog,
   getVillageStats,
   createOrder,
+  saveAdminOrderWithLimits,
   getAdminOrders,
   updateAdminOrderStatus,
   transitionOrderStatus,
@@ -5086,8 +5087,8 @@ describe('Supplier, Purchase Order & Moving Average HPP (F2-05)', () => {
         </AuthProvider>
       </MemoryRouter>
     );
-    expect(productsPageHtml).toContain('Catatan PO');
-    expect(productsPageHtml).toContain('href="/admin/pembelian/tambah"');
+    expect(productsPageHtml).not.toContain('href="/admin/pembelian/tambah"');
+    expect(productsPageHtml).not.toContain('Catatan PO');
     expect(productsPageHtml).not.toContain('/admin/stock-opname');
 
     const emptyPoListHtml = renderToStaticMarkup(
@@ -5999,7 +6000,7 @@ describe('AdminPromoPage & Poster Promo IG/WA', () => {
     expect(superHtml).toContain('Rp 72.000');
   });
 
-  it('shows Poster Promo shortcuts in AdminProductsPage header and product items', () => {
+  it('shows Poster shortcut on product items while omitting header Poster Promo and Catatan PO buttons, and renders mobile-friendly filters', () => {
     const productsHtml = renderToStaticMarkup(
       <MemoryRouter initialEntries={['/admin/produk']}>
         <Routes>
@@ -6029,9 +6030,18 @@ describe('AdminPromoPage & Poster Promo IG/WA', () => {
       </MemoryRouter>
     );
 
-    expect(productsHtml).toContain('href="/admin/promosi"');
-    expect(productsHtml).toContain('href="/admin/promosi?productId=promo-p1"');
-    expect(productsHtml).toContain('Buat poster Beras Pandan Wangi 5kg');
+    const mainHtml = productsHtml.match(/<main[\s\S]*?<\/main>/)?.[0] || '';
+    expect(mainHtml).not.toContain('href="/admin/promosi">');
+    expect(mainHtml).not.toContain('href="/admin/pembelian/tambah"');
+    expect(mainHtml).not.toContain('Catatan PO');
+    expect(mainHtml).not.toMatch(/Poster Promo<\/button>/);
+    expect(mainHtml).toContain('href="/admin/promosi?productId=promo-p1"');
+    expect(mainHtml).toContain('Buat poster Beras Pandan Wangi 5kg');
+    expect(mainHtml).toContain('grid grid-cols-2 gap-2');
+    expect(mainHtml).toContain('enterKeyHint="search"');
+    expect(mainHtml).toContain('order-3 flex w-full items-center gap-2');
+    expect(mainHtml).toContain('order-2 shrink-0 md:order-none');
+    expect(mainHtml.match(/Tambah Produk/g)).toHaveLength(1);
   });
 
   it('supports selectable brochure (up to 12) and large cards (up to 6) modes in AdminPromoPage', () => {
@@ -6545,6 +6555,13 @@ describe('Pembatasan Pembelian Produk per KDKMP Desa', () => {
       </MemoryRouter>
     );
     expect(productsPageHtml).toContain('Maks. 1 / KK / 7 hari');
+    expect(productsPageHtml).toContain('<h2 class="line-clamp-2 text-sm font-semibold text-text break-words">Gas LPG 3 Kg</h2><div class="mt-0.5');
+    expect(productsPageHtml).toContain('Master');
+    expect(productsPageHtml).toContain('Tersedia');
+    expect(productsPageHtml).toContain('Stok <span class="tabular-nums">20</span>');
+    expect(productsPageHtml).toContain('<span>Unggulan</span>');
+    expect(productsPageHtml).toContain('<span>Poster</span>');
+    expect(productsPageHtml).toContain('<span>Hapus</span>');
   });
 
   it('renders NIK/KK verification in AdminOrderFormPage for limited items, hides it for unrestricted items, and shows NIK/KK in OrderDetailsSheet', () => {
@@ -7256,6 +7273,242 @@ describe('PWA Install Button & Platform Guidance (Admin Dashboard)', () => {
     );
     expect(laptopHtml).toContain('Instal di Laptop');
     expect(laptopHtml).toContain('Instal Admin KDKMP');
+  });
+});
+
+describe('Order Channel Distinction & Non-Cancelled WA Stats', () => {
+  beforeEach(() => {
+    resetDemoAdminData();
+    resetDemoOrders();
+  });
+
+  it('excludes cancelled WA orders and kopdes orders from getVillageStats and supports channel filtering', async () => {
+    const baseStats = await getVillageStats(GOLOKAN.id, 7, { isDemo: true });
+    const prods = await getAdminProducts(GOLOKAN.id, { isDemo: true });
+    const prod = prods[0];
+
+    // 1. Checkout WA baru masuk ke Statistik Checkout WA
+    const waOrder = await createOrder(
+      {
+        villageId: GOLOKAN.id,
+        channel: 'catalog_wa',
+        customerName: 'Pembeli WA Uji',
+        deliveryMethod: 'Diantar',
+        paymentMethod: 'COD',
+        items: [{ product_id: prod.id, name: prod.name, qty: 2, price: 50000, unit: prod.unit }],
+        total: 100000,
+      },
+      { isDemo: true }
+    );
+    expect(waOrder.channel).toBe('catalog_wa');
+
+    const afterWaStats = await getVillageStats(GOLOKAN.id, 7, { isDemo: true });
+    expect(afterWaStats.summary.checkout_count).toBe(baseStats.summary.checkout_count + 1);
+    expect(afterWaStats.summary.total_value).toBe(baseStats.summary.total_value + 100000);
+
+    // 2. Jika transaksi WA dibatalkan, tidak lagi dihitung di Statistik Checkout WA
+    await transitionOrderStatus(waOrder.id, 'cancelled', {
+      isDemo: true,
+      villageId: GOLOKAN.id,
+      actorUserId: ADMIN_GOLOKAN_ID,
+    });
+    const afterCancelStats = await getVillageStats(GOLOKAN.id, 7, { isDemo: true });
+    expect(afterCancelStats.summary.checkout_count).toBe(baseStats.summary.checkout_count);
+    expect(afterCancelStats.summary.total_value).toBe(baseStats.summary.total_value);
+
+    // 3. Order Kopdes (input admin via createOrder maupun saveAdminOrderWithLimits) tidak masuk Statistik Checkout WA
+    const kopdesOrder = await createOrder(
+      {
+        villageId: GOLOKAN.id,
+        channel: 'kopdes',
+        customerName: 'Pembeli Langsung Kopdes',
+        deliveryMethod: 'Ambil di Koperasi',
+        paymentMethod: 'Cash',
+        items: [{ product_id: prod.id, name: prod.name, qty: 1, price: 50000, unit: prod.unit }],
+        total: 50000,
+      },
+      { isDemo: true }
+    );
+    expect(kopdesOrder.channel).toBe('kopdes');
+
+    const kopdesLimitedOrder = await saveAdminOrderWithLimits(
+      {
+        villageId: GOLOKAN.id,
+        customerName: 'Pembeli Kopdes Form',
+        deliveryMethod: 'Ambil di Koperasi',
+        paymentMethod: 'Cash',
+        items: [{ product_id: prod.id, name: prod.name, qty: 1, price: 50000, unit: prod.unit }],
+        total: 50000,
+      },
+      { isDemo: true, villageId: GOLOKAN.id, actorUserId: ADMIN_GOLOKAN_ID }
+    );
+    expect(kopdesLimitedOrder.channel).toBe('kopdes');
+
+    const afterKopdesStats = await getVillageStats(GOLOKAN.id, 7, { isDemo: true });
+    expect(afterKopdesStats.summary.checkout_count).toBe(baseStats.summary.checkout_count);
+    expect(afterKopdesStats.summary.total_value).toBe(baseStats.summary.total_value);
+
+    // 4. Filter channel di getAdminOrders memisahkan Order WA dan Order Kopdes dengan akurat
+    const kopdesRes = await getAdminOrders(
+      { villageId: GOLOKAN.id, channel: 'kopdes', pageSize: 50 },
+      { isDemo: true }
+    );
+    expect(kopdesRes.orders.some((o) => o.id === kopdesOrder.id)).toBe(true);
+    expect(kopdesRes.orders.some((o) => o.id === kopdesLimitedOrder.id)).toBe(true);
+    expect(kopdesRes.orders.every((o) => o.channel === 'kopdes')).toBe(true);
+
+    const waRes = await getAdminOrders(
+      { villageId: GOLOKAN.id, channel: 'catalog_wa', pageSize: 50 },
+      { isDemo: true }
+    );
+    expect(waRes.orders.some((o) => o.id === waOrder.id)).toBe(true);
+    expect(waRes.orders.every((o) => (o.channel || 'catalog_wa') === 'catalog_wa')).toBe(true);
+
+    // 5. Mengedit Order WA lewat saveAdminOrderWithLimits mempertahankan channel 'catalog_wa'
+    const waActive = waRes.orders.find((o) => o.status === 'pending');
+    expect(waActive).toBeTruthy();
+    const editedWa = await saveAdminOrderWithLimits(
+      {
+        orderId: waActive.id,
+        villageId: GOLOKAN.id,
+        customerName: waActive.customer_name,
+        deliveryMethod: waActive.delivery_method,
+        paymentMethod: waActive.payment_method,
+        items: waActive.items,
+        note: 'Diedit admin',
+      },
+      { isDemo: true, villageId: GOLOKAN.id, actorUserId: ADMIN_GOLOKAN_ID }
+    );
+    expect(editedWa.channel).toBe('catalog_wa');
+  });
+
+  it('renders Order WA / Order Kopdes / POS chips in Pemesan & OrderDetailsSheet and source filter in AdminOrdersPage', () => {
+    expect(getOrderChannelConfig('catalog_wa').label).toBe('Order WA');
+    expect(getOrderChannelConfig('kopdes').label).toBe('Order Kopdes');
+    expect(getOrderChannelConfig('pos').label).toBe('POS');
+
+    const mixedOrders = [
+      {
+        id: 'ord-ch-wa',
+        order_number: 'ORD-20261222-001',
+        village_id: GOLOKAN.id,
+        channel: 'catalog_wa',
+        customer_name: 'Ibu Aminah',
+        delivery_method: 'Diantar',
+        payment_method: 'COD',
+        items: [{ product_id: 'p1', name: 'Beras', qty: 1, price: 72000, unit: 'sak' }],
+        items_count: 1,
+        total: 72000,
+        status: 'pending',
+        created_at: '2026-12-22T06:00:00+07:00',
+      },
+      {
+        id: 'ord-ch-kopdes',
+        order_number: 'ORD-20261222-002',
+        village_id: GOLOKAN.id,
+        channel: 'kopdes',
+        customer_name: 'Pak Slamet',
+        delivery_method: 'Ambil di Koperasi',
+        payment_method: 'Cash',
+        items: [{ product_id: 'p1', name: 'Beras', qty: 1, price: 72000, unit: 'sak' }],
+        items_count: 1,
+        total: 72000,
+        status: 'completed',
+        created_at: '2026-12-22T06:01:00+07:00',
+      },
+      {
+        id: 'ord-ch-pos',
+        order_number: 'ORD-20261222-003',
+        village_id: GOLOKAN.id,
+        channel: 'pos',
+        customer_name: 'Pelanggan Lama',
+        delivery_method: 'Ambil di Koperasi',
+        payment_method: 'Tunai',
+        items: [{ product_id: 'p1', name: 'Beras', qty: 1, price: 72000, unit: 'sak' }],
+        items_count: 1,
+        total: 72000,
+        status: 'completed',
+        created_at: '2026-12-22T06:02:00+07:00',
+      },
+    ];
+
+    const listHtml = renderToStaticMarkup(
+      <MemoryRouter initialEntries={['/admin/transaksi']}>
+        <AdminOrdersPage initialOrders={mixedOrders} />
+      </MemoryRouter>
+    );
+    expect(listHtml.match(/aria-label="Filter sumber transaksi"/g)).toHaveLength(1);
+    const tbodyMatch = listHtml.match(/<tbody[\s\S]*?<\/tbody>/);
+    expect(tbodyMatch?.[0] || '').not.toContain('<select');
+    expect(listHtml).toContain('Semua Sumber');
+    expect(listHtml).toContain('Order WA');
+    expect(listHtml).toContain('Order Kopdes');
+    expect(listHtml).toContain('POS');
+    expect(listHtml).not.toContain('>Order Dari<');
+
+    const waDetailHtml = renderToStaticMarkup(
+      <OrderDetailsSheet open order={mixedOrders[0]} onClose={() => {}} />
+    );
+    expect(waDetailHtml).toContain('Order WA');
+
+    const kopdesDetailHtml = renderToStaticMarkup(
+      <OrderDetailsSheet open order={mixedOrders[1]} onClose={() => {}} />
+    );
+    expect(kopdesDetailHtml).toContain('Order Kopdes');
+
+    const posDetailHtml = renderToStaticMarkup(
+      <OrderDetailsSheet open order={mixedOrders[2]} onClose={() => {}} />
+    );
+    expect(posDetailHtml).toContain('>POS<');
+  });
+
+  it('applies channel filter and skips order_logs backfill in live Supabase getAdminOrders', async () => {
+    vi.resetModules();
+    const eqCalls = [];
+    const orderLogsCalls = [];
+
+    vi.doMock('../lib/supabase', () => ({
+      isDemoMode: () => false,
+      supabase: {
+        from: (table) => {
+          if (table === 'order_logs') {
+            orderLogsCalls.push(true);
+            return {
+              select: async () => ({ data: [], error: null }),
+            };
+          }
+          if (table === 'orders') {
+            const chain = {
+              select: () => chain,
+              eq: (col, val) => {
+                eqCalls.push({ col, val });
+                return chain;
+              },
+              or: () => chain,
+              order: () => chain,
+              range: async () => ({ data: [], count: 0, error: null }),
+            };
+            return chain;
+          }
+          throw new Error(`Unexpected table: ${table}`);
+        },
+      },
+    }));
+
+    try {
+      const freshApi = await import('../lib/api');
+      const res = await freshApi.getAdminOrders({
+        villageId: GOLOKAN.id,
+        channel: 'kopdes',
+        status: 'all',
+      });
+      expect(res.orders).toEqual([]);
+      expect(eqCalls).toContainEqual({ col: 'channel', val: 'kopdes' });
+      expect(orderLogsCalls).toHaveLength(0);
+    } finally {
+      vi.doUnmock('../lib/supabase');
+      vi.resetModules();
+    }
   });
 });
 
