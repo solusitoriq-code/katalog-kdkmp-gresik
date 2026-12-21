@@ -5941,6 +5941,9 @@ describe('AdminPromoPage & Poster Promo IG/WA', () => {
     expect(managerHtml).toContain('Katalog Bersih');
     expect(managerHtml).toContain('Kupon Hemat');
     expect(managerHtml).toContain('Pita Merah');
+    expect(managerHtml).toContain('Promo Meriah');
+    expect(managerHtml).toContain('SOFT OPENING');
+    expect(managerHtml).toContain('col-span-2');
     expect(managerHtml).toContain('Logo Kopdes');
     expect(managerHtml).toContain('QR Katalog');
     expect(managerHtml).toContain('Nomor WhatsApp');

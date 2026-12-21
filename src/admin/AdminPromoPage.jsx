@@ -1171,8 +1171,10 @@ export function AdminPromoPage({
       <div className="space-y-2">
         <h2 className="text-sm font-bold text-text">Gaya Desain</h2>
         <div className="grid grid-cols-2 gap-2">
-          {PROMO_STYLES.map((st) => {
+          {PROMO_STYLES.map((st, idx) => {
             const active = styleId === st.id;
+            const isOddLast =
+              PROMO_STYLES.length % 2 === 1 && idx === PROMO_STYLES.length - 1;
             return (
               <button
                 key={st.id}
@@ -1180,6 +1182,8 @@ export function AdminPromoPage({
                 aria-pressed={active}
                 onClick={() => setStyleId(st.id)}
                 className={`min-h-11 rounded-lg border px-2 py-2 text-xs font-semibold transition-colors cursor-pointer ${
+                  isOddLast ? 'col-span-2' : ''
+                } ${
                   active
                     ? 'border-primary-700 bg-primary-50 text-primary-700'
                     : 'border-border bg-surface text-text hover:bg-surface-3'

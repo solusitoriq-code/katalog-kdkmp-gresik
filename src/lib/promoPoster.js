@@ -61,10 +61,12 @@ export const PROMO_STYLES = [
   { id: 'white-editorial', label: 'Katalog Bersih' },
   { id: 'price-burst', label: 'Kupon Hemat' },
   { id: 'red-banner', label: 'Pita Merah' },
+  { id: 'festive-gold', label: 'Promo Meriah' },
 ];
 
 export const PROMO_BADGE_PRESETS = [
   'PROMO SPESIAL',
+  'SOFT OPENING',
   'HARGA HEMAT',
   'PRODUK UNGGULAN',
   'TEBUS MURAH',
@@ -387,6 +389,7 @@ export function getPromoMaxProducts(layoutMode = 'brochure') {
 export function resolvePromoPalette() {
   const fallback = {
     primary: 'rgb(215, 38, 47)',
+    primarySubtle: 'rgb(193, 34, 42)',
     primaryDark: 'rgb(174, 30, 38)',
     primaryDeep: 'rgb(141, 24, 30)',
     primarySoft: 'rgb(252, 242, 242)',
@@ -401,6 +404,10 @@ export function resolvePromoPalette() {
     okSoft: 'rgb(240, 253, 244)',
     warn: 'rgb(161, 98, 7)',
     warnSoft: 'rgb(254, 252, 232)',
+    goldSoft: 'rgb(254, 240, 138)',
+    gold: 'rgb(250, 204, 21)',
+    goldRich: 'rgb(234, 179, 8)',
+    goldDark: 'rgb(133, 77, 14)',
   };
 
   if (typeof window === 'undefined' || typeof document === 'undefined') {
@@ -412,6 +419,7 @@ export function resolvePromoPalette() {
 
   return {
     primary: pick('--color-primary-700', fallback.primary),
+    primarySubtle: pick('--color-primary-750', fallback.primarySubtle),
     primaryDark: pick('--color-primary-800', fallback.primaryDark),
     primaryDeep: pick('--color-primary-900', fallback.primaryDeep),
     primarySoft: pick('--color-primary-50', fallback.primarySoft),
@@ -426,6 +434,10 @@ export function resolvePromoPalette() {
     okSoft: pick('--color-ok-50', fallback.okSoft),
     warn: pick('--color-warn-700', fallback.warn),
     warnSoft: pick('--color-warn-50', fallback.warnSoft),
+    goldSoft: pick('--color-gold-200', fallback.goldSoft),
+    gold: pick('--color-gold-400', fallback.gold),
+    goldRich: pick('--color-gold-500', fallback.goldRich),
+    goldDark: pick('--color-gold-700', fallback.goldDark),
   };
 }
 
@@ -1114,10 +1126,10 @@ function drawPurchaseLimitPill(
 ) {
   if (!label) return { width: 0, height: 0 };
   return drawBadgePill(ctx, label, x, centerY, {
-    bg: palette.warnSoft,
-    color: palette.warn,
-    border: palette.warn,
-    borderWidth: 1.5,
+    bg: palette.gold,
+    color: palette.text,
+    border: palette.goldRich,
+    borderWidth: 1,
     fontSize,
     minFontSize,
     weight: 700,
@@ -1521,11 +1533,11 @@ export function computeCatalogCardRects(bodyRect, count, formatId = 'feed') {
       topCols: 2,
       botCols: 3,
       botRows: 1,
-      topRatio: 0.46,
+      topRatio: 0.36,
       zoneGap: 18,
       topGapX: 18,
       botGapX: 16,
-      topVariant: 'auto',
+      topVariant: 'horizontal',
       botVariant: 'vertical',
     });
   }
@@ -1762,11 +1774,17 @@ export function computeProductCardRects(
         ];
       }
 
-      const topH = Math.round((h - cardGap) * 0.45);
-      const botH = h - topH - cardGap;
+      const availH = h - cardGap;
+      const desiredTopH = Math.round(availH * 0.34);
+      const minCardH = Math.min(252, Math.floor(availH * 0.44));
+      const topH = Math.max(
+        minCardH,
+        Math.min(availH - minCardH, desiredTopH)
+      );
+      const botH = availH - topH;
       const col2W = (w - cardGap) / 2;
       const col3W = (w - cardGap * 2) / 3;
-      const topVariant = col2W > topH * 1.3 ? 'horizontal' : 'vertical';
+      const topVariant = col2W > topH * 1.25 ? 'horizontal' : 'vertical';
       return [
         { x, y, w: col2W, h: topH, variant: topVariant },
         { x: x + col2W + cardGap, y, w: col2W, h: topH, variant: topVariant },
@@ -2341,12 +2359,15 @@ function drawGridProductCard(
   });
 
   if (isHorizontal) {
-    const pad = h < 200 ? 14 : 18;
+    const isHalfHoriz = w < 560;
+    const pad = h < 200 ? 14 : isHalfHoriz ? 16 : 18;
     const availH = Math.max(60, h - pad * 2);
-    const isCompactHoriz = h < 310;
+    const isCompactHoriz = h < 310 || isHalfHoriz;
     const isWideHeroHoriz = !isCompactHoriz && w > 700;
     const isTallWideHoriz = isWideHeroHoriz && h >= 380;
-    const maxImgByW = Math.round(w * (isWideHeroHoriz ? 0.44 : 0.42));
+    const maxImgByW = Math.round(
+      w * (isWideHeroHoriz ? 0.44 : isHalfHoriz ? 0.37 : 0.42)
+    );
     const imgW = Math.min(maxImgByW, Math.round(availH * 1.04));
     const imgH = availH;
     const imgX = x + pad;
@@ -2380,9 +2401,10 @@ function drawGridProductCard(
       );
     }
 
-    const textGap = isWideHeroHoriz ? 32 : 20;
+    const textGap = isWideHeroHoriz ? 32 : isHalfHoriz ? 14 : 20;
+    const rightMargin = isHalfHoriz ? 16 : 24;
     const textX = imgX + imgW + textGap;
-    const textW = Math.max(100, x + w - textX - 24);
+    const textW = Math.max(100, x + w - textX - rightMargin);
     const hasLimit = Boolean(item.purchaseLimitLabel);
     const hasOrig = item.originalPrice > item.price;
 
@@ -2392,7 +2414,9 @@ function drawGridProductCard(
         : item.stockStatus === 'habis'
           ? 'HABIS'
           : '';
-    const tagParts = [statusPrefix, item.categoryName].filter(Boolean);
+    const tagParts = isHalfHoriz
+      ? [statusPrefix].filter(Boolean)
+      : [statusPrefix, item.categoryName].filter(Boolean);
     const tagText = tagParts.join(' · ');
     const tagFontSize = tagText
       ? isCompactHoriz
@@ -3565,6 +3589,633 @@ function drawHeaderBar(
   }
 }
 
+function drawFestiveSunburst(ctx, W, H, originY, palette) {
+  const cx = W / 2;
+  const radius = Math.hypot(W, H);
+  const wedgeCount = 24;
+  const step = (Math.PI * 2) / wedgeCount;
+  const halfAngle = step * 0.48;
+
+  ctx.save();
+  ctx.fillStyle = palette.primarySubtle;
+  for (let i = 0; i < wedgeCount; i += 2) {
+    const angle = i * step - Math.PI / 2;
+    ctx.beginPath();
+    ctx.moveTo(cx, originY);
+    ctx.lineTo(
+      cx + Math.cos(angle - halfAngle) * radius,
+      originY + Math.sin(angle - halfAngle) * radius
+    );
+    ctx.lineTo(
+      cx + Math.cos(angle + halfAngle) * radius,
+      originY + Math.sin(angle + halfAngle) * radius
+    );
+    ctx.closePath();
+    ctx.fill();
+  }
+  ctx.restore();
+}
+
+function drawFestiveSparkleStar(ctx, cx, cy, outerR, fillColor, innerColor = null) {
+  const inner = outerR * 0.16;
+  ctx.save();
+  ctx.fillStyle = fillColor;
+  ctx.beginPath();
+  ctx.moveTo(cx, cy - outerR);
+  ctx.quadraticCurveTo(cx + inner, cy - inner, cx + outerR, cy);
+  ctx.quadraticCurveTo(cx + inner, cy + inner, cx, cy + outerR);
+  ctx.quadraticCurveTo(cx - inner, cy + inner, cx - outerR, cy);
+  ctx.quadraticCurveTo(cx - inner, cy - inner, cx, cy - outerR);
+  ctx.closePath();
+  ctx.fill();
+
+  if (innerColor) {
+    const r2 = outerR * 0.46;
+    const i2 = r2 * 0.2;
+    ctx.fillStyle = innerColor;
+    ctx.beginPath();
+    ctx.moveTo(cx, cy - r2);
+    ctx.quadraticCurveTo(cx + i2, cy - i2, cx + r2, cy);
+    ctx.quadraticCurveTo(cx + i2, cy + i2, cx, cy + r2);
+    ctx.quadraticCurveTo(cx - i2, cy + i2, cx - r2, cy);
+    ctx.quadraticCurveTo(cx - i2, cy - i2, cx, cy - r2);
+    ctx.closePath();
+    ctx.fill();
+  }
+  ctx.restore();
+}
+
+function drawFestiveCurledRibbon(ctx, x, y, dirX, scale, palette) {
+  const sx = dirX * scale;
+  const sy = scale;
+  ctx.save();
+  ctx.lineCap = 'round';
+
+  // Solid deep gold shadow pass
+  ctx.strokeStyle = palette.goldDark;
+  ctx.lineWidth = Math.max(4, Math.round(7 * scale));
+  ctx.beginPath();
+  ctx.moveTo(x + 2, y + 3);
+  ctx.quadraticCurveTo(x + 24 * sx + 2, y - 16 * sy + 3, x + 40 * sx + 2, y + 10 * sy + 3);
+  ctx.quadraticCurveTo(x + 56 * sx + 2, y + 36 * sy + 3, x + 80 * sx + 2, y + 18 * sy + 3);
+  ctx.stroke();
+
+  // Main gold ribbon pass
+  ctx.strokeStyle = palette.gold;
+  ctx.lineWidth = Math.max(3.5, Math.round(6 * scale));
+  ctx.beginPath();
+  ctx.moveTo(x, y);
+  ctx.quadraticCurveTo(x + 24 * sx, y - 16 * sy, x + 40 * sx, y + 10 * sy);
+  ctx.quadraticCurveTo(x + 56 * sx, y + 36 * sy, x + 80 * sx, y + 18 * sy);
+  ctx.stroke();
+
+  // Subtle solid bright edge
+  ctx.strokeStyle = palette.goldSoft;
+  ctx.lineWidth = Math.max(1.5, Math.round(2 * scale));
+  ctx.beginPath();
+  ctx.moveTo(x, y - 1);
+  ctx.quadraticCurveTo(x + 24 * sx, y - 17 * sy, x + 40 * sx, y + 9 * sy);
+  ctx.quadraticCurveTo(x + 56 * sx, y + 35 * sy, x + 80 * sx, y + 17 * sy);
+  ctx.stroke();
+  ctx.restore();
+}
+
+function drawFestiveConfettiPiece(ctx, cx, cy, w, h, color) {
+  ctx.save();
+  ctx.fillStyle = color;
+  ctx.beginPath();
+  ctx.moveTo(cx - w * 0.45, cy - h * 0.5);
+  ctx.lineTo(cx + w * 0.55, cy - h * 0.2);
+  ctx.lineTo(cx + w * 0.45, cy + h * 0.5);
+  ctx.lineTo(cx - w * 0.55, cy + h * 0.2);
+  ctx.closePath();
+  ctx.fill();
+  ctx.restore();
+}
+
+function drawFestiveBunting(
+  ctx,
+  startX,
+  startY,
+  endX,
+  endY,
+  ctrlX,
+  ctrlY,
+  flagCount,
+  palette
+) {
+  ctx.save();
+  ctx.strokeStyle = palette.goldRich;
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  ctx.moveTo(startX, startY);
+  ctx.quadraticCurveTo(ctrlX, ctrlY, endX, endY);
+  ctx.stroke();
+
+  const dirSign = endX >= startX ? 1 : -1;
+  for (let i = 0; i < flagCount; i += 1) {
+    const t = (i + 0.65) / (flagCount + 0.3);
+    const omt = 1 - t;
+    const px = omt * omt * startX + 2 * omt * t * ctrlX + t * t * endX;
+    const py = omt * omt * startY + 2 * omt * t * ctrlY + t * t * endY;
+    const tx = 2 * omt * (ctrlX - startX) + 2 * t * (endX - ctrlX);
+    const ty = 2 * omt * (ctrlY - startY) + 2 * t * (endY - ctrlY);
+    const len = Math.max(1, Math.hypot(tx, ty));
+    const ux = (tx / len) * dirSign;
+    const uy = (ty / len) * dirSign;
+    let nx = -uy;
+    let ny = ux;
+    if (ny < 0) {
+      nx = -nx;
+      ny = -ny;
+    }
+
+    const halfBase = Math.max(10, Math.round(17 - t * 6));
+    const drop = Math.max(18, Math.round(34 - t * 12));
+    const p1x = px - ux * halfBase;
+    const p1y = py - uy * halfBase;
+    const p2x = px + ux * halfBase;
+    const p2y = py + uy * halfBase;
+    const tipX = px + nx * drop;
+    const tipY = py + ny * drop;
+
+    ctx.fillStyle = i % 2 === 0 ? palette.gold : palette.goldRich;
+    ctx.beginPath();
+    ctx.moveTo(p1x, p1y);
+    ctx.lineTo(p2x, p2y);
+    ctx.lineTo(tipX, tipY);
+    ctx.closePath();
+    ctx.fill();
+
+    // Crisp solid fold highlight along top edge of pennant
+    ctx.strokeStyle = palette.goldSoft;
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.moveTo(p1x, p1y);
+    ctx.lineTo(p2x, p2y);
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
+function drawFestiveCurvedRibbonBanner(
+  ctx,
+  cx,
+  baseTopY,
+  bw,
+  bh,
+  arch,
+  label,
+  palette
+) {
+  const leftX = cx - bw / 2;
+  const rightX = cx + bw / 2;
+  const tailW = 46;
+  const tailDrop = 12;
+
+  ctx.save();
+  // Folded ribbon tails (left & right)
+  for (const side of [-1, 1]) {
+    const edgeX = side === -1 ? leftX : rightX;
+    const outerX = edgeX + side * tailW;
+    const notchX = edgeX + side * (tailW - 14);
+    const tailTop = baseTopY + tailDrop;
+    const tailBot = baseTopY + bh + tailDrop;
+
+    ctx.fillStyle = palette.goldRich;
+    ctx.beginPath();
+    ctx.moveTo(edgeX, tailTop);
+    ctx.lineTo(outerX, tailTop);
+    ctx.lineTo(notchX, (tailTop + tailBot) / 2);
+    ctx.lineTo(outerX, tailBot);
+    ctx.lineTo(edgeX, tailBot);
+    ctx.closePath();
+    ctx.fill();
+
+    ctx.strokeStyle = palette.goldSoft;
+    ctx.lineWidth = 2;
+    ctx.stroke();
+
+    // Underside dark shadow triangle connecting main banner corner to tail
+    ctx.fillStyle = palette.goldDark;
+    ctx.beginPath();
+    ctx.moveTo(edgeX, baseTopY + bh);
+    ctx.lineTo(edgeX + side * 20, baseTopY + bh);
+    ctx.lineTo(edgeX, tailBot);
+    ctx.closePath();
+    ctx.fill();
+  }
+
+  // Main arched banner
+  ctx.beginPath();
+  ctx.moveTo(leftX, baseTopY);
+  ctx.quadraticCurveTo(cx, baseTopY - arch * 2, rightX, baseTopY);
+  ctx.lineTo(rightX, baseTopY + bh);
+  ctx.quadraticCurveTo(cx, baseTopY + bh - arch * 2, leftX, baseTopY + bh);
+  ctx.closePath();
+  ctx.fillStyle = palette.primaryDark;
+  ctx.fill();
+  ctx.strokeStyle = palette.gold;
+  ctx.lineWidth = 4.5;
+  ctx.stroke();
+
+  // Text along curved center arch
+  const clean = String(label ?? '').trim();
+  if (clean) {
+    const textMaxW = Math.max(180, bw - 56);
+    const fontSize = fitTextSize(ctx, clean, {
+      weight: 800,
+      startSize: bh >= 46 ? 26 : 22,
+      minSize: 15,
+      maxWidth: textMaxW,
+    });
+    ctx.font = `800 ${fontSize}px ${FONT_STACK}`;
+    ctx.fillStyle = palette.surface;
+    const midY = baseTopY + bh / 2;
+
+    if (
+      typeof ctx.translate === 'function' &&
+      typeof ctx.rotate === 'function'
+    ) {
+      const chars = Array.from(clean);
+      const widths = chars.map((ch) => ctx.measureText(ch).width);
+      const rawSum = widths.reduce((sum, item) => sum + item, 0);
+      const extraPad = rawSum + chars.length * 1.5 <= textMaxW ? 1.5 : 0;
+      const totalSpan = rawSum + Math.max(0, chars.length - 1) * extraPad;
+      let cursor = (bw - totalSpan) / 2;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+
+      for (let i = 0; i < chars.length; i += 1) {
+        const chW = widths[i];
+        const px = cursor + chW / 2;
+        const t = Math.max(0.03, Math.min(0.97, px / bw));
+        const charX = leftX + bw * t;
+        const charY = midY - 4 * arch * t * (1 - t);
+        const angle = Math.atan2(-4 * arch * (1 - 2 * t), bw) * 0.85;
+
+        ctx.save();
+        ctx.translate(charX, charY);
+        ctx.rotate(angle);
+        ctx.fillText(chars[i], 0, 1);
+        ctx.restore();
+        cursor += chW + extraPad;
+      }
+    } else {
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(clean, cx, midY - arch * 0.72, textMaxW);
+    }
+  }
+  ctx.restore();
+}
+
+function drawFestiveFlatRibbonBanner(
+  ctx,
+  cx,
+  centerY,
+  bw,
+  bh,
+  label,
+  palette
+) {
+  const leftX = cx - bw / 2;
+  const rightX = cx + bw / 2;
+  const topY = centerY - bh / 2;
+  const tailW = 36;
+  const tailDrop = 7;
+
+  ctx.save();
+  for (const side of [-1, 1]) {
+    const edgeX = side === -1 ? leftX : rightX;
+    const outerX = edgeX + side * tailW;
+    const notchX = edgeX + side * (tailW - 12);
+    const tailTop = topY + tailDrop;
+    const tailBot = topY + bh + tailDrop;
+
+    ctx.fillStyle = palette.goldRich;
+    ctx.beginPath();
+    ctx.moveTo(edgeX, tailTop);
+    ctx.lineTo(outerX, tailTop);
+    ctx.lineTo(notchX, (tailTop + tailBot) / 2);
+    ctx.lineTo(outerX, tailBot);
+    ctx.lineTo(edgeX, tailBot);
+    ctx.closePath();
+    ctx.fill();
+
+    ctx.fillStyle = palette.goldDark;
+    ctx.beginPath();
+    ctx.moveTo(edgeX, topY + bh);
+    ctx.lineTo(edgeX + side * 16, topY + bh);
+    ctx.lineTo(edgeX, tailBot);
+    ctx.closePath();
+    ctx.fill();
+  }
+
+  // Main straight ribbon body
+  ctx.fillStyle = palette.gold;
+  ctx.fillRect(leftX, topY, bw, bh);
+  ctx.fillStyle = palette.goldSoft;
+  ctx.fillRect(leftX, topY, bw, 3);
+  ctx.fillStyle = palette.goldRich;
+  ctx.fillRect(leftX, topY + bh - 3, bw, 3);
+
+  const clean = String(label ?? '').trim();
+  if (clean) {
+    const textMaxW = Math.max(180, bw - 36);
+    const fontSize = fitTextSize(ctx, clean, {
+      weight: 800,
+      startSize: bh >= 42 ? 22 : 18,
+      minSize: 13,
+      maxWidth: textMaxW,
+    });
+    ctx.fillStyle = palette.primaryDeep;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.font = `800 ${fontSize}px ${FONT_STACK}`;
+    ctx.fillText(clean, cx, centerY + 1, textMaxW);
+  }
+  ctx.restore();
+}
+
+function splitBalancedHeadlineLines(text) {
+  const clean = String(text ?? '')
+    .trim()
+    .replace(/\s+/g, ' ');
+  if (!clean) return [];
+  const words = clean.split(' ').filter(Boolean);
+  if (words.length <= 1) return [clean];
+  if (words.length === 2) return [words[0], words[1]];
+
+  let bestIdx = 1;
+  let bestScore = Infinity;
+  for (let i = 1; i < words.length; i += 1) {
+    const l1 = words.slice(0, i).join(' ').length;
+    const l2 = words.slice(i).join(' ').length;
+    const score = Math.max(l1, l2);
+    if (score < bestScore) {
+      bestScore = score;
+      bestIdx = i;
+    }
+  }
+  return [words.slice(0, bestIdx).join(' '), words.slice(bestIdx).join(' ')];
+}
+
+function drawFestive3DText(
+  ctx,
+  text,
+  cx,
+  topY,
+  fontStr,
+  fontSize,
+  maxWidth,
+  palette
+) {
+  ctx.save();
+  ctx.font = fontStr;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'top';
+  ctx.lineJoin = 'round';
+  ctx.miterLimit = 2;
+
+  const dropY = Math.max(4, Math.round(fontSize * 0.08));
+  if (typeof ctx.strokeText === 'function') {
+    ctx.strokeStyle = palette.goldDark;
+    ctx.lineWidth = Math.max(8, Math.round(fontSize * 0.22));
+    ctx.strokeText(text, cx + 2, topY + dropY, maxWidth);
+    ctx.fillStyle = palette.goldDark;
+    ctx.fillText(text, cx + 2, topY + dropY, maxWidth);
+
+    ctx.strokeStyle = palette.goldRich;
+    ctx.lineWidth = Math.max(7, Math.round(fontSize * 0.19));
+    ctx.strokeText(text, cx, topY + 2, maxWidth);
+
+    ctx.strokeStyle = palette.gold;
+    ctx.lineWidth = Math.max(4, Math.round(fontSize * 0.12));
+    ctx.strokeText(text, cx, topY, maxWidth);
+  } else {
+    ctx.fillStyle = palette.goldDark;
+    ctx.fillText(text, cx + 2, topY + dropY, maxWidth);
+  }
+
+  ctx.fillStyle = palette.surface;
+  ctx.fillText(text, cx, topY, maxWidth);
+  ctx.restore();
+}
+
+function drawFestiveHeader(
+  ctx,
+  {
+    W,
+    topSafe,
+    headerH,
+    isCompact,
+    village,
+    headline,
+    headlineFontId = 'standard',
+    subtitle,
+    palette,
+  }
+) {
+  const cx = W / 2;
+  const coopLabel = resolvePromoCooperativeName(village).toUpperCase();
+  const cleanHeadline = String(headline ?? '').trim() || 'PROMO SPESIAL';
+  const cleanSubtitle = String(subtitle ?? '').trim();
+
+  // 1. Curved top KDKMP ribbon
+  ctx.save();
+  ctx.font = `800 ${isCompact ? 22 : 26}px ${FONT_STACK}`;
+  const coopTextW = ctx.measureText(coopLabel).width;
+  ctx.restore();
+  const topRibbonW = Math.max(420, Math.min(720, Math.round(coopTextW + 96)));
+  const topRibbonH = isCompact ? 38 : headerH < 290 ? 42 : 48;
+  const topRibbonArch = isCompact ? 10 : headerH < 290 ? 12 : 16;
+  const topRibbonBaseY = topSafe + (isCompact ? 24 : headerH < 290 ? 30 : 38);
+
+  // 2. Top bunting flags tucked symmetrically clear of the curved ribbon
+  const buntingEndX = Math.max(170, Math.min(310, Math.round(cx - topRibbonW / 2 - 14)));
+  const buntingStartY = topSafe + (isCompact ? 42 : 58);
+  const buntingEndY = topSafe + 4;
+  drawFestiveBunting(
+    ctx,
+    0,
+    buntingStartY,
+    buntingEndX,
+    buntingEndY,
+    Math.round(buntingEndX * 0.45),
+    topSafe + Math.round((buntingStartY - topSafe) * 0.72),
+    isCompact ? 5 : 6,
+    palette
+  );
+  drawFestiveBunting(
+    ctx,
+    W,
+    buntingStartY,
+    W - buntingEndX,
+    buntingEndY,
+    W - Math.round(buntingEndX * 0.45),
+    topSafe + Math.round((buntingStartY - topSafe) * 0.72),
+    isCompact ? 5 : 6,
+    palette
+  );
+
+  // 3. Curled ribbons & deterministic confetti strictly in upper side gutters
+  const gutterScale = isCompact ? 0.72 : 0.95;
+  drawFestiveCurledRibbon(
+    ctx,
+    20,
+    topSafe + Math.round(headerH * 0.56),
+    1,
+    gutterScale,
+    palette
+  );
+  drawFestiveCurledRibbon(
+    ctx,
+    W - 20,
+    topSafe + Math.round(headerH * 0.52),
+    -1,
+    gutterScale,
+    palette
+  );
+
+  const confettiSpots = [
+    [46, topSafe + Math.round(headerH * 0.36), 15, 9, palette.gold],
+    [94, topSafe + Math.round(headerH * 0.44), 12, 8, palette.goldSoft],
+    [W - 48, topSafe + Math.round(headerH * 0.38), 15, 9, palette.gold],
+    [W - 96, topSafe + Math.round(headerH * 0.46), 12, 8, palette.goldSoft],
+    [66, topSafe + Math.round(headerH * 0.80), 13, 8, palette.goldRich],
+    [W - 66, topSafe + Math.round(headerH * 0.80), 13, 8, palette.goldRich],
+  ];
+  for (const [fx, fy, fw, fh, fc] of confettiSpots) {
+    drawFestiveConfettiPiece(ctx, fx, fy, fw, fh, fc);
+  }
+
+  // Draw the curved top ribbon on top of bunting ropes
+  drawFestiveCurvedRibbonBanner(
+    ctx,
+    cx,
+    topRibbonBaseY,
+    topRibbonW,
+    topRibbonH,
+    topRibbonArch,
+    coopLabel,
+    palette
+  );
+
+  // 4. Bottom tagline ribbon geometry
+  const subRibbonH = cleanSubtitle ? (isCompact ? 34 : headerH < 290 ? 38 : 44) : 0;
+  const subRibbonCenterY = cleanSubtitle
+    ? topSafe + headerH - Math.round(subRibbonH / 2) - 8
+    : 0;
+
+  // 5. Large 3D gold-outlined headline (2 stacked lines on full promo header when >= 2 words)
+  const headlineZoneTop = topRibbonBaseY + topRibbonH + (isCompact ? 10 : 12);
+  const headlineZoneBot = cleanSubtitle
+    ? subRibbonCenterY - Math.round(subRibbonH / 2) - (isCompact ? 8 : 12)
+    : topSafe + headerH - 12;
+  const headlineZoneH = Math.max(46, headlineZoneBot - headlineZoneTop);
+
+  const headlineFont = getPromoHeadlineFontSpec(headlineFontId);
+  const words = cleanHeadline.split(/\s+/).filter(Boolean);
+  const lines =
+    !isCompact && words.length >= 2
+      ? splitBalancedHeadlineLines(cleanHeadline)
+      : [cleanHeadline];
+
+  const maxHeadlineW = W - (isCompact ? 220 : 250);
+  const maxByHeight =
+    lines.length === 2
+      ? Math.floor((headlineZoneH - 8) / 2.02)
+      : Math.floor(headlineZoneH - 8);
+  const startHeadlineSize = Math.min(
+    maxByHeight,
+    Math.round((lines.length === 2 ? 90 : 74) * headlineFont.scaleFactor)
+  );
+
+  let fittedSize = Math.max(24, startHeadlineSize);
+  for (let sz = Math.max(24, startHeadlineSize); sz >= 24; sz -= 2) {
+    ctx.font = `${headlineFont.fontWeight} ${sz}px ${headlineFont.fontFamily}`;
+    if (lines.every((line) => ctx.measureText(line).width <= maxHeadlineW)) {
+      fittedSize = sz;
+      break;
+    }
+    fittedSize = sz;
+  }
+
+  const lineStep = Math.round(fittedSize * 0.98);
+  const headlineStackH =
+    lines.length === 2 ? lineStep + fittedSize : fittedSize;
+  const headlineStartY =
+    headlineZoneTop + Math.max(0, Math.round((headlineZoneH - headlineStackH) / 2));
+  const fontStr = `${headlineFont.fontWeight} ${fittedSize}px ${headlineFont.fontFamily}`;
+
+  let maxDrawnLineW = 0;
+  ctx.save();
+  ctx.font = fontStr;
+  for (const line of lines) {
+    maxDrawnLineW = Math.max(
+      maxDrawnLineW,
+      Math.min(maxHeadlineW, ctx.measureText(line).width)
+    );
+  }
+  ctx.restore();
+
+  for (let i = 0; i < lines.length; i += 1) {
+    drawFestive3DText(
+      ctx,
+      lines[i],
+      cx,
+      headlineStartY + i * lineStep,
+      fontStr,
+      fittedSize,
+      maxHeadlineW,
+      palette
+    );
+  }
+
+  // Flanking 4-point sparkle stars next to the headline
+  const starOffset = Math.min(
+    Math.round(W / 2 - 44),
+    Math.round(maxDrawnLineW / 2 + (isCompact ? 34 : 48))
+  );
+  const starY = headlineStartY + Math.round(fittedSize * 0.48);
+  const starRadius = isCompact ? 16 : 22;
+  drawFestiveSparkleStar(
+    ctx,
+    cx - starOffset,
+    starY,
+    starRadius,
+    palette.gold,
+    palette.goldSoft
+  );
+  drawFestiveSparkleStar(
+    ctx,
+    cx + starOffset,
+    starY,
+    starRadius,
+    palette.gold,
+    palette.goldSoft
+  );
+
+  // 6. Bottom flat gold ribbon with tagline/period
+  if (cleanSubtitle) {
+    ctx.save();
+    ctx.font = `800 ${subRibbonH >= 42 ? 22 : 18}px ${FONT_STACK}`;
+    const subW = ctx.measureText(cleanSubtitle).width;
+    ctx.restore();
+    const flatRibbonW = Math.max(380, Math.min(W - 180, Math.round(subW + 76)));
+    drawFestiveFlatRibbonBanner(
+      ctx,
+      cx,
+      subRibbonCenterY,
+      flatRibbonW,
+      subRibbonH,
+      cleanSubtitle,
+      palette
+    );
+  }
+}
+
 function drawFooterBar(
   ctx,
   footerRect,
@@ -4012,6 +4663,91 @@ export function drawPromoPosterToCanvas(
     // Bottom red anchor bar
     ctx.fillStyle = palette.primary;
     ctx.fillRect(0, H - 10, W, 10);
+    return;
+  }
+
+  if (style === 'festive-gold') {
+    const isCompactFestive =
+      safeProducts.length > MAX_CARD_PROMO_PRODUCTS ||
+      (isCatalog && safeProducts.length > 5);
+    const festiveHeaderH = isCompactFestive
+      ? format.id === 'square'
+        ? 204
+        : isStory
+          ? 236
+          : 216
+      : format.id === 'square'
+        ? cleanSubtitle
+          ? 276
+          : 252
+        : isStory
+          ? cleanSubtitle
+            ? 356
+            : 324
+          : cleanSubtitle
+            ? 336
+            : 306;
+
+    // 1. Solid red background + sunburst rays emanating from headline focal center
+    ctx.fillStyle = palette.primary;
+    ctx.fillRect(0, 0, W, H);
+    drawFestiveSunburst(
+      ctx,
+      W,
+      H,
+      topSafe + Math.round(festiveHeaderH * 0.52),
+      palette
+    );
+
+    // 2. Festive top bunting, sparkles, confetti, curved KDKMP ribbon, 3D headline, gold tagline ribbon
+    drawFestiveHeader(ctx, {
+      W,
+      topSafe,
+      headerH: festiveHeaderH,
+      isCompact: isCompactFestive,
+      village,
+      headline: cleanHeadline,
+      headlineFontId,
+      subtitle: cleanSubtitle,
+      palette,
+    });
+
+    const bodyTop = topSafe + festiveHeaderH + 8;
+    const footerTop = H - bottomSafe - 20 - footerH;
+    const bodyH = Math.max(240, footerTop - bodyGap - bodyTop);
+
+    drawPosterProductBody(
+      ctx,
+      { x: marginX, y: bodyTop, w: innerW, h: bodyH },
+      safeProducts,
+      productImages,
+      {
+        formatId: format.id,
+        styleId: 'red-spotlight',
+        layoutMode: resolvedLayoutMode,
+        palette,
+        singleBoxRadius: 32,
+      }
+    );
+
+    // Crisp white rounded footer card (KDKMP logo left, info center, QR right)
+    fillRoundedRect(ctx, marginX, footerTop, innerW, footerH, 24, {
+      fill: palette.surface,
+    });
+    drawFooterBar(
+      ctx,
+      { x: marginX, y: footerTop, w: innerW, h: footerH },
+      {
+        village,
+        logoImage: activeLogoImage,
+        qrImage,
+        showQr,
+        footerNote,
+        catalogUrl: resolvedCatalogUrl,
+        darkMode: false,
+        palette,
+      }
+    );
     return;
   }
 

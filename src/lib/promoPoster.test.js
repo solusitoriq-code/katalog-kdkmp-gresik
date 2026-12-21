@@ -419,8 +419,14 @@ describe('promoPoster engine & helpers', () => {
           expect(canvas.height).toBe(format.height);
 
           const drawnTexts = canvas.ctx.fillText.mock.calls.map((c) => c[0]);
-          expect(drawnTexts).toContain('PROMO SPESIAL');
-          expect(drawnTexts).toContain('KDKMP Desa Golokan');
+          if (style.id === 'festive-gold') {
+            expect(drawnTexts).toContain('PROMO');
+            expect(drawnTexts).toContain('SPESIAL');
+            expect(drawnTexts).toContain('KDKMP DESA GOLOKAN');
+          } else {
+            expect(drawnTexts).toContain('PROMO SPESIAL');
+            expect(drawnTexts).toContain('KDKMP Desa Golokan');
+          }
           expect(drawnTexts).toContain('DESA GOLOKAN');
           expect(drawnTexts).toContain('Jam Buka: 07.00–20.00 WIB');
           expect(drawnTexts).toContain('Katalog: katalog-kdkmp-gresik.pages.dev/sidayu/golokan');
@@ -547,6 +553,7 @@ describe('promoPoster engine & helpers', () => {
       'white-editorial',
       'price-burst',
       'red-banner',
+      'festive-gold',
     ]);
 
     // Verify showLogo: false omits KOPDES emblem & label in footer across all styles and shifts footer text left
@@ -575,7 +582,11 @@ describe('promoPoster engine & helpers', () => {
       expect(logoDraw).toBeUndefined();
       const noLogoTexts = noLogoTextDraws.map((c) => c.text);
       expect(noLogoTexts).not.toContain('DESA GOLOKAN');
-      expect(noLogoTexts).toContain('KDKMP Desa Golokan');
+      expect(noLogoTexts).toContain(
+        style.id === 'festive-gold'
+          ? 'KDKMP DESA GOLOKAN'
+          : 'KDKMP Desa Golokan'
+      );
       const noLogoSchedule = noLogoTextDraws.find(
         (c) => c.text === 'Jam Buka: 07.00–20.00 WIB'
       );
@@ -997,11 +1008,22 @@ describe('promoPoster engine & helpers', () => {
       let subtitleY = null;
       let subtitleX = null;
       const origFillText = canvas.ctx.fillText;
+      const expectedCoop =
+        style.id === 'festive-gold'
+          ? 'KDKMP DESA GOLOKAN'
+          : 'KDKMP Desa Golokan';
+      const expectedHeadline =
+        style.id === 'festive-gold' ? 'PROMO' : 'PROMO SPESIAL';
       canvas.ctx.fillText = vi.fn((text, x, y, ...rest) => {
-        if (text === 'KDKMP Desa Golokan' && coopY === null) {
+        if (text === expectedCoop && coopY === null) {
           coopY = y;
         }
-        if (text === 'PROMO SPESIAL' && headlineY === null) {
+        if (
+          text === expectedHeadline &&
+          (style.id !== 'festive-gold' ||
+            canvas.ctx.fillStyle === palette.surface) &&
+          headlineY === null
+        ) {
           headlineY = y;
           headlineX = x;
           headlineAlign = canvas.ctx.textAlign;
@@ -1038,10 +1060,16 @@ describe('promoPoster engine & helpers', () => {
       expect(headlineSize).toBeGreaterThanOrEqual(48);
       expect(coopY).toBeGreaterThanOrEqual(80);
       expect(coopY).toBeLessThanOrEqual(155);
-      expect(headlineY).toBeGreaterThan(coopY + 30);
-      expect(headlineY).toBeLessThanOrEqual(210);
-      expect(subtitleY).toBeGreaterThan(headlineY + 42);
-      expect(subtitleY).toBeLessThan(292);
+      expect(headlineY).toBeGreaterThan(coopY + 24);
+      if (style.id === 'festive-gold') {
+        expect(headlineY).toBeLessThanOrEqual(240);
+        expect(subtitleY).toBeGreaterThan(headlineY + 100);
+        expect(subtitleY).toBeLessThan(430);
+      } else {
+        expect(headlineY).toBeLessThanOrEqual(210);
+        expect(subtitleY).toBeGreaterThan(headlineY + 42);
+        expect(subtitleY).toBeLessThan(292);
+      }
 
       const logoDrawCall = canvas.ctx.drawImage.mock.calls.find(
         (call) => call.length === 9 && call[0] === logoMock
@@ -1234,7 +1262,11 @@ describe('promoPoster engine & helpers', () => {
         const drawnTexts = canvas.ctx.fillText.mock.calls.map((c) => c[0]);
         expect(drawnTexts).toContain('KATALOG PRODUK');
         expect(drawnTexts).toContain('Edisi Desember · Hal. 2/3');
-        expect(drawnTexts).toContain('KDKMP Desa Golokan');
+        expect(drawnTexts).toContain(
+          style.id === 'festive-gold'
+            ? 'KDKMP DESA GOLOKAN'
+            : 'KDKMP Desa Golokan'
+        );
       }
     }
 
@@ -2134,5 +2166,269 @@ describe('promoPoster engine & helpers', () => {
         (call) => call[0] === 'Jam Buka: Sen–Sab 08.00–17.00 WIB'
       )
     ).toBe(true);
+  });
+
+  it('uses 2 horizontal top + 3 vertical bottom layout for 5 products on Feed 4:5 and Square 1:1 across all styles', () => {
+    const palette = resolvePromoPalette();
+
+    const feedBody = { x: 44, y: 194, w: 992, h: 984 };
+    const squareBody = { x: 44, y: 178, w: 992, h: 740 };
+    const storyBody = { x: 44, y: 270, w: 992, h: 1424 };
+
+    for (const body of [feedBody, squareBody]) {
+      const formatId = body === feedBody ? 'feed' : 'square';
+      const cardsRects = computeProductCardRects(body, 5, formatId, 'cards');
+      expect(cardsRects).toHaveLength(5);
+      assertRectsNonOverlapping(cardsRects, body);
+      expect(cardsRects[0].variant).toBe('horizontal');
+      expect(cardsRects[1].variant).toBe('horizontal');
+      expect(cardsRects[2].variant).toBe('vertical');
+      expect(cardsRects[3].variant).toBe('vertical');
+      expect(cardsRects[4].variant).toBe('vertical');
+
+      const catalogRects = computeCatalogCardRects(body, 5, formatId);
+      expect(catalogRects).toHaveLength(5);
+      assertRectsNonOverlapping(catalogRects, body);
+      expect(catalogRects[0].variant).toBe('horizontal');
+      expect(catalogRects[1].variant).toBe('horizontal');
+      expect(catalogRects[2].variant).toBe('vertical');
+      expect(catalogRects[3].variant).toBe('vertical');
+      expect(catalogRects[4].variant).toBe('vertical');
+    }
+
+    // Story 9:16 keeps 1 horizontal hero + 2x2 vertical cards
+    const storyRects = computeProductCardRects(storyBody, 5, 'story', 'cards');
+    expect(storyRects.map((r) => r.variant)).toEqual([
+      'horizontal',
+      'vertical',
+      'vertical',
+      'vertical',
+      'vertical',
+    ]);
+
+    const openingFive = [
+      {
+        id: 'op-1',
+        name: 'BERAS SPHP 5 KG',
+        price: 59000,
+        unit: 'pcs',
+        category_name: 'Sembako',
+        stock_status: 'ready',
+        purchase_limit_enabled: true,
+        purchase_limit_identity: 'ktp',
+        purchase_limit_max_qty: 2,
+        purchase_limit_period: 'daily',
+      },
+      {
+        id: 'op-2',
+        name: 'LPG 3 KG',
+        price: 16000,
+        unit: 'pcs',
+        category_name: 'Gas',
+        stock_status: 'ready',
+        purchase_limit_enabled: true,
+        purchase_limit_identity: 'kk',
+        purchase_limit_max_qty: 1,
+        purchase_limit_period: 'weekly',
+      },
+      {
+        id: 'op-3',
+        name: 'CLEO AIR MINERAL 1 LT',
+        price: 3700,
+        unit: 'pcs',
+        category_name: 'Minuman',
+        stock_status: 'ready',
+      },
+      {
+        id: 'op-4',
+        name: 'CLEO AIR MINERAL ECOLITE 500 ML',
+        price: 1700,
+        unit: 'pcs',
+        category_name: 'Minuman',
+        stock_status: 'ready',
+      },
+      {
+        id: 'op-5',
+        name: 'CLEO AIR MINERAL MINI 220 ML',
+        price: 1000,
+        unit: 'pcs',
+        category_name: 'Minuman',
+        stock_status: 'ready',
+      },
+    ];
+
+    for (const style of PROMO_STYLES) {
+      for (const formatId of ['feed', 'square']) {
+        const canvas = createMockCanvas();
+        const fillRectCalls = [];
+        const textDraws = [];
+        const origFill = canvas.ctx.fillText;
+        canvas.ctx.fillText = vi.fn((text, x, y, ...rest) => {
+          textDraws.push({
+            text: String(text),
+            x,
+            y,
+            fillStyle: canvas.ctx.fillStyle,
+          });
+          return origFill(text, x, y, ...rest);
+        });
+        canvas.ctx.fill = vi.fn(() => {
+          fillRectCalls.push(canvas.ctx.fillStyle);
+        });
+
+        drawPromoPosterToCanvas(canvas, {
+          village: SAMPLE_VILLAGE,
+          products: openingFive,
+          formatId,
+          styleId: style.id,
+          layoutMode: 'cards',
+          headline: 'SOFT OPENING',
+          subtitle: 'PROMO SPESIAL BELANJA HEMAT',
+          productImages: openingFive.map(() => ({ width: 400, height: 600 })),
+          palette,
+        });
+
+        expect(textDraws.some((d) => d.text === 'BERAS SPHP 5 KG')).toBe(true);
+        expect(textDraws.some((d) => d.text === 'LPG 3 KG')).toBe(true);
+        expect(textDraws.some((d) => d.text === 'Rp 59.000')).toBe(true);
+        expect(textDraws.some((d) => d.text === 'Rp 16.000')).toBe(true);
+        const lpgBadge = textDraws.find(
+          (d) => d.text === 'Maks. 1 / KK / 7 hari'
+        );
+        expect(lpgBadge).toBeTruthy();
+        expect(lpgBadge.fillStyle).toBe(palette.text);
+        expect(fillRectCalls).toContain(palette.gold);
+      }
+    }
+  });
+
+  it('renders 5th festive-gold (Promo Meriah) style with sunburst, bunting, curved KDKMP ribbon, 3D gold-outlined headline, gold tagline ribbon, and solid fills', () => {
+    const palette = resolvePromoPalette();
+    const canvas = createMockCanvas();
+    canvas.ctx.translate = vi.fn();
+    canvas.ctx.rotate = vi.fn();
+    canvas.ctx.strokeText = vi.fn();
+
+    const strokeTexts = [];
+    const fillTexts = [];
+    const fillColors = [];
+    const origFillText = canvas.ctx.fillText;
+    const origFill = canvas.ctx.fill;
+    canvas.ctx.strokeText = vi.fn((text, x, y) => {
+      strokeTexts.push({
+        text: String(text),
+        x,
+        y,
+        strokeStyle: canvas.ctx.strokeStyle,
+        lineWidth: canvas.ctx.lineWidth,
+      });
+    });
+    canvas.ctx.fillText = vi.fn((text, x, y, ...rest) => {
+      fillTexts.push({
+        text: String(text),
+        x,
+        y,
+        fillStyle: canvas.ctx.fillStyle,
+        font: canvas.ctx.font,
+      });
+      return origFillText(text, x, y, ...rest);
+    });
+    canvas.ctx.fill = vi.fn(() => {
+      fillColors.push(canvas.ctx.fillStyle);
+      return origFill();
+    });
+
+    const fiveItems = createManyProducts(5);
+    drawPromoPosterToCanvas(canvas, {
+      village: SAMPLE_VILLAGE,
+      products: fiveItems,
+      formatId: 'feed',
+      styleId: 'festive-gold',
+      layoutMode: 'cards',
+      headline: 'SOFT OPENING',
+      subtitle: 'PROMO SPESIAL BELANJA HEMAT',
+      footerNote: 'Yuk, Belanja Hemat di Koperasi Desa Kita!',
+      logoImage: { width: 800, height: 607 },
+      qrImage: { width: 320, height: 320 },
+      productImages: fiveItems.map(() => ({ width: 500, height: 500 })),
+      palette,
+    });
+
+    // 1. Curved top KDKMP ribbon rendered character-by-character along arch
+    expect(canvas.ctx.translate).toHaveBeenCalled();
+    expect(canvas.ctx.rotate).toHaveBeenCalled();
+    const singleCharRibbon = fillTexts
+      .filter(
+        (t) =>
+          t.text.length === 1 &&
+          t.x === 0 &&
+          t.y === 1 &&
+          t.fillStyle === palette.surface
+      )
+      .map((t) => t.text)
+      .join('');
+    expect(singleCharRibbon).toBe('KDKMP DESA GOLOKAN');
+
+    // 2. Two-line 3D gold-outlined headline ('SOFT' / 'OPENING')
+    const softStroke = strokeTexts.filter((s) => s.text === 'SOFT');
+    const openingStroke = strokeTexts.filter((s) => s.text === 'OPENING');
+    expect(softStroke.length).toBeGreaterThanOrEqual(3);
+    expect(openingStroke.length).toBeGreaterThanOrEqual(3);
+    expect(softStroke.map((s) => s.strokeStyle)).toEqual(
+      expect.arrayContaining([palette.goldDark, palette.goldRich, palette.gold])
+    );
+    const softWhite = fillTexts.find(
+      (t) => t.text === 'SOFT' && t.fillStyle === palette.surface
+    );
+    const openingWhite = fillTexts.find(
+      (t) => t.text === 'OPENING' && t.fillStyle === palette.surface
+    );
+    expect(softWhite).toBeTruthy();
+    expect(openingWhite).toBeTruthy();
+    const softFontPx = Number(/\b(\d+)px\b/.exec(softWhite.font)?.[1]);
+    expect(softFontPx).toBeGreaterThanOrEqual(68);
+    expect(openingWhite.y).toBeGreaterThan(softWhite.y + 40);
+
+    // 3. Gold bottom tagline ribbon
+    const subDraw = fillTexts.find(
+      (t) => t.text === 'PROMO SPESIAL BELANJA HEMAT'
+    );
+    expect(subDraw).toBeTruthy();
+    expect(subDraw.fillStyle).toBe(palette.primaryDeep);
+    expect(subDraw.y).toBeGreaterThan(openingWhite.y + 40);
+    expect(subDraw.y).toBeLessThan(350);
+
+    // 4. Solid sunburst & gold bunting flags
+    expect(fillColors).toContain(palette.primarySubtle);
+    expect(fillColors).toContain(palette.gold);
+    expect(fillColors).toContain(palette.goldRich);
+
+    // 5. Dense 12-item brochure & 18-item catalog modes switch cleanly to compact festive header
+    for (const [mode, formatId, count] of [
+      ['brochure', 'square', 12],
+      ['catalog', 'story', 18],
+    ]) {
+      const denseCanvas = createMockCanvas();
+      denseCanvas.ctx.translate = vi.fn();
+      denseCanvas.ctx.rotate = vi.fn();
+      denseCanvas.ctx.strokeText = vi.fn();
+      const many = createManyProducts(count);
+      drawPromoPosterToCanvas(denseCanvas, {
+        village: SAMPLE_VILLAGE,
+        products: many,
+        formatId,
+        styleId: 'festive-gold',
+        posterMode: mode === 'catalog' ? 'catalog' : 'promo',
+        layoutMode: mode === 'catalog' ? 'catalog' : 'brochure',
+        headline: 'KATALOG PRODUK',
+        subtitle: 'Edisi Desember',
+        productImages: many.map(() => ({ width: 400, height: 400 })),
+        palette,
+      });
+      const denseTexts = denseCanvas.ctx.fillText.mock.calls.map((c) => c[0]);
+      expect(denseTexts).toContain('KATALOG PRODUK');
+      expect(denseTexts).toContain('Edisi Desember');
+      expect(denseTexts.some((t) => String(t).includes(`#${count}`))).toBe(true);
+    }
   });
 });
