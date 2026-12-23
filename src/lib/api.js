@@ -853,6 +853,7 @@ function normalizeProductRow(row) {
     purchase_limit_identity: limitCfg.identity,
     purchase_limit_max_qty: limitCfg.maxQty,
     purchase_limit_period: limitCfg.period,
+    purchase_limit_require_kk: limitCfg.requireKk,
     updated_at: row.updated_at || new Date().toISOString(),
   };
 }
@@ -1327,7 +1328,7 @@ export async function getAdminProducts(
   let query = supabase
     .from('products')
     .select(
-      'id, village_id, master_product_id, category_id, name, barcode, description, price, original_price, unit, pack_unit, pack_qty, retail_only, stock_status, stock_qty, min_stock, cost_price, track_stock, image_url, is_featured, sort_order, purchase_limit_enabled, purchase_limit_identity, purchase_limit_max_qty, purchase_limit_period, updated_at, categories(id, name), villages(id, name, business_name)'
+      'id, village_id, master_product_id, category_id, name, barcode, description, price, original_price, unit, pack_unit, pack_qty, retail_only, stock_status, stock_qty, min_stock, cost_price, track_stock, image_url, is_featured, sort_order, purchase_limit_enabled, purchase_limit_identity, purchase_limit_max_qty, purchase_limit_period, purchase_limit_require_kk, updated_at, categories(id, name), villages(id, name, business_name)'
     );
 
   if (vid) {
@@ -1682,6 +1683,18 @@ function validateAndSanitizeProductInput(payload, { isPartial = false } = {}) {
     out.purchase_limit_period = 'daily';
   }
 
+  if (payload.purchase_limit_require_kk !== undefined) {
+    out.purchase_limit_require_kk = Boolean(payload.purchase_limit_require_kk);
+  } else if (!isPartial) {
+    out.purchase_limit_require_kk = false;
+  }
+
+  if (out.purchase_limit_enabled === false) {
+    out.purchase_limit_require_kk = false;
+  } else if (out.purchase_limit_identity === 'kk') {
+    out.purchase_limit_require_kk = true;
+  }
+
   Object.assign(
     out,
     parsePackUnitFields(payload, {
@@ -1776,6 +1789,7 @@ export async function createAdminProduct(
       purchase_limit_identity: sanitized.purchase_limit_identity,
       purchase_limit_max_qty: sanitized.purchase_limit_max_qty,
       purchase_limit_period: sanitized.purchase_limit_period,
+      purchase_limit_require_kk: sanitized.purchase_limit_require_kk,
       sort_order: maxSort + 1,
       updated_at: new Date().toISOString(),
     });
@@ -1807,6 +1821,7 @@ export async function createAdminProduct(
     purchase_limit_identity: sanitized.purchase_limit_identity,
     purchase_limit_max_qty: sanitized.purchase_limit_max_qty,
     purchase_limit_period: sanitized.purchase_limit_period,
+    purchase_limit_require_kk: sanitized.purchase_limit_require_kk,
   };
   if (sanitized.barcode !== undefined) {
     insertPayload.barcode = sanitized.barcode;
@@ -1816,7 +1831,7 @@ export async function createAdminProduct(
     .from('products')
     .insert(insertPayload)
     .select(
-      'id, village_id, master_product_id, category_id, name, barcode, description, price, original_price, unit, pack_unit, pack_qty, retail_only, stock_status, stock_qty, min_stock, cost_price, track_stock, image_url, is_featured, sort_order, purchase_limit_enabled, purchase_limit_identity, purchase_limit_max_qty, purchase_limit_period, updated_at, categories(id, name), villages(id, name, business_name)'
+      'id, village_id, master_product_id, category_id, name, barcode, description, price, original_price, unit, pack_unit, pack_qty, retail_only, stock_status, stock_qty, min_stock, cost_price, track_stock, image_url, is_featured, sort_order, purchase_limit_enabled, purchase_limit_identity, purchase_limit_max_qty, purchase_limit_period, purchase_limit_require_kk, updated_at, categories(id, name), villages(id, name, business_name)'
     )
     .single();
 
@@ -2041,7 +2056,7 @@ export async function updateAdminProduct(
 
   const { data, error } = await query
     .select(
-      'id, village_id, master_product_id, category_id, name, barcode, description, price, original_price, unit, pack_unit, pack_qty, retail_only, stock_status, stock_qty, min_stock, cost_price, track_stock, image_url, is_featured, sort_order, purchase_limit_enabled, purchase_limit_identity, purchase_limit_max_qty, purchase_limit_period, updated_at, categories(id, name), villages(id, name, business_name)'
+      'id, village_id, master_product_id, category_id, name, barcode, description, price, original_price, unit, pack_unit, pack_qty, retail_only, stock_status, stock_qty, min_stock, cost_price, track_stock, image_url, is_featured, sort_order, purchase_limit_enabled, purchase_limit_identity, purchase_limit_max_qty, purchase_limit_period, purchase_limit_require_kk, updated_at, categories(id, name), villages(id, name, business_name)'
     )
     .single();
 
@@ -2844,6 +2859,11 @@ export async function adoptMasterProduct(
   if (!['daily', 'weekly'].includes(limitPeriod)) {
     throw new Error('Periode pembatasan tidak valid.');
   }
+  const limitRequireKk = !limitEnabled
+    ? false
+    : limitIdentity === 'kk'
+      ? true
+      : Boolean(payload.purchase_limit_require_kk);
   const hasRetailOnlyPayload = payload.retail_only !== undefined;
   const retailOnly = limitEnabled
     ? true
@@ -2869,6 +2889,7 @@ export async function adoptMasterProduct(
             purchase_limit_identity: limitIdentity,
             purchase_limit_max_qty: rawLimitMax,
             purchase_limit_period: limitPeriod,
+            purchase_limit_require_kk: limitRequireKk,
           }
         : {}),
       actorUserId,
@@ -2892,6 +2913,7 @@ export async function adoptMasterProduct(
     rpcParams.p_purchase_limit_identity = limitIdentity;
     rpcParams.p_purchase_limit_max_qty = rawLimitMax;
     rpcParams.p_purchase_limit_period = limitPeriod;
+    rpcParams.p_purchase_limit_require_kk = limitRequireKk;
   }
   if (hasRetailOnlyPayload) {
     rpcParams.p_retail_only = retailOnly;
@@ -4403,9 +4425,28 @@ export async function updateAdminOrder(
     throw new Error('ID transaksi wajib diisi.');
   }
 
+  const safePatch = { ...patch };
+  if (safePatch.customer_name !== undefined) {
+    safePatch.customer_name = String(safePatch.customer_name || '').trim() || 'Pelanggan Umum';
+  }
+  if (safePatch.created_at !== undefined) {
+    if (safePatch.created_at === null || safePatch.created_at === '') {
+      delete safePatch.created_at;
+    } else {
+      const parsedDate =
+        safePatch.created_at instanceof Date
+          ? safePatch.created_at
+          : new Date(safePatch.created_at);
+      if (Number.isNaN(parsedDate.getTime())) {
+        throw new Error('Tanggal pembelian tidak valid.');
+      }
+      safePatch.created_at = parsedDate.toISOString();
+    }
+  }
+
   if (isDemo) {
     const { updateDemoOrder } = await loadDemoData();
-    const updated = updateDemoOrder(orderId, patch, {
+    const updated = updateDemoOrder(orderId, safePatch, {
       isSuperAdmin,
       villageId,
     });
@@ -4415,7 +4456,7 @@ export async function updateAdminOrder(
 
   const { data, error } = await supabase
     .from('orders')
-    .update(patch)
+    .update(safePatch)
     .eq('id', orderId)
     .select()
     .single();
@@ -4475,6 +4516,8 @@ export async function checkAdminPurchaseLimit(
     items = [],
     excludeOrderId = null,
     allowOverrideKk = false,
+    referenceDate = '',
+    purchaseDate = '',
     now,
   } = {},
   options = {}
@@ -4487,6 +4530,8 @@ export async function checkAdminPurchaseLimit(
 
   const cleanNik = sanitizeDigitId(nik, 16);
   const cleanKk = sanitizeDigitId(kkNumber, 16);
+  const rawRefDate = String(referenceDate || purchaseDate || '').trim();
+  const validRefDate = /^\d{4}-\d{2}-\d{2}$/.test(rawRefDate) ? rawRefDate : '';
   const safeItems = Array.isArray(items)
     ? items
         .map((it) => {
@@ -4515,7 +4560,7 @@ export async function checkAdminPurchaseLimit(
       items: safeItems,
       excludeOrderId,
       allowOverrideKk: Boolean(allowOverrideKk),
-      now: now || new Date(),
+      now: validRefDate ? `${validRefDate}T12:00:00+07:00` : (now || new Date()),
     });
   }
 
@@ -4526,6 +4571,7 @@ export async function checkAdminPurchaseLimit(
     p_items: safeItems,
     p_exclude_order_id: excludeOrderId || null,
     p_allow_override_kk: Boolean(allowOverrideKk),
+    ...(validRefDate ? { p_reference_date: validRefDate } : {}),
   });
 
   if (error) {
@@ -4556,9 +4602,19 @@ export async function saveAdminOrderWithLimits(
   }
 
   const orderId = payload.orderId || payload.id || null;
-  const cleanName = String(payload.customerName ?? payload.customer_name ?? '').trim();
-  if (!cleanName) {
-    throw new Error('Nama pemesan wajib diisi.');
+  const rawName = String(payload.customerName ?? payload.customer_name ?? '').trim();
+  const deliveryMethod =
+    String(payload.deliveryMethod ?? payload.delivery_method ?? '').trim() ||
+    'Ambil di Koperasi';
+
+  const rawCreatedAt = payload.createdAt ?? payload.created_at ?? null;
+  let cleanCreatedAt = null;
+  if (rawCreatedAt !== null && rawCreatedAt !== undefined && rawCreatedAt !== '') {
+    const parsedCreatedAt = rawCreatedAt instanceof Date ? rawCreatedAt : new Date(rawCreatedAt);
+    if (Number.isNaN(parsedCreatedAt.getTime())) {
+      throw new Error('Tanggal pembelian tidak valid.');
+    }
+    cleanCreatedAt = parsedCreatedAt.toISOString();
   }
 
   const rawNik = String(payload.customerNik ?? payload.customer_nik ?? '').trim();
@@ -4615,12 +4671,14 @@ export async function saveAdminOrderWithLimits(
         ...payload,
         villageId: vid,
         orderId,
-        customerName: cleanName,
+        customerName: rawName,
+        deliveryMethod,
         customerNik: cleanNik,
         customerKk: cleanKk,
         items: safeItems,
         itemsCount: safeCount,
         total: safeTotal,
+        ...(cleanCreatedAt ? { createdAt: cleanCreatedAt } : {}),
       },
       { isSuperAdmin: false, villageId: vid }
     );
@@ -4631,10 +4689,10 @@ export async function saveAdminOrderWithLimits(
   const { data, error } = await supabase.rpc('save_admin_order_with_limits', {
     p_village_id: vid,
     p_order_id: orderId,
-    p_customer_name: cleanName,
+    p_customer_name: rawName,
     p_customer_phone: String(payload.customerPhone ?? payload.customer_phone ?? '').trim() || null,
     p_customer_address: String(payload.customerAddress ?? payload.customer_address ?? '').trim() || null,
-    p_delivery_method: String(payload.deliveryMethod ?? payload.delivery_method ?? 'Diantar').trim(),
+    p_delivery_method: deliveryMethod,
     p_payment_method: String(payload.paymentMethod ?? payload.payment_method ?? 'COD').trim(),
     p_items: safeItems,
     p_items_count: safeCount,
@@ -4643,6 +4701,7 @@ export async function saveAdminOrderWithLimits(
     p_customer_nik: cleanNik || null,
     p_customer_kk: cleanKk || null,
     p_allow_override_kk: Boolean(payload.allowOverrideKk ?? payload.allow_override_kk),
+    ...(cleanCreatedAt ? { p_created_at: cleanCreatedAt } : {}),
   });
 
   if (error) {

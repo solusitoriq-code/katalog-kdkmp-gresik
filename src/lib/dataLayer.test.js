@@ -2021,6 +2021,187 @@ describe('Per-KDKMP Product Purchase Limits (Demo & Live RPC)', () => {
     expect(afterDelete.customers).toHaveLength(1);
   });
 
+  it('supports per-KTP purchase limit with purchase_limit_require_kk (demo, Master adoption, and live RPC params)', async () => {
+    resetDemoAdminData();
+    resetDemoOrders();
+
+    const masterMinyak = await createMasterProduct(
+      {
+        name: 'Minyak Subsidi Master',
+        price: 15500,
+        unit: 'liter',
+        is_active: true,
+      },
+      { isDemo: true, actorUserId: SUPER_ADMIN_USER_ID, isSuperAdmin: true }
+    );
+
+    const adopted = await adoptMasterProduct(
+      {
+        villageId: GOLOKAN_VILLAGE_ID,
+        masterProductId: masterMinyak.id,
+        stock_qty: 20,
+        stock_status: 'ready',
+        purchase_limit_enabled: true,
+        purchase_limit_identity: 'ktp',
+        purchase_limit_max_qty: 1,
+        purchase_limit_period: 'daily',
+        purchase_limit_require_kk: true,
+      },
+      { isDemo: true, actorUserId: ADMIN_GOLOKAN_ID }
+    );
+    expect(adopted.purchase_limit_identity).toBe('ktp');
+    expect(adopted.purchase_limit_require_kk).toBe(true);
+
+    const nikHusband = '3525090808850008';
+    const nikWife = '3525090909880009';
+    const kkFamily = '3525094004040004';
+
+    // 1. Pre-create husband KTP WITHOUT KK (simulate previous non-KK purchase)
+    await createAdminCustomer(
+      {
+        villageId: GOLOKAN_VILLAGE_ID,
+        nik: nikHusband,
+        full_name: 'Pak Hadi',
+      },
+      { isDemo: true, actorUserId: ADMIN_GOLOKAN_ID }
+    );
+
+    // 2. Check limit -> KTP exists without KK -> requires_kk = true, allowed = false
+    const checkNeedKk = await checkPublicPurchaseLimit(
+      {
+        villageId: GOLOKAN_VILLAGE_ID,
+        nik: nikHusband,
+        items: [{ product_id: adopted.id, qty: 1 }],
+        now: '2026-12-23T09:00:00+07:00',
+      },
+      { isDemo: true }
+    );
+    expect(checkNeedKk.nik_registered).toBe(true);
+    expect(checkNeedKk.has_kk).toBe(false);
+    expect(checkNeedKk.requires_kk).toBe(true);
+    expect(checkNeedKk.allowed).toBe(false);
+
+    // 3. Submit order with NIK + KK -> saves KK to village_customers and orders
+    const ordHusband = await submitPublicOrder(
+      {
+        villageId: GOLOKAN_VILLAGE_ID,
+        customerName: 'Pak Hadi',
+        customerNik: nikHusband,
+        customerKk: kkFamily,
+        deliveryMethod: 'Ambil di Koperasi',
+        paymentMethod: 'Cash',
+        items: [{ product_id: adopted.id, name: adopted.name, qty: 1, price: adopted.price, unit: adopted.unit }],
+        now: '2026-12-23T09:05:00+07:00',
+      },
+      { isDemo: true }
+    );
+    expect(ordHusband.customer_kk).toBe(kkFamily);
+    expect(
+      getDemoCustomersByVillage(GOLOKAN_VILLAGE_ID).some(
+        (c) => c.nik === nikHusband && c.kk_number === kkFamily
+      )
+    ).toBe(true);
+
+    // 4. Subsequent check for husband without KK input -> has_kk = true (remembers KK!), blocked by KTP quota
+    const checkHusbandRepeat = await checkPublicPurchaseLimit(
+      {
+        villageId: GOLOKAN_VILLAGE_ID,
+        nik: nikHusband,
+        items: [{ product_id: adopted.id, qty: 1 }],
+        now: '2026-12-23T10:00:00+07:00',
+      },
+      { isDemo: true }
+    );
+    expect(checkHusbandRepeat.has_kk).toBe(true);
+    expect(checkHusbandRepeat.requires_kk).toBe(false);
+    expect(checkHusbandRepeat.allowed).toBe(false);
+
+    // 5. Wife (different KTP, same KK) is STILL ALLOWED to buy 1 per KTP after supplying KK
+    const checkWife = await checkPublicPurchaseLimit(
+      {
+        villageId: GOLOKAN_VILLAGE_ID,
+        nik: nikWife,
+        kkNumber: kkFamily,
+        items: [{ product_id: adopted.id, qty: 1 }],
+        now: '2026-12-23T10:05:00+07:00',
+      },
+      { isDemo: true }
+    );
+    expect(checkWife.requires_kk).toBe(true);
+    expect(checkWife.allowed).toBe(true);
+
+    // 6. Live RPC adopt_master_product forwards p_purchase_limit_require_kk when limit payload is set
+    vi.resetModules();
+    const rpcCalls = [];
+    vi.doMock('./supabase', () => ({
+      isSupabaseConfigured: () => true,
+      isDemoMode: () => false,
+      getAdminAuthClient: () => null,
+      supabase: {
+        auth: {
+          getSession: async () => ({ data: { session: { user: { id: ADMIN_GOLOKAN_ID } } }, error: null }),
+        },
+        from: () => ({
+          select: () => ({
+            eq: () => ({
+              maybeSingle: async () => ({
+                data: { id: ADMIN_GOLOKAN_ID, role: 'village_admin', village_id: GOLOKAN_VILLAGE_ID },
+                error: null,
+              }),
+            }),
+          }),
+        }),
+        rpc: async (fnName, params) => {
+          rpcCalls.push({ fnName, params });
+          return {
+            data: {
+              id: 'prod-live-ktp-kk',
+              village_id: GOLOKAN_VILLAGE_ID,
+              master_product_id: 'm-live-1',
+              name: 'Minyak Subsidi',
+              price: 15500,
+              unit: 'liter',
+              purchase_limit_enabled: true,
+              purchase_limit_identity: 'ktp',
+              purchase_limit_max_qty: 1,
+              purchase_limit_period: 'daily',
+              purchase_limit_require_kk: true,
+            },
+            error: null,
+          };
+        },
+      },
+    }));
+
+    try {
+      const freshApi = await import('./api');
+      const liveAdopted = await freshApi.adoptMasterProduct({
+        villageId: GOLOKAN_VILLAGE_ID,
+        masterProductId: 'm-live-1',
+        stock_qty: 10,
+        purchase_limit_enabled: true,
+        purchase_limit_identity: 'ktp',
+        purchase_limit_max_qty: 1,
+        purchase_limit_period: 'daily',
+        purchase_limit_require_kk: true,
+      });
+      expect(liveAdopted.purchase_limit_require_kk).toBe(true);
+      expect(rpcCalls[0]).toEqual({
+        fnName: 'adopt_master_product',
+        params: expect.objectContaining({
+          p_purchase_limit_enabled: true,
+          p_purchase_limit_identity: 'ktp',
+          p_purchase_limit_max_qty: 1,
+          p_purchase_limit_period: 'daily',
+          p_purchase_limit_require_kk: true,
+        }),
+      });
+    } finally {
+      vi.doUnmock('./supabase');
+      vi.resetModules();
+    }
+  });
+
   it('supports Cleo multi-unit master->KDKMP sync, per-KDKMP retail_only toggle (default true -> false), mixed retail+carton stock deduction/cancel restore, Catatan PO carton conversion, and subsidized retail-only enforcement', async () => {
     resetDemoAdminData();
     resetDemoOrders();

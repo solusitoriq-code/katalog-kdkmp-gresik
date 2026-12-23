@@ -40,13 +40,21 @@ import {
   isDeliveryEnabled,
   normalizePaymentMethods,
 } from '../lib/villageOptions';
-import { computeOrderItemsCount } from './adminOrderUtils';
+import {
+  DEFAULT_ADMIN_DELIVERY_METHOD,
+  DEFAULT_ORDER_CUSTOMER_NAME,
+  buildOrderCreatedAtFromPurchaseDate,
+  computeOrderItemsCount,
+  getJakartaDateInputValue,
+  resolveOrderCustomerName,
+} from './adminOrderUtils';
 import {
   getProductPackOption,
   resolveProductSaleUnit,
 } from '../lib/inventory';
 import { ProductUnitToggle } from '../features/catalog/ProductUnitToggle';
 import {
+  cartRequiresKk,
   formatPurchaseLimitLabel,
   getLimitedItemsInCart,
   isValidKk,
@@ -79,6 +87,7 @@ export function AdminOrderFormPage({
   initialProducts = null,
   products: propProducts = null,
   defaultVillageId = '',
+  initialSearchOpen = false,
   onSave = null,
   onClose = null,
 }) {
@@ -122,7 +131,7 @@ export function AdminOrderFormPage({
   const activeVillage = auth?.activeVillage || null;
   const villageDeliveryEnabled = isDeliveryEnabled(activeVillage);
   const activePaymentMethods = activeVillage?.payment_methods;
-  const initialOrderPaymentMethod = effectiveInitialOrder?.payment_method;
+  const initialOrderPaymentMethod = (order || effectiveInitialOrder)?.payment_method;
   const villagePaymentOptions = useMemo(() => {
     const base = Array.isArray(activePaymentMethods)
       ? normalizePaymentMethods(activePaymentMethods)
@@ -146,7 +155,7 @@ export function AdminOrderFormPage({
   const [deliveryMethod, setDeliveryMethod] = useState(() =>
     effectiveInitialOrder?.delivery_method
       ? normalizeDeliveryOption(effectiveInitialOrder.delivery_method)
-      : (villageDeliveryEnabled ? 'Diantar' : 'Ambil di Koperasi')
+      : DEFAULT_ADMIN_DELIVERY_METHOD
   );
   const [customerAddress, setCustomerAddress] = useState(() => effectiveInitialOrder?.customer_address || '');
   const [paymentMethod, setPaymentMethod] = useState(
@@ -158,6 +167,9 @@ export function AdminOrderFormPage({
   );
   const [status, setStatus] = useState(() => effectiveInitialOrder?.status || 'pending');
   const [note, setNote] = useState(() => effectiveInitialOrder?.note || '');
+  const [purchaseDate, setPurchaseDate] = useState(() =>
+    getJakartaDateInputValue(effectiveInitialOrder?.created_at)
+  );
   const [customerNik, setCustomerNik] = useState(() => effectiveInitialOrder?.customer_nik || '');
   const [customerKk, setCustomerKk] = useState(() => effectiveInitialOrder?.customer_kk || '');
   const [allowOverrideKk, setAllowOverrideKk] = useState(false);
@@ -167,7 +179,9 @@ export function AdminOrderFormPage({
     error: '',
     checkedKey: '',
   });
-  const isStockLocked = Boolean(isEditing && order?.stock_deducted);
+  const isCompletedOrder = Boolean(isEditing && order?.status === 'completed');
+  const isCancelledOrder = Boolean(isEditing && order?.status === 'cancelled');
+  const isStockLocked = Boolean(isEditing && (order?.stock_deducted || isCompletedOrder));
   const [items, setItems] = useState(() => {
     if (effectiveInitialOrder?.items && Array.isArray(effectiveInitialOrder.items)) {
       return effectiveInitialOrder.items.map(mapOrderItemToDraft);
@@ -177,7 +191,7 @@ export function AdminOrderFormPage({
 
   // Product picker states
   const [searchQuery, setSearchQuery] = useState('');
-  const [isSearchOpen, setIsSearchOpen] = useState(false);
+  const [isSearchOpen, setIsSearchOpen] = useState(() => Boolean(initialSearchOpen));
   const [isBarcodeModalOpen, setIsBarcodeModalOpen] = useState(false);
   const [isCartSheetOpen, setIsCartSheetOpen] = useState(false);
   const [barcodeFeedback, setBarcodeFeedback] = useState(null);
@@ -231,8 +245,8 @@ export function AdminOrderFormPage({
           return;
         }
 
-        if (data.status === 'completed' || data.status === 'cancelled') {
-          setOrderError('Transaksi dengan status Selesai atau Dibatalkan tidak dapat diedit.');
+        if (data.status === 'cancelled') {
+          setOrderError('Transaksi dengan status Dibatalkan tidak dapat diedit.');
           setLoadingOrder(false);
           return;
         }
@@ -240,11 +254,16 @@ export function AdminOrderFormPage({
         setOrder(data);
         setCustomerName(data.customer_name || '');
         setCustomerPhone(data.customer_phone || '');
-        setDeliveryMethod(normalizeDeliveryOption(data.delivery_method || 'Diantar'));
+        setDeliveryMethod(
+          data.delivery_method
+            ? normalizeDeliveryOption(data.delivery_method)
+            : DEFAULT_ADMIN_DELIVERY_METHOD
+        );
         setCustomerAddress(data.customer_address || '');
         setPaymentMethod(data.payment_method || 'COD');
         setStatus(data.status || 'pending');
         setNote(data.note || '');
+        setPurchaseDate(getJakartaDateInputValue(data.created_at));
         setCustomerNik(data.customer_nik || '');
         setCustomerKk(data.customer_kk || '');
         setAllowOverrideKk(false);
@@ -292,9 +311,7 @@ export function AdminOrderFormPage({
     [items, products]
   );
   const hasLimitedItems = limitedItems.length > 0;
-  const hasKkLimitedItem = limitedItems.some(
-    (it) => it.identity === 'kk' || it.purchase_limit_identity === 'kk'
-  );
+  const hasKkLimitedItem = cartRequiresKk(limitedItems);
   const cleanNik = sanitizeDigitId(customerNik, 16);
   const cleanKk = sanitizeDigitId(customerKk, 16);
   const nikReady = isValidNik(cleanNik);
@@ -311,8 +328,8 @@ export function AdminOrderFormPage({
 
   const currentCheckKey = useMemo(() => {
     const effectiveKkArg = kkReady ? cleanKk : '';
-    return `${villageId || ''}|${cleanNik}|${effectiveKkArg}|${limitedItemsKey}|${orderId || ''}|${allowOverrideKk ? '1' : '0'}`;
-  }, [villageId, cleanNik, kkReady, cleanKk, limitedItemsKey, orderId, allowOverrideKk]);
+    return `${villageId || ''}|${cleanNik}|${effectiveKkArg}|${limitedItemsKey}|${orderId || ''}|${allowOverrideKk ? '1' : '0'}|${purchaseDate}`;
+  }, [villageId, cleanNik, kkReady, cleanKk, limitedItemsKey, orderId, allowOverrideKk, purchaseDate]);
 
   const activeLimitData =
     nikReady &&
@@ -323,10 +340,6 @@ export function AdminOrderFormPage({
 
   const storedHasKk = Boolean(activeLimitData?.has_kk);
   const registeredKkNumber = activeLimitData?.customer?.kk_number || '';
-  const showIdentitySection =
-    hasLimitedItems ||
-    Boolean(cleanNik) ||
-    Boolean(effectiveInitialOrder?.customer_nik);
 
   const showKkInput = Boolean(
     hasLimitedItems &&
@@ -337,7 +350,7 @@ export function AdminOrderFormPage({
   );
 
   useEffect(() => {
-    if (isSuperAdmin || !villageId || !nikReady || !hasLimitedItems) {
+    if (isSuperAdmin || !villageId || !nikReady) {
       return undefined;
     }
 
@@ -369,6 +382,7 @@ export function AdminOrderFormPage({
             })),
             excludeOrderId: isEditing ? orderId : null,
             allowOverrideKk,
+            referenceDate: purchaseDate,
           },
           { isDemo }
         );
@@ -382,7 +396,15 @@ export function AdminOrderFormPage({
           checkedKey: currentCheckKey,
         });
         if (res.customer) {
-          setCustomerName((prev) => (prev.trim() ? prev : res.customer.full_name || prev));
+          const foundName = String(res.customer.full_name || '').trim();
+          if (foundName && foundName !== DEFAULT_ORDER_CUSTOMER_NAME) {
+            setCustomerName((prev) => {
+              const trimmed = prev.trim();
+              return !trimmed || trimmed === DEFAULT_ORDER_CUSTOMER_NAME
+                ? foundName
+                : prev;
+            });
+          }
           setCustomerPhone((prev) => (prev.trim() ? prev : res.customer.phone || prev));
           setCustomerAddress((prev) => (prev.trim() ? prev : res.customer.address || prev));
         }
@@ -404,7 +426,6 @@ export function AdminOrderFormPage({
     isSuperAdmin,
     villageId,
     nikReady,
-    hasLimitedItems,
     cleanNik,
     kkReady,
     cleanKk,
@@ -415,6 +436,7 @@ export function AdminOrderFormPage({
     isEditing,
     orderId,
     allowOverrideKk,
+    purchaseDate,
     isDemo,
   ]);
 
@@ -428,6 +450,23 @@ export function AdminOrderFormPage({
             <Link to="/admin/transaksi">
               <Button variant="secondary" size="sm">
                 Kembali ke Daftar Transaksi
+              </Button>
+            </Link>
+          }
+        />
+      </div>
+    );
+  }
+
+  if (isCancelledOrder) {
+    return (
+      <div className="space-y-4 py-8 text-center max-w-lg mx-auto">
+        <EmptyState
+          message="Transaksi dengan status Dibatalkan tidak dapat diedit."
+          action={
+            <Link to="/admin/transaksi">
+              <Button variant="secondary" size="sm">
+                Kembali ke Transaksi
               </Button>
             </Link>
           }
@@ -628,11 +667,6 @@ export function AdminOrderFormPage({
     e.preventDefault();
     setErrorMessage('');
 
-    if (!customerName.trim()) {
-      setErrorMessage('Nama pemesan wajib diisi.');
-      return;
-    }
-
     if (items.length === 0) {
       setErrorMessage('Pilih minimal 1 produk dari katalog koperasi untuk transaksi ini.');
       return;
@@ -640,6 +674,22 @@ export function AdminOrderFormPage({
 
     if (!villageId) {
       setErrorMessage('Koperasi desa tidak ditemukan.');
+      return;
+    }
+
+    if (!purchaseDate) {
+      setErrorMessage('Tanggal pembelian wajib diisi.');
+      return;
+    }
+
+    let resolvedCreatedAt;
+    try {
+      resolvedCreatedAt = buildOrderCreatedAtFromPurchaseDate(
+        purchaseDate,
+        isEditing ? order?.created_at : null
+      );
+    } catch (err) {
+      setErrorMessage(err.message || 'Tanggal pembelian tidak valid.');
       return;
     }
 
@@ -652,6 +702,9 @@ export function AdminOrderFormPage({
       setErrorMessage('NIK pembeli harus 16 digit angka.');
       return;
     }
+
+    const rawCustomerName = customerName.trim();
+    const resolvedCustomerName = resolveOrderCustomerName(rawCustomerName);
 
     setIsSubmitting(true);
     try {
@@ -673,6 +726,7 @@ export function AdminOrderFormPage({
                   })),
                   excludeOrderId: isEditing ? orderId : null,
                   allowOverrideKk,
+                  referenceDate: purchaseDate,
                 },
                 { isDemo }
               );
@@ -685,10 +739,11 @@ export function AdminOrderFormPage({
         });
 
         const needsKkNow = Boolean(
-          resolvedCheck?.requires_kk && (!resolvedCheck?.has_kk || allowOverrideKk)
+          hasKkLimitedItem &&
+            (resolvedCheck?.requires_kk || !resolvedCheck?.has_kk || allowOverrideKk)
         );
         if (needsKkNow && !kkReady) {
-          setErrorMessage('No. KK wajib 16 digit angka untuk produk batas per KK.');
+          setErrorMessage('No. KK wajib 16 digit angka untuk produk yang memerlukan KK.');
           setIsSubmitting(false);
           return;
         }
@@ -702,13 +757,17 @@ export function AdminOrderFormPage({
         }
       }
 
-      const effectiveKkToSave = allowOverrideKk || !storedHasKk ? cleanKk : '';
+      const effectiveKkToSave = cleanNik
+        ? allowOverrideKk || !storedHasKk
+          ? cleanKk
+          : ''
+        : '';
 
       if (onSave) {
         await onSave({
           villageId,
           channel: isEditing ? (order?.channel || 'catalog_wa') : 'kopdes',
-          customerName: customerName.trim(),
+          customerName: resolvedCustomerName,
           customerPhone: customerPhone.trim(),
           customerAddress: deliveryMethod === 'Diantar' ? customerAddress.trim() : '',
           deliveryMethod,
@@ -718,15 +777,16 @@ export function AdminOrderFormPage({
           items,
           itemsCount: computedItemsCount,
           total: computedTotal,
+          ...(resolvedCreatedAt ? { createdAt: resolvedCreatedAt } : {}),
           ...(cleanNik ? { customerNik: cleanNik } : {}),
           ...(effectiveKkToSave ? { customerKk: effectiveKkToSave } : {}),
         });
-      } else if (hasLimitedItems || cleanNik) {
+      } else if (hasLimitedItems || cleanNik || Boolean(isEditing && order?.customer_nik)) {
         const saved = await saveAdminOrderWithLimits(
           {
             orderId: isEditing ? orderId : null,
             villageId,
-            customerName: customerName.trim(),
+            customerName: rawCustomerName,
             customerPhone: customerPhone.trim(),
             customerAddress: deliveryMethod === 'Diantar' ? customerAddress.trim() : '',
             deliveryMethod,
@@ -744,6 +804,7 @@ export function AdminOrderFormPage({
             customerNik: cleanNik || null,
             customerKk: effectiveKkToSave || null,
             allowOverrideKk,
+            ...(resolvedCreatedAt ? { createdAt: resolvedCreatedAt } : {}),
           },
           { isDemo, isSuperAdmin: false, villageId }
         );
@@ -751,7 +812,7 @@ export function AdminOrderFormPage({
         const targetId = saved?.id || orderId;
         const currentSavedStatus =
           saved?.status || (isEditing ? order?.status : 'pending') || 'pending';
-        if (targetId && status && status !== currentSavedStatus) {
+        if (!isCompletedOrder && targetId && status && status !== currentSavedStatus) {
           await transitionOrderStatus(targetId, status, {
             isDemo,
             isSuperAdmin: false,
@@ -761,12 +822,13 @@ export function AdminOrderFormPage({
         }
       } else if (isEditing && orderId) {
         const patch = {
-          customer_name: customerName.trim(),
+          customer_name: resolvedCustomerName,
           customer_phone: customerPhone.trim(),
           customer_address: deliveryMethod === 'Diantar' ? customerAddress.trim() : '',
           delivery_method: deliveryMethod,
           payment_method: paymentMethod,
           note: note.trim(),
+          ...(resolvedCreatedAt ? { created_at: resolvedCreatedAt } : {}),
           ...(isStockLocked
             ? {}
             : {
@@ -782,7 +844,7 @@ export function AdminOrderFormPage({
           villageId,
         });
 
-        if (status && order?.status && status !== order.status) {
+        if (!isCompletedOrder && status && order?.status && status !== order.status) {
           await transitionOrderStatus(orderId, status, {
             isDemo,
             isSuperAdmin: false,
@@ -795,7 +857,7 @@ export function AdminOrderFormPage({
           {
             villageId,
             channel: 'kopdes',
-            customerName: customerName.trim(),
+            customerName: resolvedCustomerName,
             customerPhone: customerPhone.trim(),
             customerAddress: deliveryMethod === 'Diantar' ? customerAddress.trim() : '',
             deliveryMethod,
@@ -805,6 +867,7 @@ export function AdminOrderFormPage({
             total: computedTotal,
             note: note.trim(),
             status: 'pending',
+            ...(resolvedCreatedAt ? { createdAt: resolvedCreatedAt } : {}),
           },
           { isDemo }
         );
@@ -898,10 +961,11 @@ export function AdminOrderFormPage({
           {/* Kolom Kiri: Input Cari Produk & Daftar Item Pesanan (7 Cols) */}
           <div className="lg:col-span-7 space-y-4">
             {/* Box 1: Pencarian Cepat & Scan Barcode Produk (Search-to-Add) */}
-            <div
-              ref={searchContainerRef}
-              className="relative rounded-xl border border-border bg-surface p-4 space-y-3 shadow-xs"
-            >
+            {!isStockLocked && (
+              <div
+                ref={searchContainerRef}
+                className="relative rounded-xl border border-border bg-surface p-4 space-y-3 shadow-xs"
+              >
               <div className="flex items-center justify-between border-b border-border pb-2.5">
                 <h2 className="text-xs font-bold uppercase tracking-wider text-text-2">
                   Pilih Produk Koperasi
@@ -944,8 +1008,8 @@ export function AdminOrderFormPage({
                         }}
                         onFocus={() => setIsSearchOpen(true)}
                         onKeyDown={handleSearchKeyDown}
-                        placeholder="Cari nama, barcode, atau kategori... (tekan Enter)"
-                        className="min-h-11 pl-9 pr-9 text-xs md:text-sm"
+                        placeholder="Cari produk atau scan barcode..."
+                        className="min-h-11 pl-9 pr-9 text-base md:text-sm"
                         aria-label="Pilih produk dari katalog"
                       />
                       {searchQuery && (
@@ -1005,7 +1069,7 @@ export function AdminOrderFormPage({
                   {/* Autocomplete / Quick Picker Suggestions Dropdown */}
                   {isSearchOpen && (
                     <div
-                      className="absolute left-0 right-0 top-full mt-1.5 z-30 max-h-80 overflow-y-auto rounded-xl border border-border bg-surface shadow-xl divide-y divide-border"
+                      className="absolute left-0 right-0 top-full mt-1.5 z-30 max-h-[55dvh] sm:max-h-80 overflow-y-auto rounded-xl border border-border bg-surface shadow-xl divide-y divide-border"
                       role="listbox"
                       aria-label="Saran produk"
                     >
@@ -1015,7 +1079,7 @@ export function AdminOrderFormPage({
                         </div>
                       ) : (
                         <>
-                          <div className="bg-surface-3/70 px-3 py-1.5 text-[11px] font-semibold text-text-3 flex items-center justify-between">
+                          <div className="sticky top-0 z-10 border-b border-border bg-surface-3 px-3 py-1.5 text-xs font-semibold text-text-3 flex items-center justify-between">
                             <span>
                               {searchQuery
                                 ? `Hasil Pencarian (${filteredProducts.length})`
@@ -1024,7 +1088,7 @@ export function AdminOrderFormPage({
                             <button
                               type="button"
                               onClick={() => setIsSearchOpen(false)}
-                              className="text-[11px] text-text-3 hover:text-text"
+                              className="inline-flex min-h-9 items-center rounded-lg px-2 text-xs font-medium text-text-2 hover:bg-surface hover:text-text"
                             >
                               Tutup
                             </button>
@@ -1036,6 +1100,9 @@ export function AdminOrderFormPage({
                             const catName = p.categories?.name || p.category_name;
                             const isOutOfStock = p.stock_status === 'habis';
                             const alreadyInCart = items.find((it) => it.product_id === p.id);
+                            const packOpt = getProductPackOption(p, {
+                              allowWhenLimited: false,
+                            });
 
                             return (
                               <div
@@ -1045,12 +1112,12 @@ export function AdminOrderFormPage({
                                   setSearchQuery('');
                                   setIsSearchOpen(false);
                                 }}
-                                className={`p-3 flex items-center justify-between gap-3 hover:bg-surface-3 transition-colors cursor-pointer ${
+                                className={`p-3 flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between sm:gap-3 hover:bg-surface-3/60 transition-colors cursor-pointer ${
                                   isOutOfStock ? 'opacity-60' : ''
                                 }`}
                               >
-                                <div className="flex items-center gap-2.5 min-w-0 flex-1">
-                                  <div className="h-9 w-9 shrink-0 overflow-hidden rounded-lg border border-border bg-surface-3 flex items-center justify-center">
+                                <div className="flex items-start gap-3 min-w-0 flex-1">
+                                  <div className="h-11 w-11 sm:h-10 sm:w-10 shrink-0 overflow-hidden rounded-lg border border-border bg-surface-3 flex items-center justify-center">
                                     <ProductImage
                                       src={p.image_url}
                                       alt=""
@@ -1061,30 +1128,28 @@ export function AdminOrderFormPage({
                                     />
                                   </div>
                                   <div className="min-w-0 flex-1">
-                                    <div className="flex items-center gap-1.5 flex-wrap">
-                                      <span className="text-xs md:text-sm font-semibold text-text truncate">
-                                        {p.name}
-                                      </span>
+                                    <p className="text-sm font-semibold text-text leading-snug line-clamp-2 break-words">
+                                      {p.name}
+                                    </p>
+                                    <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-text-3">
                                       {p.stock_status === 'ready' && (
-                                        <span className="rounded px-1.5 py-0.2 text-[10px] font-semibold bg-ok-50 text-ok-700">
+                                        <span className="inline-flex items-center rounded px-1.5 py-0.5 text-[11px] font-semibold bg-ok-50 text-ok-700">
                                           Tersedia
                                         </span>
                                       )}
                                       {p.stock_status === 'pre-order' && (
-                                        <span className="rounded px-1.5 py-0.2 text-[10px] font-semibold bg-warn-50 text-warn-700">
+                                        <span className="inline-flex items-center rounded px-1.5 py-0.5 text-[11px] font-semibold bg-warn-50 text-warn-700">
                                           Pre-Order
                                         </span>
                                       )}
                                       {p.stock_status === 'habis' && (
-                                        <span className="rounded px-1.5 py-0.2 text-[10px] font-semibold bg-mute-50 text-mute-700">
+                                        <span className="inline-flex items-center rounded px-1.5 py-0.5 text-[11px] font-semibold bg-mute-50 text-mute-700">
                                           Habis
                                         </span>
                                       )}
-                                    </div>
-                                    <div className="flex items-center gap-2 text-[11px] text-text-3 mt-0.5">
-                                      {catName && <span>{catName}</span>}
+                                      {catName && <span className="truncate max-w-full">{catName}</span>}
                                       {p.barcode && (
-                                        <span className="font-mono tabular-nums text-[10px]">
+                                        <span className="font-mono tabular-nums text-[11px]">
                                           · {p.barcode}
                                         </span>
                                       )}
@@ -1092,13 +1157,16 @@ export function AdminOrderFormPage({
                                   </div>
                                 </div>
 
-                                <div className="flex items-center gap-2 shrink-0">
-                                  <div className="text-right">
+                                <div
+                                  onClick={(e) => e.stopPropagation()}
+                                  className="flex flex-wrap items-center justify-between gap-2 sm:shrink-0 sm:justify-end"
+                                >
+                                  <div className="text-left sm:text-right">
                                     <Money
                                       value={p.price}
-                                      className="text-xs font-bold text-text tabular-nums"
+                                      className="text-sm font-bold text-primary-700 sm:text-text tabular-nums"
                                     />
-                                    <span className="text-[10px] font-normal text-text-3 block">
+                                    <span className="ml-1 sm:ml-0 sm:block text-xs sm:text-[11px] font-normal text-text-3">
                                       /{p.unit || 'pcs'}
                                     </span>
                                   </div>
@@ -1107,7 +1175,7 @@ export function AdminOrderFormPage({
                                       type="button"
                                       variant="secondary"
                                       size="sm"
-                                      className="min-h-8 px-2.5 text-xs font-semibold hover:border-primary-700 hover:text-primary-700"
+                                      className="min-h-11 sm:min-h-9 px-3 text-xs font-semibold hover:border-primary-700 hover:text-primary-700"
                                       onClick={(e) => {
                                         e.stopPropagation();
                                         handleQuickAddProduct(p, 1, p.unit || '');
@@ -1116,32 +1184,26 @@ export function AdminOrderFormPage({
                                       }}
                                       aria-label={`Tambah ${p.name}`}
                                     >
-                                      <Plus className="h-3.5 w-3.5" />
+                                      <Plus className="h-3.5 w-3.5" aria-hidden="true" />
                                       <span>{alreadyInCart ? `+${alreadyInCart.qty}` : 'Tambah'}</span>
                                     </Button>
-                                    {(() => {
-                                      const packOpt = getProductPackOption(p, {
-                                        allowWhenLimited: false,
-                                      });
-                                      if (!packOpt) return null;
-                                      return (
-                                        <Button
-                                          type="button"
-                                          variant="secondary"
-                                          size="sm"
-                                          className="min-h-8 px-2 text-xs font-semibold hover:border-primary-700 hover:text-primary-700"
-                                          onClick={(e) => {
-                                            e.stopPropagation();
-                                            handleQuickAddProduct(p, 1, packOpt.unit);
-                                            setSearchQuery('');
-                                            setIsSearchOpen(false);
-                                          }}
-                                          aria-label={`Tambah ${p.name} (${packOpt.unit})`}
-                                        >
-                                          + {packOpt.unit}
-                                        </Button>
-                                      );
-                                    })()}
+                                    {packOpt && (
+                                      <Button
+                                        type="button"
+                                        variant="secondary"
+                                        size="sm"
+                                        className="min-h-11 sm:min-h-9 px-3 text-xs font-semibold hover:border-primary-700 hover:text-primary-700 whitespace-nowrap"
+                                        onClick={(e) => {
+                                          e.stopPropagation();
+                                          handleQuickAddProduct(p, 1, packOpt.unit);
+                                          setSearchQuery('');
+                                          setIsSearchOpen(false);
+                                        }}
+                                        aria-label={`Tambah ${p.name} (${packOpt.unit})`}
+                                      >
+                                        + {packOpt.unit}
+                                      </Button>
+                                    )}
                                   </div>
                                 </div>
                               </div>
@@ -1153,7 +1215,8 @@ export function AdminOrderFormPage({
                   )}
                 </div>
               )}
-            </div>
+              </div>
+            )}
 
             {/* Box 2: Daftar Item Pesanan (Satu-satunya daftar produk di halaman) */}
             <div className="rounded-xl border border-border bg-surface p-4 space-y-3 shadow-xs">
@@ -1173,7 +1236,9 @@ export function AdminOrderFormPage({
 
               {isStockLocked && (
                 <div className="rounded-lg border border-border bg-warn-50 px-3 py-2 text-xs text-warn-700">
-                  Stok transaksi sudah dipotong sehingga daftar item dikunci.
+                  {isCompletedOrder
+                    ? 'Transaksi sudah selesai: data pembeli, Nomor KTP, dan tanggal pembelian masih dapat diubah, sedangkan daftar item dan status terkunci.'
+                    : 'Stok transaksi sudah dipotong sehingga daftar item dikunci.'}
                 </div>
               )}
 
@@ -1250,8 +1315,8 @@ export function AdminOrderFormPage({
                             <button
                               type="button"
                               onClick={() => handleUpdateItemQty(idx, Math.max(1, it.qty - 1))}
-                              disabled={it.qty <= 1}
-                              className="h-8 w-8 flex items-center justify-center rounded text-text-2 hover:bg-surface disabled:opacity-30 disabled:pointer-events-none"
+                              disabled={isStockLocked || it.qty <= 1}
+                              className="h-11 w-10 sm:h-8 sm:w-8 flex items-center justify-center rounded text-text-2 hover:bg-surface disabled:opacity-30 disabled:pointer-events-none"
                               aria-label={`Kurangi qty ${displayName}`}
                             >
                               <Minus className="h-3.5 w-3.5" />
@@ -1262,7 +1327,8 @@ export function AdminOrderFormPage({
                             <button
                               type="button"
                               onClick={() => handleUpdateItemQty(idx, it.qty + 1)}
-                              className="h-8 w-8 flex items-center justify-center rounded text-text-2 hover:bg-surface"
+                              disabled={isStockLocked}
+                              className="h-11 w-10 sm:h-8 sm:w-8 flex items-center justify-center rounded text-text-2 hover:bg-surface disabled:opacity-30 disabled:pointer-events-none"
                               aria-label={`Tambah qty ${displayName}`}
                             >
                               <Plus className="h-3.5 w-3.5" />
@@ -1278,15 +1344,17 @@ export function AdminOrderFormPage({
                           </div>
 
                           {/* Remove button */}
-                          <button
-                            type="button"
-                            onClick={() => handleRemoveItem(idx)}
-                            className="h-8 w-8 inline-flex items-center justify-center rounded text-text-3 hover:text-primary-700 hover:bg-primary-50 transition-colors"
-                            title="Hapus produk"
-                            aria-label={`Hapus ${displayName}`}
-                          >
-                            <Trash2 className="h-4 w-4" aria-hidden="true" />
-                          </button>
+                          {!isStockLocked && (
+                            <button
+                              type="button"
+                              onClick={() => handleRemoveItem(idx)}
+                              className="h-11 w-10 sm:h-8 sm:w-8 inline-flex items-center justify-center rounded text-text-3 hover:text-primary-700 hover:bg-primary-50 transition-colors"
+                              title="Hapus produk"
+                              aria-label={`Hapus ${displayName}`}
+                            >
+                              <Trash2 className="h-4 w-4" aria-hidden="true" />
+                            </button>
+                          )}
                         </div>
                       </div>
                     );
@@ -1316,7 +1384,21 @@ export function AdminOrderFormPage({
                 Data Pemesan & Pengiriman
               </h2>
 
-              {showIdentitySection && (
+              <div className="space-y-1.5">
+                <label htmlFor="order-purchase-date" className="text-xs font-semibold text-text">
+                  Tanggal Pembelian
+                </label>
+                <Input
+                  id="order-purchase-date"
+                  type="date"
+                  value={purchaseDate}
+                  onChange={(e) => setPurchaseDate(e.target.value)}
+                  className="min-h-11 text-xs md:text-sm tabular-nums"
+                  required
+                />
+              </div>
+
+              {hasLimitedItems ? (
                 <div className="space-y-3 rounded-lg border border-border bg-surface-3/40 p-3">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <span className="text-xs font-bold text-text">
@@ -1336,8 +1418,7 @@ export function AdminOrderFormPage({
 
                   <div className="space-y-1.5">
                     <label htmlFor="order-customer-nik" className="text-xs font-semibold text-text">
-                      NIK Pembeli (16 digit)
-                      {hasLimitedItems && <span className="text-primary-700"> *</span>}
+                      NIK Pembeli (16 digit) <span className="text-primary-700">*</span>
                     </label>
                     <Input
                       id="order-customer-nik"
@@ -1352,7 +1433,7 @@ export function AdminOrderFormPage({
                       }}
                       placeholder="16 digit NIK KTP"
                       className="min-h-11 text-xs md:text-sm tabular-nums"
-                      required={hasLimitedItems}
+                      required
                     />
                   </div>
 
@@ -1428,7 +1509,6 @@ export function AdminOrderFormPage({
                   {!limitCheckState.loading &&
                     nikReady &&
                     activeLimitData &&
-                    hasLimitedItems &&
                     activeLimitData.items?.length > 0 && (
                       <div
                         role={activeLimitData.allowed ? 'status' : 'alert'}
@@ -1454,19 +1534,53 @@ export function AdminOrderFormPage({
                       </div>
                     )}
                 </div>
+              ) : (
+                <div className="space-y-2">
+                  <div className="space-y-1.5">
+                    <label htmlFor="order-customer-nik" className="text-xs font-semibold text-text">
+                      Nomor KTP / NIK (16 digit)
+                    </label>
+                    <Input
+                      id="order-customer-nik"
+                      type="text"
+                      inputMode="numeric"
+                      maxLength={16}
+                      value={cleanNik}
+                      onChange={(e) => {
+                        const nextNik = sanitizeDigitId(e.target.value, 16);
+                        setCustomerNik(nextNik);
+                        setAllowOverrideKk(false);
+                      }}
+                      placeholder="Opsional, 16 digit NIK KTP"
+                      className="min-h-11 text-xs md:text-sm tabular-nums"
+                    />
+                  </div>
+                  {limitCheckState.loading && nikReady && (
+                    <div role="status" aria-live="polite" className="text-xs text-text-2">
+                      Memeriksa data NIK...
+                    </div>
+                  )}
+                  {!limitCheckState.loading && nikReady && activeLimitData?.nik_registered && (
+                    <div className="rounded-lg border border-border bg-surface-3/40 px-3 py-2 text-xs text-text-2">
+                      NIK terdaftar
+                      {storedHasKk ? (
+                        <span className="tabular-nums"> · No. KK {registeredKkNumber}</span>
+                      ) : null}
+                    </div>
+                  )}
+                </div>
               )}
 
               <div className="space-y-1.5">
                 <label htmlFor="order-customer-name" className="text-xs font-semibold text-text">
-                  Nama Pemesan <span className="text-primary-700">*</span>
+                  Nama Pemesan
                 </label>
                 <Input
                   id="order-customer-name"
                   value={customerName}
                   onChange={(e) => setCustomerName(e.target.value)}
-                  placeholder="Contoh: Ibu Siti Aminah"
+                  placeholder="Opsional (default: Pelanggan Umum)"
                   className="min-h-11 text-xs md:text-sm"
-                  required
                 />
               </div>
 
@@ -1495,10 +1609,10 @@ export function AdminOrderFormPage({
                     onChange={(e) => setDeliveryMethod(e.target.value)}
                     className="min-h-11 w-full text-xs md:text-sm"
                   >
+                    <option value="Ambil di Koperasi">Ambil di Koperasi</option>
                     {(villageDeliveryEnabled || deliveryMethod === 'Diantar') && (
                       <option value="Diantar">Diantar</option>
                     )}
-                    <option value="Ambil di Koperasi">Ambil di Koperasi</option>
                   </Select>
                 </div>
                 <div className="space-y-1.5">
@@ -1548,6 +1662,7 @@ export function AdminOrderFormPage({
                   <Select
                     id="order-status"
                     value={status}
+                    disabled={isCompletedOrder}
                     onChange={(e) => setStatus(e.target.value)}
                     className="min-h-11 w-full text-xs md:text-sm"
                   >
@@ -1695,7 +1810,7 @@ export function AdminOrderFormPage({
                 onClick={() => setIsCartSheetOpen(false)}
                 className="min-h-11 flex-1 text-xs font-semibold"
               >
-                Tambah Produk Lain
+                {isStockLocked ? 'Tutup' : 'Tambah Produk Lain'}
               </Button>
               <Button
                 type="button"
@@ -1732,13 +1847,13 @@ export function AdminOrderFormPage({
             return (
               <div
                 key={`${it.product_id || idx}::${displayUnit}`}
-                className="py-3 flex items-center justify-between gap-3"
+                className="py-3 flex flex-col gap-2.5"
               >
-                <div className="min-w-0 flex-1">
-                  <p className="text-xs md:text-sm font-semibold text-text truncate">
+                <div className="min-w-0">
+                  <p className="text-sm font-semibold text-text leading-snug line-clamp-2 break-words">
                     {displayName}
                   </p>
-                  <p className="text-xs text-text-3 tabular-nums">
+                  <p className="mt-0.5 text-xs text-text-3 tabular-nums">
                     <Money value={it.price} /> /{displayUnit}
                     {factor > 1 ? (
                       <span className="ml-1">
@@ -1754,19 +1869,19 @@ export function AdminOrderFormPage({
                       selectedUnit={displayUnit}
                       onChange={(nextUnit) => handleSwitchItemUnit(idx, prod, nextUnit)}
                       size="sm"
-                      className="mt-1.5 max-w-[200px]"
+                      className="mt-1.5 max-w-[220px]"
                     />
                   )}
                 </div>
 
-                <div className="flex items-center gap-2 shrink-0">
+                <div className="flex items-center justify-between gap-2">
                   {/* Stepper */}
                   <div className="flex items-center gap-1 border border-border rounded-lg bg-surface-3/30 p-0.5">
                     <button
                       type="button"
                       onClick={() => handleUpdateItemQty(idx, Math.max(1, it.qty - 1))}
-                      disabled={it.qty <= 1}
-                      className="h-9 w-9 flex items-center justify-center rounded text-text-2 hover:bg-surface disabled:opacity-30 disabled:pointer-events-none"
+                      disabled={isStockLocked || it.qty <= 1}
+                      className="h-11 w-10 flex items-center justify-center rounded text-text-2 hover:bg-surface disabled:opacity-30 disabled:pointer-events-none"
                       aria-label={`Kurangi qty ${displayName}`}
                     >
                       <Minus className="h-3.5 w-3.5" />
@@ -1777,29 +1892,31 @@ export function AdminOrderFormPage({
                     <button
                       type="button"
                       onClick={() => handleUpdateItemQty(idx, it.qty + 1)}
-                      className="h-9 w-9 flex items-center justify-center rounded text-text-2 hover:bg-surface"
+                      disabled={isStockLocked}
+                      className="h-11 w-10 flex items-center justify-center rounded text-text-2 hover:bg-surface disabled:opacity-30 disabled:pointer-events-none"
                       aria-label={`Tambah qty ${displayName}`}
                     >
                       <Plus className="h-3.5 w-3.5" />
                     </button>
                   </div>
 
-                  <div className="w-20 text-right">
+                  <div className="flex items-center gap-2">
                     <Money
                       value={subtotal}
-                      className="text-xs font-bold text-text tabular-nums"
+                      className="text-sm font-bold text-text tabular-nums"
                     />
+                    {!isStockLocked && (
+                      <button
+                        type="button"
+                        onClick={() => handleRemoveItem(idx)}
+                        className="h-11 w-10 inline-flex items-center justify-center rounded text-text-3 hover:text-primary-700 hover:bg-primary-50 transition-colors"
+                        title="Hapus produk"
+                        aria-label={`Hapus ${displayName}`}
+                      >
+                        <Trash2 className="h-4 w-4" aria-hidden="true" />
+                      </button>
+                    )}
                   </div>
-
-                  <button
-                    type="button"
-                    onClick={() => handleRemoveItem(idx)}
-                    className="h-9 w-9 inline-flex items-center justify-center rounded text-text-3 hover:text-primary-700 hover:bg-primary-50 transition-colors"
-                    title="Hapus produk"
-                    aria-label={`Hapus ${displayName}`}
-                  >
-                    <Trash2 className="h-4 w-4" aria-hidden="true" />
-                  </button>
                 </div>
               </div>
             );

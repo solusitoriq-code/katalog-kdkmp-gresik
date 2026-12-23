@@ -721,6 +721,7 @@ function toCatalogProductShape(p, categoryName = p.category_name ?? null) {
     purchase_limit_identity: limitCfg.identity,
     purchase_limit_max_qty: limitCfg.maxQty,
     purchase_limit_period: limitCfg.period,
+    purchase_limit_require_kk: limitCfg.requireKk,
     updated_at: p.updated_at || '2026-11-09T00:00:00Z',
   };
 }
@@ -753,6 +754,7 @@ export function syncDemoProductStockStatus(product) {
     purchase_limit_identity: limitCfg.identity,
     purchase_limit_max_qty: limitCfg.maxQty,
     purchase_limit_period: limitCfg.period,
+    purchase_limit_require_kk: limitCfg.requireKk,
   };
 }
 
@@ -1940,6 +1942,7 @@ export function getDemoAdminProductsByVillageId(villageId) {
         purchase_limit_identity: limitCfg.identity,
         purchase_limit_max_qty: limitCfg.maxQty,
         purchase_limit_period: limitCfg.period,
+        purchase_limit_require_kk: limitCfg.requireKk,
       };
     })
     .sort((a, b) => (a.sort_order ?? 0) - (b.sort_order ?? 0) || a.name.localeCompare(b.name, 'id'));
@@ -1977,6 +1980,7 @@ export function getAllDemoAdminProducts() {
         purchase_limit_identity: limitCfg.identity,
         purchase_limit_max_qty: limitCfg.maxQty,
         purchase_limit_period: limitCfg.period,
+        purchase_limit_require_kk: limitCfg.requireKk,
       });
     }
   }
@@ -2279,6 +2283,7 @@ export function adoptDemoMasterProduct({
   purchase_limit_identity = 'ktp',
   purchase_limit_max_qty = 1,
   purchase_limit_period = 'daily',
+  purchase_limit_require_kk = false,
   actorUserId = null,
 } = {}) {
   const vid = String(villageId ?? '').trim();
@@ -2325,6 +2330,7 @@ export function adoptDemoMasterProduct({
     purchase_limit_identity,
     purchase_limit_max_qty,
     purchase_limit_period,
+    purchase_limit_require_kk,
   });
   const hasMasterPack = Boolean(
     master.pack_unit &&
@@ -2366,6 +2372,7 @@ export function adoptDemoMasterProduct({
     purchase_limit_identity: limitCfg.identity,
     purchase_limit_max_qty: limitCfg.maxQty,
     purchase_limit_period: limitCfg.period,
+    purchase_limit_require_kk: limitCfg.requireKk,
     sort_order: maxSort + 1,
     updated_at: nowIso,
   });
@@ -3489,7 +3496,7 @@ export function createDemoOrder({
   customerAddress = '',
   customerNik = '',
   customerKk = '',
-  deliveryMethod = 'Diantar',
+  deliveryMethod,
   paymentMethod = 'COD',
   items = [],
   itemsCount,
@@ -3501,9 +3508,6 @@ export function createDemoOrder({
 }) {
   if (!villageId) {
     throw new Error('ID Koperasi wajib diisi.');
-  }
-  if (!customerName || !String(customerName).trim()) {
-    throw new Error('Nama pemesan wajib diisi.');
   }
 
   const cleanNik = sanitizeDigitId(customerNik, 16);
@@ -3529,18 +3533,23 @@ export function createDemoOrder({
     ? String(channel).trim().toLowerCase()
     : 'catalog_wa';
 
+  const safeCustomerName = String(customerName || '').trim() || 'Pelanggan Umum';
+  const safeDeliveryMethod =
+    String(deliveryMethod || '').trim() ||
+    (safeChannel === 'kopdes' ? 'Ambil di Koperasi' : 'Diantar');
+
   const newOrder = {
     id: `order-demo-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
     order_number: num,
     village_id: String(villageId).trim(),
     channel: safeChannel,
     shift_id: null,
-    customer_name: String(customerName).trim(),
+    customer_name: safeCustomerName,
     customer_phone: String(customerPhone || '').trim(),
     customer_address: String(customerAddress || '').trim(),
     customer_nik: isValidNik(cleanNik) ? cleanNik : null,
     customer_kk: isValidKk(cleanKk) ? cleanKk : null,
-    delivery_method: String(deliveryMethod || 'Diantar').trim(),
+    delivery_method: safeDeliveryMethod,
     payment_method: String(paymentMethod || 'COD').trim(),
     items: safeItems,
     items_count: safeCount,
@@ -3579,12 +3588,23 @@ export function getDemoOrderById(
   return found;
 }
 
-function assertDemoOrderMutable(existing, { isSuperAdmin = false, villageId = null } = {}, actionLabel = 'mengelola') {
+function assertDemoOrderMutable(
+  existing,
+  { isSuperAdmin = false, villageId = null } = {},
+  actionLabel = 'mengelola',
+  { allowCompletedEdit = false } = {}
+) {
   if (isSuperAdmin) {
     throw new Error('Akses ditolak. Super Admin hanya memiliki akses baca untuk transaksi.');
   }
   if (villageId && existing.village_id !== villageId) {
     throw new Error(`Akses ditolak. Manager hanya dapat ${actionLabel} transaksi koperasinya.`);
+  }
+  if (allowCompletedEdit) {
+    if (existing.status === 'cancelled') {
+      throw new Error('Transaksi yang sudah dibatalkan tidak dapat diubah.');
+    }
+    return;
   }
   if (existing.status === 'completed' || existing.status === 'cancelled') {
     throw new Error('Transaksi yang sudah selesai atau dibatalkan tidak dapat diubah atau dihapus.');
@@ -3780,15 +3800,52 @@ export function updateDemoOrder(
   }
 
   const existing = all[index];
-  assertDemoOrderMutable(existing, { isSuperAdmin, villageId }, 'mengelola');
+  assertDemoOrderMutable(existing, { isSuperAdmin, villageId }, 'mengelola', {
+    allowCompletedEdit: true,
+  });
+
+  if (existing.status === 'completed') {
+    if (patch.status !== undefined && patch.status !== 'completed') {
+      throw new Error('Status transaksi yang sudah selesai tidak dapat diubah.');
+    }
+    if (
+      patch.items !== undefined ||
+      patch.items_count !== undefined ||
+      patch.total !== undefined ||
+      patch.subtotal !== undefined ||
+      patch.village_id !== undefined ||
+      patch.stock_deducted !== undefined
+    ) {
+      throw new Error('Daftar produk dan nominal transaksi yang sudah selesai tidak dapat diubah.');
+    }
+  }
 
   if (existing.stock_deducted && patch.items !== undefined) {
     throw new Error('Daftar produk tidak dapat diubah setelah stok dipotong.');
   }
 
+  const nextPatch = { ...patch };
+  if (nextPatch.customer_name !== undefined) {
+    nextPatch.customer_name = String(nextPatch.customer_name || '').trim() || 'Pelanggan Umum';
+  }
+  if (nextPatch.created_at !== undefined) {
+    if (nextPatch.created_at === null || nextPatch.created_at === '') {
+      delete nextPatch.created_at;
+    } else {
+      const parsed =
+        nextPatch.created_at instanceof Date
+          ? nextPatch.created_at
+          : new Date(nextPatch.created_at);
+      if (Number.isNaN(parsed.getTime())) {
+        throw new Error('Tanggal pembelian tidak valid.');
+      }
+      nextPatch.created_at = parsed.toISOString();
+    }
+  }
+
   const updated = {
     ...existing,
-    ...patch,
+    ...nextPatch,
     updated_at: new Date().toISOString(),
   };
 
@@ -4084,8 +4141,8 @@ function upsertDemoCustomer({
       ...prev,
       kk_number: nextKk,
       full_name: allowOverrideProfile
-        ? cleanName || prev.full_name
-        : prev.full_name || cleanName,
+        ? cleanName || prev.full_name || 'Pelanggan Umum'
+        : prev.full_name || cleanName || 'Pelanggan Umum',
       phone: allowOverrideProfile ? cleanPhone ?? prev.phone : prev.phone || cleanPhone,
       address: allowOverrideProfile
         ? cleanAddress ?? prev.address
@@ -4102,7 +4159,7 @@ function upsertDemoCustomer({
     village_id: vid,
     nik: cleanNik,
     kk_number: validKk,
-    full_name: cleanName,
+    full_name: cleanName || 'Pelanggan Umum',
     phone: cleanPhone,
     address: cleanAddress,
     created_at: nowIso,
@@ -4288,22 +4345,43 @@ export function saveDemoAdminOrderWithLimits(
     if (!existing) {
       throw new Error('Transaksi tidak ditemukan.');
     }
-    assertDemoOrderMutable(existing, { isSuperAdmin, villageId: vid }, 'mengelola');
+    assertDemoOrderMutable(existing, { isSuperAdmin, villageId: vid }, 'mengelola', {
+      allowCompletedEdit: true,
+    });
   }
 
-  const cleanName = String(payload.customerName ?? payload.customer_name ?? '').trim();
-  if (!cleanName) {
-    throw new Error('Nama pemesan wajib diisi.');
-  }
+  const rawName = String(payload.customerName ?? payload.customer_name ?? '').trim();
+  const cleanName = rawName || 'Pelanggan Umum';
+  const deliveryMethod =
+    String(payload.deliveryMethod ?? payload.delivery_method ?? '').trim() ||
+    'Ambil di Koperasi';
 
-  const itemsToCheck =
-    existing && existing.stock_deducted
-      ? existing.items
-      : Array.isArray(payload.items)
-        ? payload.items
-        : [];
+  const itemsLocked = Boolean(
+    existing && (existing.stock_deducted || existing.status === 'completed')
+  );
+  const itemsToCheck = itemsLocked
+    ? existing.items
+    : Array.isArray(payload.items)
+      ? payload.items
+      : [];
   if (itemsToCheck.length === 0) {
     throw new Error('Daftar produk tidak boleh kosong.');
+  }
+
+  const rawCreatedAt = payload.createdAt ?? payload.created_at ?? null;
+  let targetCreatedAt;
+  if (rawCreatedAt !== null && rawCreatedAt !== undefined && rawCreatedAt !== '') {
+    const parsedCreatedAt = rawCreatedAt instanceof Date ? rawCreatedAt : new Date(rawCreatedAt);
+    if (Number.isNaN(parsedCreatedAt.getTime())) {
+      throw new Error('Tanggal pembelian tidak valid.');
+    }
+    targetCreatedAt = parsedCreatedAt.toISOString();
+  } else if (existing) {
+    targetCreatedAt = existing.created_at;
+  } else if (payload.now) {
+    targetCreatedAt = new Date(payload.now).toISOString();
+  } else {
+    targetCreatedAt = new Date().toISOString();
   }
 
   const rawNik = String(payload.customerNik ?? payload.customer_nik ?? '').trim();
@@ -4330,7 +4408,7 @@ export function saveDemoAdminOrderWithLimits(
     excludeOrderId: orderId,
     allowOverrideKk,
     includeCustomer: true,
-    referenceDate: payload.now || new Date(),
+    referenceDate: new Date(targetCreatedAt),
   });
 
   if (evalRes.has_limited_items) {
@@ -4354,7 +4432,7 @@ export function saveDemoAdminOrderWithLimits(
       villageId: vid,
       nik: cleanNik,
       kkNumber: effectiveKk,
-      fullName: cleanName,
+      fullName: rawName,
       phone: payload.customerPhone ?? payload.customer_phone ?? '',
       address: payload.customerAddress ?? payload.customer_address ?? '',
       allowOverrideKk,
@@ -4369,11 +4447,12 @@ export function saveDemoAdminOrderWithLimits(
       customer_address: String(payload.customerAddress ?? payload.customer_address ?? '').trim(),
       customer_nik: isValidNik(cleanNik) ? cleanNik : null,
       customer_kk: isValidKk(effectiveKk) ? effectiveKk : null,
-      delivery_method: String(payload.deliveryMethod ?? payload.delivery_method ?? 'Diantar').trim(),
+      delivery_method: deliveryMethod,
       payment_method: String(payload.paymentMethod ?? payload.payment_method ?? 'COD').trim(),
       note: String(payload.note ?? '').trim(),
+      created_at: targetCreatedAt,
     };
-    if (!existing.stock_deducted) {
+    if (!itemsLocked) {
       const safeItems = normalizeDemoOrderItemsWithPacks(vid, itemsToCheck);
       const totalQty = safeItems.reduce((sum, it) => sum + it.qty, 0);
       patch.items = safeItems;
@@ -4395,14 +4474,14 @@ export function saveDemoAdminOrderWithLimits(
     customerAddress: payload.customerAddress ?? payload.customer_address ?? '',
     customerNik: cleanNik,
     customerKk: effectiveKk,
-    deliveryMethod: payload.deliveryMethod ?? payload.delivery_method ?? 'Diantar',
+    deliveryMethod,
     paymentMethod: payload.paymentMethod ?? payload.payment_method ?? 'COD',
     items: itemsToCheck,
     itemsCount: payload.itemsCount ?? payload.items_count,
     total: payload.total,
     note: payload.note ?? '',
     status: 'pending',
-    createdAt: payload.now || null,
+    createdAt: targetCreatedAt,
   });
 }
 

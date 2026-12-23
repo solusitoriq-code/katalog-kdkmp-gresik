@@ -43,12 +43,16 @@ export function normalizePurchaseLimitConfig(product) {
   const maxQty =
     Number.isFinite(rawMax) && rawMax >= 1 ? Math.floor(rawMax) : 1;
   const period = product?.purchase_limit_period === 'weekly' ? 'weekly' : 'daily';
+  const requireKk = enabled
+    ? identity === 'kk' || Boolean(product?.purchase_limit_require_kk)
+    : false;
 
   return {
     enabled,
     identity,
     maxQty,
     period,
+    requireKk,
   };
 }
 
@@ -57,7 +61,22 @@ export function formatPurchaseLimitLabel(product) {
   if (!cfg.enabled) return '';
   const idLabel = cfg.identity === 'kk' ? 'KK' : 'KTP';
   const periodLabel = cfg.period === 'weekly' ? '7 hari' : 'hari';
-  return `Maks. ${cfg.maxQty} / ${idLabel} / ${periodLabel}`;
+  const base = `Maks. ${cfg.maxQty} / ${idLabel} / ${periodLabel}`;
+  if (cfg.identity === 'ktp' && cfg.requireKk) {
+    return `${base} · Perlu KK`;
+  }
+  return base;
+}
+
+export function cartRequiresKk(limitedItems = []) {
+  return (limitedItems || []).some((it) =>
+    Boolean(
+      it?.purchase_limit_require_kk ||
+        it?.requireKk ||
+        it?.identity === 'kk' ||
+        it?.purchase_limit_identity === 'kk'
+    )
+  );
 }
 
 export function getPurchaseLimitPerOrderMax(product) {
@@ -119,6 +138,7 @@ export function getLimitedItemsInCart(items = [], products = []) {
         purchase_limit_identity: cfg.identity,
         purchase_limit_max_qty: cfg.maxQty,
         purchase_limit_period: cfg.period,
+        purchase_limit_require_kk: cfg.requireKk,
       });
     }
   }
@@ -246,8 +266,9 @@ export function evaluatePurchaseLimits({
     const prod = entry.product;
     const cfg = normalizePurchaseLimitConfig(prod);
     const idLabel = cfg.identity === 'kk' ? 'KK' : 'KTP';
+    const itemRequiresKk = cfg.identity === 'kk' || cfg.requireKk;
 
-    if (cfg.identity === 'kk' && !hasKk) {
+    if (itemRequiresKk && !hasKk) {
       requiresKk = true;
     }
 
@@ -316,7 +337,7 @@ export function evaluatePurchaseLimits({
     } else if (!nikValid) {
       itemAllowed = false;
       itemReason = 'NIK wajib 16 digit angka.';
-    } else if (cfg.identity === 'kk' && !effectiveKk) {
+    } else if (itemRequiresKk && !effectiveKk) {
       itemAllowed = false;
       itemReason = `No. KK (16 digit) wajib diisi untuk pembelian ${prod.name}.`;
     } else if (entry.requestedQty > remainingQty) {
@@ -350,6 +371,7 @@ export function evaluatePurchaseLimits({
       limit_identity: cfg.identity,
       limit_max_qty: cfg.maxQty,
       limit_period: cfg.period,
+      limit_require_kk: itemRequiresKk,
       requested_qty: entry.requestedQty,
       used_qty: usedQty,
       remaining_qty: remainingQty,

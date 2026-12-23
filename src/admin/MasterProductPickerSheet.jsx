@@ -29,10 +29,7 @@ import {
 } from './adminProductUtils';
 import { BarcodeScannerModal } from './BarcodeScannerModal';
 import { PackUnitFields } from './PackUnitFields';
-import {
-  PURCHASE_LIMIT_IDENTITY_OPTIONS,
-  PURCHASE_LIMIT_PERIOD_OPTIONS,
-} from '../lib/purchaseLimit';
+import { PurchaseLimitFields } from './PurchaseLimitFields';
 
 export function MasterProductPickerSheet({
   open,
@@ -83,6 +80,7 @@ export function MasterProductPickerSheet({
   const [purchaseLimitIdentity, setPurchaseLimitIdentity] = useState('ktp');
   const [purchaseLimitMaxQtyInput, setPurchaseLimitMaxQtyInput] = useState('1');
   const [purchaseLimitPeriod, setPurchaseLimitPeriod] = useState('daily');
+  const [purchaseLimitRequireKk, setPurchaseLimitRequireKk] = useState(false);
   const [formError, setFormError] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
 
@@ -173,6 +171,7 @@ export function MasterProductPickerSheet({
     setPurchaseLimitIdentity('ktp');
     setPurchaseLimitMaxQtyInput('1');
     setPurchaseLimitPeriod('daily');
+    setPurchaseLimitRequireKk(false);
     setFormError('');
   };
 
@@ -231,6 +230,8 @@ export function MasterProductPickerSheet({
               purchase_limit_identity: purchaseLimitIdentity,
               purchase_limit_max_qty: parsedPurchaseLimitMaxQty ?? 1,
               purchase_limit_period: purchaseLimitPeriod,
+              purchase_limit_require_kk:
+                purchaseLimitIdentity === 'kk' ? true : purchaseLimitRequireKk,
             }
           : {}),
       };
@@ -476,71 +477,29 @@ export function MasterProductPickerSheet({
                 />
               )}
 
-              <div className="space-y-3 rounded-lg border border-border bg-surface px-3.5 py-2.5">
-                <div className="flex items-center justify-between gap-3">
-                  <span className="text-sm font-medium text-text">
-                    Batasi Pembelian per Pembeli
-                  </span>
-                  <button
-                    type="button"
-                    role="switch"
-                    aria-checked={purchaseLimitEnabled}
-                    aria-label="Batasi Pembelian per Pembeli"
-                    onClick={() => {
-                      setPurchaseLimitEnabled((prev) => {
-                        const next = !prev;
-                        if (next) setRetailOnly(true);
-                        return next;
-                      });
-                    }}
-                    className={`inline-flex min-h-11 min-w-16 items-center justify-center rounded-lg border px-3 py-1.5 text-xs font-semibold transition-colors cursor-pointer ${
-                      purchaseLimitEnabled
-                        ? 'border-primary-700 bg-primary-700 text-white'
-                        : 'border-border bg-surface-3 text-text-2'
-                    }`}
-                  >
-                    {purchaseLimitEnabled ? 'Aktif' : 'Nonaktif'}
-                  </button>
-                </div>
-                {purchaseLimitEnabled && selectedMaster.pack_unit && (
-                  <p className="text-xs font-medium text-warn-700">
-                    Produk subsidi hanya dijual eceran ({selectedMaster.unit}); kemasan{' '}
-                    {selectedMaster.pack_unit} dinonaktifkan.
-                  </p>
-                )}
-
-                {purchaseLimitEnabled && (
-                  <div className="grid grid-cols-1 gap-3 border-t border-border pt-3 md:grid-cols-3">
-                    <Select
-                      label="Basis Identitas"
-                      value={purchaseLimitIdentity}
-                      onChange={(e) => setPurchaseLimitIdentity(e.target.value)}
-                      options={PURCHASE_LIMIT_IDENTITY_OPTIONS}
-                    />
-
-                    <Input
-                      label="Maksimal Jumlah"
-                      type="text"
-                      inputMode="numeric"
-                      value={purchaseLimitMaxQtyInput}
-                      onChange={(e) =>
-                        setPurchaseLimitMaxQtyInput(
-                          formatDigitsInput(e.target.value)
-                        )
-                      }
-                      placeholder="1"
-                      className="tabular-nums text-right"
-                    />
-
-                    <Select
-                      label="Periode Reset"
-                      value={purchaseLimitPeriod}
-                      onChange={(e) => setPurchaseLimitPeriod(e.target.value)}
-                      options={PURCHASE_LIMIT_PERIOD_OPTIONS}
-                    />
-                  </div>
-                )}
-              </div>
+              <PurchaseLimitFields
+                enabled={purchaseLimitEnabled}
+                onToggleEnabled={() => {
+                  setPurchaseLimitEnabled((prev) => {
+                    const next = !prev;
+                    if (next) setRetailOnly(true);
+                    return next;
+                  });
+                }}
+                identity={purchaseLimitIdentity}
+                onIdentityChange={setPurchaseLimitIdentity}
+                maxQtyInput={purchaseLimitMaxQtyInput}
+                onMaxQtyChange={setPurchaseLimitMaxQtyInput}
+                period={purchaseLimitPeriod}
+                onPeriodChange={setPurchaseLimitPeriod}
+                requireKk={purchaseLimitRequireKk}
+                onRequireKkChange={setPurchaseLimitRequireKk}
+                packWarningText={
+                  purchaseLimitEnabled && selectedMaster.pack_unit
+                    ? `Produk subsidi hanya dijual eceran (${selectedMaster.unit}); kemasan ${selectedMaster.pack_unit} dinonaktifkan.`
+                    : ''
+                }
+              />
 
               <div className="flex items-center justify-between rounded-lg border border-border bg-surface px-3.5 py-2.5">
                 <span className="inline-flex items-center gap-2 text-sm font-medium text-text">

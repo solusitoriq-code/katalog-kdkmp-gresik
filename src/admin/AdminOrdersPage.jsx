@@ -65,8 +65,11 @@ export function OrderDetailsSheet({
   const channelCfg = getOrderChannelConfig(order.channel);
   const items = Array.isArray(order.items) ? order.items : [];
   const cleanPhone = normalizePhone(order.customer_phone);
-  const isTerminal = order.status === 'completed' || order.status === 'cancelled';
-  const isReadOnly = isSuperAdmin || isTerminal;
+  const isCancelled = order.status === 'cancelled';
+  const isCompleted = order.status === 'completed';
+  const canEdit = !isSuperAdmin && !isCancelled;
+  const canDelete = !isSuperAdmin && !isCancelled && !isCompleted;
+  const canChangeStatus = !isSuperAdmin && !isCancelled && !isCompleted;
 
   const handleConfirmDelete = () => {
     onDelete?.(order.id);
@@ -79,7 +82,7 @@ export function OrderDetailsSheet({
       title={`Transaksi #${order.order_number}`}
       mobileFull
       footer={
-        isReadOnly ? (
+        !canEdit ? (
           <div className="flex w-full items-center justify-end gap-2">
             <Button
               type="button"
@@ -93,7 +96,7 @@ export function OrderDetailsSheet({
           </div>
         ) : (
           <div className="flex w-full items-center justify-between gap-2">
-            {showDeleteConfirm ? (
+            {canDelete && showDeleteConfirm ? (
               <div className="flex w-full items-center justify-between gap-2">
                 <span className="text-xs font-semibold text-primary-700">
                   Hapus transaksi ini?
@@ -133,17 +136,19 @@ export function OrderDetailsSheet({
                     <Pencil className="h-4 w-4 mr-1" aria-hidden="true" />
                     <span>Edit</span>
                   </Button>
-                  <Button
-                    type="button"
-                    variant="secondary"
-                    size="sm"
-                    onClick={() => setShowDeleteConfirm(true)}
-                    className="text-text-2 hover:text-primary-700"
-                    title="Hapus transaksi"
-                  >
-                    <Trash2 className="h-4 w-4 mr-1" aria-hidden="true" />
-                    <span>Hapus</span>
-                  </Button>
+                  {canDelete && (
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      size="sm"
+                      onClick={() => setShowDeleteConfirm(true)}
+                      className="text-text-2 hover:text-primary-700"
+                      title="Hapus transaksi"
+                    >
+                      <Trash2 className="h-4 w-4 mr-1" aria-hidden="true" />
+                      <span>Hapus</span>
+                    </Button>
+                  )}
                 </div>
                 <div className="flex items-center gap-2">
                   <Button
@@ -197,7 +202,9 @@ export function OrderDetailsSheet({
           <div className="rounded-xl border border-border p-3.5 space-y-2">
             <div className="flex justify-between gap-3">
               <span className="text-text-3">Nama</span>
-              <span className="font-semibold text-text text-right">{order.customer_name}</span>
+              <span className="font-semibold text-text text-right">
+                {order.customer_name || 'Pelanggan Umum'}
+              </span>
             </div>
             {order.customer_nik && (
               <div className="flex justify-between gap-3">
@@ -360,7 +367,7 @@ export function OrderDetailsSheet({
         </section>
 
         {/* Pengubah Status - Hanya untuk manager dan status non-terminal */}
-        {!isReadOnly && (
+        {canChangeStatus && (
           <section aria-label="Ubah status pesanan" className="rounded-xl border border-border p-3.5 space-y-3">
             <h3 className="text-xs font-bold uppercase tracking-wider text-text-2">
               Ubah Status Pesanan
@@ -721,8 +728,10 @@ export function AdminOrdersPage({
             {orders.map((o) => {
               const cfg = STATUS_CONFIG[o.status] || STATUS_CONFIG.pending;
               const channelCfg = getOrderChannelConfig(o.channel);
-              const isTerminal = o.status === 'completed' || o.status === 'cancelled';
-              const showActions = !isSuperAdmin && !isTerminal;
+              const isCancelled = o.status === 'cancelled';
+              const isCompleted = o.status === 'completed';
+              const canEdit = !isSuperAdmin && !isCancelled;
+              const canMutateStatus = !isSuperAdmin && !isCancelled && !isCompleted;
 
               return (
                 <div
@@ -739,7 +748,9 @@ export function AdminOrdersPage({
                   <div className="space-y-1 text-xs">
                     <div className="flex items-start justify-between gap-2">
                       <div className="flex flex-wrap items-center gap-1.5 min-w-0">
-                        <span className="font-semibold text-text text-sm">{o.customer_name}</span>
+                        <span className="font-semibold text-text text-sm">
+                          {o.customer_name || 'Pelanggan Umum'}
+                        </span>
                         <Badge variant={channelCfg.badgeVariant} className="text-[11px]">
                           {channelCfg.label}
                         </Badge>
@@ -773,7 +784,7 @@ export function AdminOrdersPage({
                     />
                   </div>
 
-                  {!showActions ? (
+                  {!canEdit ? (
                     <div className="pt-1">
                       <Button
                         type="button"
@@ -785,6 +796,31 @@ export function AdminOrdersPage({
                         <Eye className="h-4 w-4" aria-hidden="true" />
                         <span>Detail Transaksi</span>
                       </Button>
+                    </div>
+                  ) : !canMutateStatus ? (
+                    <div className="flex gap-2 pt-1">
+                      <Button
+                        type="button"
+                        variant="secondary"
+                        size="sm"
+                        onClick={() => handleOpenDetail(o)}
+                        className="min-h-11 flex-1 flex items-center justify-center gap-1.5"
+                      >
+                        <Eye className="h-4 w-4" aria-hidden="true" />
+                        <span>Detail</span>
+                      </Button>
+                      <Link to={`/admin/transaksi/${o.id}/edit`} className="min-h-11 flex-1">
+                        <Button
+                          type="button"
+                          variant="secondary"
+                          size="sm"
+                          className="min-h-11 w-full flex items-center justify-center gap-1.5"
+                          title="Edit transaksi"
+                        >
+                          <Pencil className="h-4 w-4" aria-hidden="true" />
+                          <span>Edit</span>
+                        </Button>
+                      </Link>
                     </div>
                   ) : (
                     <div className="flex flex-col sm:flex-row gap-2 pt-1">
@@ -877,8 +913,10 @@ export function AdminOrdersPage({
                   const cfg = STATUS_CONFIG[o.status] || STATUS_CONFIG.pending;
                   const channelCfg = getOrderChannelConfig(o.channel);
                   const rowNum = (page - 1) * PAGE_SIZE + idx + 1;
-                  const isTerminal = o.status === 'completed' || o.status === 'cancelled';
-                  const showActions = !isSuperAdmin && !isTerminal;
+                  const isCancelled = o.status === 'cancelled';
+                  const isCompleted = o.status === 'completed';
+                  const canEdit = !isSuperAdmin && !isCancelled;
+                  const canMutateStatus = !isSuperAdmin && !isCancelled && !isCompleted;
 
                   return (
                     <tr key={o.id} className="hover:bg-surface-3/30 transition-colors">
@@ -893,7 +931,7 @@ export function AdminOrdersPage({
                       </td>
                       <td className="py-3 px-3 font-semibold text-text">
                         <div className="flex flex-wrap items-center gap-1.5">
-                          <span>{o.customer_name}</span>
+                          <span>{o.customer_name || 'Pelanggan Umum'}</span>
                           <Badge variant={channelCfg.badgeVariant} className="text-[11px]">
                             {channelCfg.label}
                           </Badge>
@@ -924,7 +962,7 @@ export function AdminOrdersPage({
                         <Badge variant={cfg.badgeVariant}>{cfg.label}</Badge>
                       </td>
                       <td className="py-3 px-3 text-center">
-                        {!showActions ? (
+                        {!canEdit ? (
                           <div className="flex items-center justify-center">
                             <Button
                               type="button"
@@ -937,6 +975,32 @@ export function AdminOrdersPage({
                               <Eye className="h-3.5 w-3.5" aria-hidden="true" />
                               <span>Detail</span>
                             </Button>
+                          </div>
+                        ) : !canMutateStatus ? (
+                          <div className="flex items-center justify-center gap-1.5">
+                            <Button
+                              type="button"
+                              variant="secondary"
+                              size="sm"
+                              onClick={() => handleOpenDetail(o)}
+                              className="min-h-8 text-xs inline-flex items-center gap-1"
+                              title="Lihat rincian transaksi"
+                            >
+                              <Eye className="h-3.5 w-3.5" aria-hidden="true" />
+                              <span>Detail</span>
+                            </Button>
+                            <Link to={`/admin/transaksi/${o.id}/edit`}>
+                              <Button
+                                type="button"
+                                variant="secondary"
+                                size="sm"
+                                className="min-h-8 text-xs inline-flex items-center gap-1"
+                                title="Edit transaksi"
+                              >
+                                <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
+                                <span>Edit</span>
+                              </Button>
+                            </Link>
                           </div>
                         ) : (
                           <div className="flex items-center justify-center gap-1.5">

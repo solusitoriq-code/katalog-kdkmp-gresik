@@ -11,6 +11,7 @@ import {
 } from '../../components/ui';
 import { checkPublicPurchaseLimit } from '../../lib/publicApi';
 import {
+  cartRequiresKk,
   formatPurchaseLimitLabel,
   getLimitedItemsInCart,
   isValidKk,
@@ -276,9 +277,7 @@ export function CheckoutSheet({
     [items, catalogProducts]
   );
   const hasLimitedItems = limitedItems.length > 0;
-  const hasKkLimitedItem = limitedItems.some(
-    (it) => it.purchase_limit_identity === 'kk'
-  );
+  const hasKkLimitedItem = cartRequiresKk(limitedItems);
 
   const [buyer, setBuyer] = useState(() => {
     if (initialBuyer) {
@@ -747,7 +746,7 @@ export function CheckoutSheet({
                   >
                     {activeCheckData.nik_registered
                       ? 'NIK terdaftar tanpa data KK. Masukkan No. KK (16 digit).'
-                      : 'NIK belum terdaftar. Masukkan No. KK (16 digit) untuk produk berbasis KK.'}
+                      : 'NIK belum terdaftar. Masukkan No. KK (16 digit) karena produk memerlukan KK.'}
                   </div>
                   <Input
                     label="No. KK (16 digit) *"

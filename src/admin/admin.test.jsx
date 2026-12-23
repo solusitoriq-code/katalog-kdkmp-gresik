@@ -41,7 +41,15 @@ import { AdminReportsPage } from './AdminReportsPage';
 import { AdminPromoPage, PromoFontSelect } from './AdminPromoPage';
 import { buildOperationalReportCsv } from '../lib/reportCsv';
 import { getJakartaTodayDateString, shiftIsoDate } from '../lib/inventory';
-import { computeOrderItemsCount, getOrderChannelConfig } from './adminOrderUtils';
+import {
+  DEFAULT_ADMIN_DELIVERY_METHOD,
+  DEFAULT_ORDER_CUSTOMER_NAME,
+  buildOrderCreatedAtFromPurchaseDate,
+  computeOrderItemsCount,
+  getJakartaDateInputValue,
+  getOrderChannelConfig,
+  resolveOrderCustomerName,
+} from './adminOrderUtils';
 import { BarcodeScannerModal } from './BarcodeScannerModal';
 import { PwaInstallSheet } from './PwaInstallSheet';
 import { ChangePasswordModal } from './ChangePasswordModal';
@@ -101,6 +109,7 @@ import {
   recordOrderLog,
   getVillageStats,
   createOrder,
+  checkAdminPurchaseLimit,
   saveAdminOrderWithLimits,
   getAdminOrders,
   updateAdminOrderStatus,
@@ -3097,10 +3106,20 @@ describe('Admin: CRUD Transaksi / Orders (S14)', () => {
     resetDemoOrders();
   });
 
-  it('supports createOrder API with validation, total calculation, and demo persistence', async () => {
-    // 1. Validasi villageId & customerName
+  it('supports createOrder API with default customerName, total calculation, and demo persistence', async () => {
+    // 1. Validasi villageId & default customerName ('Pelanggan Umum') + default kopdes delivery ('Ambil di Koperasi')
     await expect(createOrder({ villageId: null, customerName: 'Test' }, { isDemo: true })).resolves.toBeNull();
-    await expect(createOrder({ villageId: GOLOKAN.id, customerName: '' }, { isDemo: true })).rejects.toThrow(/Nama pemesan/);
+    const unnamedOrder = await createOrder(
+      {
+        villageId: GOLOKAN.id,
+        channel: 'kopdes',
+        customerName: '',
+        items: [{ productId: 'prod-1', name: 'Beras Pandan 5kg', qty: 1, price: 72000, unit: 'sak' }],
+      },
+      { isDemo: true }
+    );
+    expect(unnamedOrder.customer_name).toBe('Pelanggan Umum');
+    expect(unnamedOrder.delivery_method).toBe('Ambil di Koperasi');
 
     // 2. Sukses membuat order baru
     const newOrder = await createOrder(
@@ -3361,13 +3380,13 @@ describe('Admin: CRUD Transaksi / Orders (S14)', () => {
     expect(html).toContain('Batalkan');
   });
 
-  it('hides Ubah Status, Edit Order, and Hapus Order when order status is Selesai or Dibatalkan', () => {
+  it('allows Edit on Selesai orders while hiding Ubah Status and Hapus, and hides all mutations on Dibatalkan orders', () => {
     const completedOrder = {
       id: 'ord-completed',
       order_number: 'ORD-20261111-777',
       village_id: GOLOKAN.id,
       customer_name: 'Pak Bambang',
-      delivery_method: 'Ambil Sendiri',
+      delivery_method: 'Ambil di Koperasi',
       payment_method: 'Tunai',
       items: [{ product_id: 'p-1', name: 'Beras Pandan 5kg', qty: 1, price: 72000 }],
       items_count: 1,
@@ -3384,26 +3403,34 @@ describe('Admin: CRUD Transaksi / Orders (S14)', () => {
     };
 
     // 1. In AdminOrdersPage table and cards
-    const pageHtml = renderToStaticMarkup(
+    const completedPageHtml = renderToStaticMarkup(
       <MemoryRouter>
-        <AdminOrdersPage initialOrders={[completedOrder, cancelledOrder]} />
+        <AdminOrdersPage initialOrders={[completedOrder]} />
       </MemoryRouter>
     );
-    expect(pageHtml).toContain('ORD-20261111-777');
-    expect(pageHtml).toContain('ORD-20261111-888');
-    expect(pageHtml).toContain('11 November 2026 12:00');
-    // For completed/cancelled, action is only Detail; no "Edit", no "Proses", no "Batalkan" action button
-    expect(pageHtml).not.toContain('>Edit<');
-    expect(pageHtml).not.toContain('>Proses<');
-    expect(pageHtml).not.toContain('>Batalkan<');
+    expect(completedPageHtml).toContain('ORD-20261111-777');
+    expect(completedPageHtml).toContain('11 November 2026 12:00');
+    expect(completedPageHtml).toContain('>Edit<');
+    expect(completedPageHtml).not.toContain('>Proses<');
+    expect(completedPageHtml).not.toContain('>Batalkan<');
 
-    // 2. In OrderDetailsSheet for completed order
+    const cancelledPageHtml = renderToStaticMarkup(
+      <MemoryRouter>
+        <AdminOrdersPage initialOrders={[cancelledOrder]} />
+      </MemoryRouter>
+    );
+    expect(cancelledPageHtml).toContain('ORD-20261111-888');
+    expect(cancelledPageHtml).not.toContain('>Edit<');
+    expect(cancelledPageHtml).not.toContain('>Proses<');
+    expect(cancelledPageHtml).not.toContain('>Batalkan<');
+
+    // 2. In OrderDetailsSheet for completed order: Edit + Tutup only (no Ubah Status, no Hapus)
     const completedSheetHtml = renderToStaticMarkup(
       <OrderDetailsSheet open={true} order={completedOrder} onClose={() => {}} />
     );
     expect(completedSheetHtml).not.toContain('Ubah Status Pesanan');
-    expect(completedSheetHtml).not.toContain('Hapus');
-    expect(completedSheetHtml).not.toContain('Edit');
+    expect(completedSheetHtml).not.toContain('>Hapus<');
+    expect(completedSheetHtml).toContain('>Edit<');
     expect(completedSheetHtml).toContain('Tutup');
 
     // 3. In OrderDetailsSheet for cancelled order
@@ -3411,8 +3438,8 @@ describe('Admin: CRUD Transaksi / Orders (S14)', () => {
       <OrderDetailsSheet open={true} order={cancelledOrder} onClose={() => {}} />
     );
     expect(cancelledSheetHtml).not.toContain('Ubah Status Pesanan');
-    expect(cancelledSheetHtml).not.toContain('Hapus');
-    expect(cancelledSheetHtml).not.toContain('Edit');
+    expect(cancelledSheetHtml).not.toContain('>Hapus<');
+    expect(cancelledSheetHtml).not.toContain('>Edit<');
     expect(cancelledSheetHtml).toContain('Tutup');
   });
 
@@ -3687,7 +3714,7 @@ describe('Admin: CRUD Transaksi / Orders (S14)', () => {
 
     expect(formHtml).toContain('Pilih Produk Koperasi');
     expect(formHtml).toContain('Scan Barcode');
-    expect(formHtml).toContain('Cari nama, barcode, atau kategori...');
+    expect(formHtml).toContain('Cari produk atau scan barcode...');
     expect(formHtml).toContain('Daftar Item (0)');
     expect(formHtml).toContain('Belum ada item pesanan');
 
@@ -4079,7 +4106,7 @@ describe('F2-01 · Regresi Bug Fix Fase 1', () => {
         />
       </MemoryRouter>
     );
-    expect(formHtml).toContain('value="Ambil di Koperasi">Ambil di Koperasi</option>');
+    expect(formHtml).toMatch(/<option value="Ambil di Koperasi"[^>]*>Ambil di Koperasi<\/option>/);
     expect(formHtml).not.toContain('value="Ambil Sendiri"');
     expect(
       computeOrderItemsCount([
@@ -4133,12 +4160,37 @@ describe('F2-01 · Regresi Bug Fix Fase 1', () => {
       })
     ).rejects.toThrow(/selesai atau dibatalkan/i);
 
-    await expect(
-      updateAdminOrder(completedOrder.id, { note: 'Ubah completed' }, {
+    const editedCompleted = await updateAdminOrder(
+      completedOrder.id,
+      {
+        note: 'Ubah catatan completed',
+        created_at: '2026-11-05T10:15:00+07:00',
+        customer_name: '',
+      },
+      {
         isDemo: true,
         villageId: GOLOKAN.id,
-      })
-    ).rejects.toThrow(/selesai atau dibatalkan/i);
+      }
+    );
+    expect(editedCompleted.note).toBe('Ubah catatan completed');
+    expect(editedCompleted.customer_name).toBe('Pelanggan Umum');
+    expect(getJakartaTodayDateString(editedCompleted.created_at)).toBe('2026-11-05');
+
+    await expect(
+      updateAdminOrder(
+        completedOrder.id,
+        { status: 'pending' },
+        { isDemo: true, villageId: GOLOKAN.id }
+      )
+    ).rejects.toThrow(/selesai/i);
+
+    await expect(
+      updateAdminOrder(
+        completedOrder.id,
+        { total: 1000 },
+        { isDemo: true, villageId: GOLOKAN.id }
+      )
+    ).rejects.toThrow(/selesai/i);
 
     await expect(
       deleteAdminOrder(completedOrder.id, {
@@ -4146,6 +4198,14 @@ describe('F2-01 · Regresi Bug Fix Fase 1', () => {
         villageId: GOLOKAN.id,
       })
     ).rejects.toThrow(/selesai atau dibatalkan/i);
+
+    await expect(
+      updateAdminOrder(
+        cancelledOrder.id,
+        { note: 'Ubah cancelled' },
+        { isDemo: true, villageId: GOLOKAN.id }
+      )
+    ).rejects.toThrow(/dibatalkan/i);
 
     await expect(
       updateAdminOrderStatus(cancelledOrder.id, 'pending', {
@@ -6521,8 +6581,42 @@ describe('Pembatasan Pembelian Produk per KDKMP Desa', () => {
     expect(formHtml).toContain('Periode Reset');
     expect(formHtml).toContain('Per KK');
     expect(formHtml).toContain('Per 7 Hari');
+    expect(formHtml).toContain('Perlu KK');
+    const kkCheckboxMatch = formHtml.match(/<input[^>]*type="checkbox"[^>]*>/);
+    expect(kkCheckboxMatch?.[0]).toContain('checked=""');
+    expect(kkCheckboxMatch?.[0]).toContain('disabled=""');
     expect(formHtml).toMatch(/aria-checked="true"[^>]*aria-label="Batasi Pembelian per Pembeli"/);
     expect(formHtml).not.toMatch(/<input[^>]*disabled=""[^>]*placeholder="1"/);
+
+    // KTP limit with Perlu KK checked renders interactive checkbox and badge
+    const ktpWithRequireKkProduct = {
+      id: 'prod-ktp-require-kk',
+      village_id: GOLOKAN.id,
+      name: 'Minyak Kita 1L',
+      price: 15500,
+      unit: 'liter',
+      stock_status: 'ready',
+      track_stock: true,
+      stock_qty: 15,
+      purchase_limit_enabled: true,
+      purchase_limit_identity: 'ktp',
+      purchase_limit_max_qty: 1,
+      purchase_limit_period: 'daily',
+      purchase_limit_require_kk: true,
+    };
+    const ktpRequireKkFormHtml = renderToStaticMarkup(
+      <ProductFormSheet
+        open={true}
+        onClose={() => {}}
+        initialProduct={ktpWithRequireKkProduct}
+        villageId={GOLOKAN.id}
+        isDemo={true}
+      />
+    );
+    expect(ktpRequireKkFormHtml).toContain('Per KTP (NIK)');
+    expect(ktpRequireKkFormHtml).toContain('Perlu KK');
+    expect(ktpRequireKkFormHtml).toMatch(/type="checkbox"[^>]*checked=""/);
+    expect(ktpRequireKkFormHtml).not.toMatch(/type="checkbox"[^>]*disabled=""/);
 
     const pickerHtml = renderToStaticMarkup(
       <MasterProductPickerSheet
@@ -6547,7 +6641,7 @@ describe('Pembatasan Pembelian Produk per KDKMP Desa', () => {
       <MemoryRouter initialEntries={['/admin/produk']}>
         <AuthProvider initialState={golokanAuth}>
           <AdminProductsPage
-            initialProducts={[masterAdoptedLpg]}
+            initialProducts={[masterAdoptedLpg, ktpWithRequireKkProduct]}
             initialCategories={[]}
             initialMasterProducts={[]}
           />
@@ -6555,6 +6649,7 @@ describe('Pembatasan Pembelian Produk per KDKMP Desa', () => {
       </MemoryRouter>
     );
     expect(productsPageHtml).toContain('Maks. 1 / KK / 7 hari');
+    expect(productsPageHtml).toContain('Maks. 1 / KTP / hari · Perlu KK');
     expect(productsPageHtml).toContain('<h2 class="line-clamp-2 text-sm font-semibold text-text break-words">Gas LPG 3 Kg</h2><div class="mt-0.5');
     expect(productsPageHtml).toContain('Master');
     expect(productsPageHtml).toContain('Tersedia');
@@ -6616,7 +6711,37 @@ describe('Pembatasan Pembelian Produk per KDKMP Desa', () => {
       </MemoryRouter>
     );
     expect(unrestrictedFormHtml).not.toContain('Verifikasi Pembelian Terbatas');
+    expect(unrestrictedFormHtml).toContain('Nomor KTP / NIK (16 digit)');
     expect(unrestrictedFormHtml).not.toContain('NIK Pembeli (16 digit)');
+
+    const ktpRequireKkProduct = {
+      id: 'prod-ktp-kk-1',
+      name: 'Minyak Kita 1L',
+      price: 15500,
+      unit: 'liter',
+      purchase_limit_enabled: true,
+      purchase_limit_identity: 'ktp',
+      purchase_limit_max_qty: 1,
+      purchase_limit_period: 'daily',
+      purchase_limit_require_kk: true,
+    };
+    const ktpRequireKkOrderHtml = renderToStaticMarkup(
+      <MemoryRouter>
+        <AdminOrderFormPage
+          mode="create"
+          defaultVillageId={GOLOKAN.id}
+          initialProducts={[ktpRequireKkProduct]}
+          initialOrder={{
+            village_id: GOLOKAN.id,
+            customer_name: 'Ibu Ani',
+            items: [{ product_id: 'prod-ktp-kk-1', name: 'Minyak Kita 1L', qty: 1, price: 15500, unit: 'liter' }],
+          }}
+        />
+      </MemoryRouter>
+    );
+    expect(ktpRequireKkOrderHtml).toContain('Verifikasi Pembelian Terbatas');
+    expect(ktpRequireKkOrderHtml).toContain('NIK Pembeli (16 digit)');
+    expect(ktpRequireKkOrderHtml).toContain('Maks. 1 / KTP / hari · Perlu KK');
 
     const detailsHtml = renderToStaticMarkup(
       <OrderDetailsSheet
@@ -7509,6 +7634,375 @@ describe('Order Channel Distinction & Non-Cancelled WA Stats', () => {
       vi.doUnmock('../lib/supabase');
       vi.resetModules();
     }
+  });
+
+  it('renders mobile-friendly stacked product suggestion rows without overlapping badge and price on AdminOrderFormPage', () => {
+    const html = renderToStaticMarkup(
+      <MemoryRouter initialEntries={['/admin/transaksi/tambah']}>
+        <AuthProvider
+          initialState={{
+            isLoading: false,
+            session: { is_demo: true, user: { id: ADMIN_GOLOKAN_ID } },
+            admin: { user_id: ADMIN_GOLOKAN_ID, role: 'village_admin', village_id: GOLOKAN.id },
+            activeVillage: GOLOKAN,
+            villages: [GOLOKAN],
+          }}
+        >
+          <AdminOrderFormPage
+            mode="create"
+            defaultVillageId={GOLOKAN.id}
+            initialSearchOpen={true}
+            initialProducts={[
+              {
+                id: 'prod-cleo-550',
+                name: 'CLEO AIR MINERAL BOTOL 550 ML',
+                category_name: 'Minuman & Kopi',
+                price: 3700,
+                unit: 'pcs',
+                pack_unit: 'ctn',
+                pack_qty: 24,
+                retail_only: false,
+                stock_status: 'ready',
+              },
+            ]}
+          />
+        </AuthProvider>
+      </MemoryRouter>
+    );
+
+    expect(html).toContain('role="listbox"');
+    expect(html).toContain('CLEO AIR MINERAL BOTOL 550 ML');
+    expect(html).toContain('line-clamp-2 break-words');
+    expect(html).toContain('flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between');
+    expect(html).toContain('py-0.5 text-[11px] font-semibold bg-ok-50 text-ok-700');
+    expect(html).not.toContain('py-0.2');
+    expect(html).toContain('min-h-11 sm:min-h-9');
+    expect(html).toContain('text-base md:text-sm');
+    expect(html).toContain('Rp 3.700');
+    expect(html).toContain('+ ctn');
+  });
+});
+
+describe('Editable Completed Orders, Optional Buyer Name, & Default Pickup (0030)', () => {
+  beforeEach(() => {
+    resetDemoAdminData();
+    resetDemoOrders();
+  });
+
+  it('computes purchase date timestamps in Asia/Jakarta and customer name fallback cleanly', () => {
+    expect(DEFAULT_ORDER_CUSTOMER_NAME).toBe('Pelanggan Umum');
+    expect(DEFAULT_ADMIN_DELIVERY_METHOD).toBe('Ambil di Koperasi');
+    expect(resolveOrderCustomerName('')).toBe('Pelanggan Umum');
+    expect(resolveOrderCustomerName('   ')).toBe('Pelanggan Umum');
+    expect(resolveOrderCustomerName(' Ibu Siti ')).toBe('Ibu Siti');
+
+    const refNow = new Date('2026-12-23T10:30:00+07:00');
+    expect(getJakartaDateInputValue('2026-12-22T20:00:00Z', refNow)).toBe('2026-12-23');
+
+    // Same date on create -> null (use server now)
+    expect(buildOrderCreatedAtFromPurchaseDate('2026-12-23', null, refNow)).toBeNull();
+    // Different date on create -> preserves Jakarta HH:mm:ss
+    const backdatedCreate = buildOrderCreatedAtFromPurchaseDate('2026-12-20', null, refNow);
+    expect(getJakartaDateInputValue(backdatedCreate)).toBe('2026-12-20');
+    expect(backdatedCreate).toBe(new Date('2026-12-20T10:30:00+07:00').toISOString());
+
+    // Edit with unchanged Jakarta date -> null (preserve original timestamp)
+    const existingTs = '2026-11-11T14:45:12+07:00';
+    expect(buildOrderCreatedAtFromPurchaseDate('2026-11-11', existingTs, refNow)).toBeNull();
+    // Edit with changed date -> keeps original Jakarta time-of-day
+    const movedTs = buildOrderCreatedAtFromPurchaseDate('2026-11-09', existingTs, refNow);
+    expect(movedTs).toBe(new Date('2026-11-09T14:45:12+07:00').toISOString());
+
+    // Invalid calendar date throws
+    expect(() => buildOrderCreatedAtFromPurchaseDate('2026-02-30', null, refNow)).toThrow(
+      /Tanggal pembelian tidak valid/
+    );
+  });
+
+  it('renders create form with optional Nama Pemesan, default Ambil di Koperasi, Tanggal Pembelian, and NIK field; allows editing completed orders while locking items/status', () => {
+    const prods = [
+      {
+        id: 'prod-normal-1',
+        name: 'Beras Pandan 5kg',
+        price: 72000,
+        unit: 'sak',
+        purchase_limit_enabled: false,
+      },
+    ];
+
+    const createHtml = renderToStaticMarkup(
+      <MemoryRouter initialEntries={['/admin/transaksi/tambah']}>
+        <AuthProvider
+          initialState={{
+            isLoading: false,
+            session: { is_demo: true, user: { id: ADMIN_GOLOKAN_ID } },
+            admin: { user_id: ADMIN_GOLOKAN_ID, role: 'village_admin', village_id: GOLOKAN.id },
+            activeVillage: { ...GOLOKAN, delivery_enabled: true },
+            villages: [GOLOKAN],
+          }}
+        >
+          <AdminOrderFormPage
+            mode="create"
+            defaultVillageId={GOLOKAN.id}
+            initialProducts={prods}
+          />
+        </AuthProvider>
+      </MemoryRouter>
+    );
+
+    expect(createHtml).toContain('id="order-purchase-date"');
+    expect(createHtml).toContain('Tanggal Pembelian');
+    expect(createHtml).toContain('id="order-customer-nik"');
+    expect(createHtml).toContain('Nomor KTP / NIK (16 digit)');
+    expect(createHtml).toContain('Opsional (default: Pelanggan Umum)');
+    expect(createHtml).not.toMatch(/<input[^>]*id="order-customer-name"[^>]*required/);
+    expect(createHtml).toMatch(/<option value="Ambil di Koperasi" selected="">Ambil di Koperasi<\/option>/);
+
+    // Completed order edit UI: form renders, items/search locked, status disabled, date & NIK editable
+    const completedEditHtml = renderToStaticMarkup(
+      <MemoryRouter initialEntries={['/admin/transaksi/ord-done-1/edit']}>
+        <AuthProvider
+          initialState={{
+            isLoading: false,
+            session: { is_demo: true, user: { id: ADMIN_GOLOKAN_ID } },
+            admin: { user_id: ADMIN_GOLOKAN_ID, role: 'village_admin', village_id: GOLOKAN.id },
+            activeVillage: { ...GOLOKAN, delivery_enabled: true },
+            villages: [GOLOKAN],
+          }}
+        >
+          <AdminOrderFormPage
+            mode="edit"
+            defaultVillageId={GOLOKAN.id}
+            initialProducts={prods}
+            initialOrder={{
+              id: 'ord-done-1',
+              order_number: 'ORD-20261220-001',
+              village_id: GOLOKAN.id,
+              customer_name: 'Pelanggan Umum',
+              delivery_method: 'Ambil di Koperasi',
+              payment_method: 'Cash',
+              status: 'completed',
+              stock_deducted: true,
+              created_at: '2026-12-20T09:15:00+07:00',
+              items: [{ product_id: 'prod-normal-1', name: 'Beras Pandan 5kg', qty: 1, price: 72000, unit: 'sak' }],
+              items_count: 1,
+              total: 72000,
+            }}
+          />
+        </AuthProvider>
+      </MemoryRouter>
+    );
+
+    expect(completedEditHtml).toContain('Edit Transaksi #ORD-20261220-001');
+    expect(completedEditHtml).toContain('value="2026-12-20"');
+    expect(completedEditHtml).toContain('Transaksi sudah selesai');
+    expect(completedEditHtml).not.toContain('Pilih Produk Koperasi');
+    expect(completedEditHtml).toMatch(/<select[^>]*id="order-status"[^>]*disabled=""/);
+    expect(completedEditHtml).toContain('Nomor KTP / NIK (16 digit)');
+
+    // Cancelled order edit UI: still blocked
+    const cancelledEditHtml = renderToStaticMarkup(
+      <MemoryRouter initialEntries={['/admin/transaksi/ord-cancel-1/edit']}>
+        <AdminOrderFormPage
+          mode="edit"
+          defaultVillageId={GOLOKAN.id}
+          initialProducts={prods}
+          initialOrder={{
+            id: 'ord-cancel-1',
+            village_id: GOLOKAN.id,
+            status: 'cancelled',
+            items: [{ product_id: 'prod-normal-1', name: 'Beras Pandan 5kg', qty: 1, price: 72000, unit: 'sak' }],
+          }}
+        />
+      </MemoryRouter>
+    );
+    expect(cancelledEditHtml).toContain('Transaksi dengan status Dibatalkan tidak dapat diedit.');
+  });
+
+  it('allows editing completed orders in demo saveAdminOrderWithLimits (add NIK, change purchase date, optional name without clobbering customer record)', async () => {
+    const prods = await getAdminProducts(GOLOKAN.id, { isDemo: true });
+    const lpgProd = await updateAdminProduct(
+      prods[0].id,
+      {
+        purchase_limit_enabled: true,
+        purchase_limit_identity: 'ktp',
+        purchase_limit_max_qty: 1,
+        purchase_limit_period: 'daily',
+      },
+      { isDemo: true, villageId: GOLOKAN.id, actorUserId: ADMIN_GOLOKAN_ID }
+    );
+
+    // 1. Create order with blank customer name -> defaults to 'Pelanggan Umum' & 'Ambil di Koperasi'
+    const nik1 = '3525090101900077';
+    const createdUnnamed = await saveAdminOrderWithLimits(
+      {
+        villageId: GOLOKAN.id,
+        customerName: '',
+        customerNik: nik1,
+        items: [{ product_id: lpgProd.id, name: lpgProd.name, qty: 1, price: lpgProd.price, unit: lpgProd.unit }],
+        createdAt: '2026-12-20T08:00:00+07:00',
+      },
+      { isDemo: true, villageId: GOLOKAN.id, actorUserId: ADMIN_GOLOKAN_ID }
+    );
+    expect(createdUnnamed.customer_name).toBe('Pelanggan Umum');
+    expect(createdUnnamed.delivery_method).toBe('Ambil di Koperasi');
+    expect(getJakartaDateInputValue(createdUnnamed.created_at)).toBe('2026-12-20');
+
+    // 2. Edit a completed order (add NIK & change purchase date), verifying items/total/status stay locked
+    const allOrders = await getAdminOrders({ villageId: GOLOKAN.id, pageSize: 50 }, { isDemo: true });
+    const completed = allOrders.orders.find((o) => o.status === 'completed');
+    expect(completed).toBeTruthy();
+
+    const nik2 = '3525090202910088';
+    const editedCompleted = await saveAdminOrderWithLimits(
+      {
+        orderId: completed.id,
+        villageId: GOLOKAN.id,
+        customerName: 'Bu Marni',
+        customerNik: nik2,
+        deliveryMethod: 'Ambil di Koperasi',
+        paymentMethod: 'Cash',
+        items: [{ product_id: prods[1].id, name: 'Fake Change', qty: 99, price: 1, unit: 'pcs' }],
+        total: 99,
+        createdAt: '2026-12-18T11:30:00+07:00',
+      },
+      { isDemo: true, villageId: GOLOKAN.id, actorUserId: ADMIN_GOLOKAN_ID }
+    );
+    expect(editedCompleted.status).toBe('completed');
+    expect(editedCompleted.customer_nik).toBe(nik2);
+    expect(editedCompleted.customer_name).toBe('Bu Marni');
+    expect(getJakartaDateInputValue(editedCompleted.created_at)).toBe('2026-12-18');
+    expect(editedCompleted.total).toBe(completed.total);
+    expect(editedCompleted.items).toEqual(completed.items);
+
+    // 3. Re-editing that completed order with blank name does not overwrite 'Bu Marni' in village_customers
+    const reEdited = await saveAdminOrderWithLimits(
+      {
+        orderId: completed.id,
+        villageId: GOLOKAN.id,
+        customerName: '',
+        customerNik: nik2,
+        items: completed.items,
+      },
+      { isDemo: true, villageId: GOLOKAN.id, actorUserId: ADMIN_GOLOKAN_ID }
+    );
+    expect(reEdited.customer_name).toBe('Pelanggan Umum');
+    const checkAfter = await checkAdminPurchaseLimit(
+      {
+        villageId: GOLOKAN.id,
+        nik: nik2,
+        items: [{ product_id: lpgProd.id, qty: 1 }],
+        referenceDate: '2026-12-18',
+      },
+      { isDemo: true }
+    );
+    expect(checkAfter.customer.full_name).toBe('Bu Marni');
+  });
+
+  it('forwards p_reference_date, p_created_at, optional p_customer_name, and default Ambil di Koperasi to live Supabase RPCs', async () => {
+    vi.resetModules();
+    const rpcCalls = [];
+
+    vi.doMock('../lib/supabase', () => ({
+      isSupabaseConfigured: () => true,
+      isDemoMode: () => false,
+      getAdminAuthClient: () => null,
+      supabase: {
+        auth: {
+          getSession: async () => ({ data: { session: { user: { id: ADMIN_GOLOKAN_ID } } }, error: null }),
+        },
+        from: () => ({
+          select: () => ({
+            eq: () => ({
+              maybeSingle: async () => ({
+                data: { id: ADMIN_GOLOKAN_ID, role: 'village_admin', village_id: GOLOKAN.id },
+                error: null,
+              }),
+            }),
+          }),
+        }),
+        rpc: async (fnName, params) => {
+          rpcCalls.push({ fnName, params });
+          return { data: { id: 'ord-rpc-0030', customer_name: 'Pelanggan Umum' }, error: null };
+        },
+      },
+    }));
+
+    try {
+      const freshApi = await import('../lib/api');
+
+      await freshApi.checkAdminPurchaseLimit({
+        villageId: GOLOKAN.id,
+        nik: '3525090101900077',
+        items: [{ product_id: 'prod-1', qty: 1 }],
+        referenceDate: '2026-12-18',
+      });
+
+      await freshApi.saveAdminOrderWithLimits({
+        orderId: 'ord-completed-1',
+        villageId: GOLOKAN.id,
+        customerName: '',
+        customerNik: '3525090101900077',
+        items: [{ product_id: 'prod-1', name: 'LPG', qty: 1, price: 18000, unit: 'tabung' }],
+        createdAt: '2026-12-18T10:00:00+07:00',
+      });
+
+      expect(rpcCalls[0].fnName).toBe('check_admin_purchase_limit');
+      expect(rpcCalls[0].params.p_reference_date).toBe('2026-12-18');
+      expect(rpcCalls[1].fnName).toBe('save_admin_order_with_limits');
+      expect(rpcCalls[1].params.p_customer_name).toBe('');
+      expect(rpcCalls[1].params.p_delivery_method).toBe('Ambil di Koperasi');
+      expect(rpcCalls[1].params.p_created_at).toBe('2026-12-18T03:00:00.000Z');
+    } finally {
+      vi.doUnmock('../lib/supabase');
+      vi.resetModules();
+    }
+  });
+
+  it('renders mobile-friendly stacked product suggestion rows without overlapping badge and price on AdminOrderFormPage', () => {
+    const html = renderToStaticMarkup(
+      <MemoryRouter initialEntries={['/admin/transaksi/tambah']}>
+        <AuthProvider
+          initialState={{
+            isLoading: false,
+            session: { is_demo: true, user: { id: ADMIN_GOLOKAN_ID } },
+            admin: { user_id: ADMIN_GOLOKAN_ID, role: 'village_admin', village_id: GOLOKAN.id },
+            activeVillage: GOLOKAN,
+            villages: [GOLOKAN],
+          }}
+        >
+          <AdminOrderFormPage
+            mode="create"
+            defaultVillageId={GOLOKAN.id}
+            initialSearchOpen={true}
+            initialProducts={[
+              {
+                id: 'prod-cleo-550',
+                name: 'CLEO AIR MINERAL BOTOL 550 ML',
+                category_name: 'Minuman & Kopi',
+                price: 3700,
+                unit: 'pcs',
+                pack_unit: 'ctn',
+                pack_qty: 24,
+                retail_only: false,
+                stock_status: 'ready',
+              },
+            ]}
+          />
+        </AuthProvider>
+      </MemoryRouter>
+    );
+
+    expect(html).toContain('role="listbox"');
+    expect(html).toContain('CLEO AIR MINERAL BOTOL 550 ML');
+    expect(html).toContain('line-clamp-2 break-words');
+    expect(html).toContain('flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between');
+    expect(html).toContain('py-0.5 text-[11px] font-semibold bg-ok-50 text-ok-700');
+    expect(html).not.toContain('py-0.2');
+    expect(html).toContain('min-h-11 sm:min-h-9');
+    expect(html).toContain('text-base md:text-sm');
+    expect(html).toContain('Rp 3.700');
+    expect(html).toContain('+ ctn');
   });
 });
 

@@ -481,13 +481,15 @@ export async function createOrder(
     customerName,
     customerPhone = '',
     customerAddress = '',
-    deliveryMethod = 'Diantar',
+    deliveryMethod,
     paymentMethod = 'COD',
     items = [],
     itemsCount,
     total,
     note = '',
     status = 'pending',
+    createdAt = null,
+    created_at = null,
   },
   options = {}
 ) {
@@ -532,16 +534,26 @@ export async function createOrder(
     1,
     Math.round(Number(itemsCount) || totalQty || 1)
   );
-  const safeDelivery = String(deliveryMethod || 'Diantar').trim();
-  const safePayment = String(paymentMethod || 'COD').trim();
-  const safeName = String(customerName || '').trim();
-  const safePhone = String(customerPhone || '').trim();
-  const safeAddress = String(customerAddress || '').trim();
-  const safeNote = String(note || '').trim();
   const safeChannel =
     String(channel || '').trim().toLowerCase() === 'kopdes'
       ? 'kopdes'
       : 'catalog_wa';
+  const safeDelivery =
+    String(deliveryMethod || '').trim() ||
+    (safeChannel === 'kopdes' ? 'Ambil di Koperasi' : 'Diantar');
+  const safePayment = String(paymentMethod || 'COD').trim();
+  const safeName = String(customerName || '').trim() || 'Pelanggan Umum';
+  const safePhone = String(customerPhone || '').trim();
+  const safeAddress = String(customerAddress || '').trim();
+  const safeNote = String(note || '').trim();
+  const rawCreatedAt = createdAt ?? created_at ?? null;
+  let safeCreatedAt = null;
+  if (rawCreatedAt !== null && rawCreatedAt !== undefined && rawCreatedAt !== '') {
+    const parsedDate = rawCreatedAt instanceof Date ? rawCreatedAt : new Date(rawCreatedAt);
+    if (!Number.isNaN(parsedDate.getTime())) {
+      safeCreatedAt = parsedDate.toISOString();
+    }
+  }
 
   if (isDemo) {
     const { createDemoOrder } = await loadDemoData();
@@ -558,6 +570,7 @@ export async function createOrder(
       total: safeTotal,
       note: safeNote,
       status,
+      ...(safeCreatedAt ? { createdAt: safeCreatedAt } : {}),
     });
     invalidateCache();
     return created;
@@ -579,6 +592,7 @@ export async function createOrder(
         total: safeTotal,
         note: safeNote || null,
         status: ORDER_STATUSES.includes(status) ? status : 'pending',
+        ...(safeCreatedAt ? { created_at: safeCreatedAt } : {}),
       })
       .select()
       .single();

@@ -910,6 +910,77 @@ describe('Checkout & WhatsApp (S07)', () => {
     expect(restrictedSheetHtml).toContain('NIK (16 digit) *');
     expect(restrictedSheetHtml).toContain('Maks. 1 / KK / 7 hari');
 
+    // Per-KTP product with Perlu KK checked prompts No. KK when KTP has no KK yet, and hides it once has_kk = true
+    const ktpRequireKkProducts = [
+      {
+        id: 'p-minyak-ktp-kk',
+        name: 'Minyak Subsidi',
+        unit: 'liter',
+        price: 15500,
+        stock_status: 'ready',
+        purchase_limit_enabled: true,
+        purchase_limit_identity: 'ktp',
+        purchase_limit_max_qty: 1,
+        purchase_limit_period: 'daily',
+        purchase_limit_require_kk: true,
+      },
+    ];
+    const ktpRequireKkItems = [
+      { productId: 'p-minyak-ktp-kk', name: 'Minyak Subsidi', unit: 'liter', price: 15500, qty: 1 },
+    ];
+
+    const promptKkHtml = renderToStaticMarkup(
+      <CheckoutSheet
+        open
+        onClose={() => {}}
+        village={SAMPLE_VILLAGE}
+        products={ktpRequireKkProducts}
+        items={ktpRequireKkItems}
+        initialNik="3525090101900001"
+        initialLimitCheck={{
+          nik_valid: true,
+          nik_registered: true,
+          has_kk: false,
+          requires_kk: true,
+          allowed: false,
+          items: [],
+        }}
+      />
+    );
+    expect(promptKkHtml).toContain('Maks. 1 / KTP / hari · Perlu KK');
+    expect(promptKkHtml).toContain('NIK terdaftar tanpa data KK. Masukkan No. KK (16 digit).');
+    expect(promptKkHtml).toContain('No. KK (16 digit) *');
+
+    const alreadyHasKkHtml = renderToStaticMarkup(
+      <CheckoutSheet
+        open
+        onClose={() => {}}
+        village={SAMPLE_VILLAGE}
+        products={ktpRequireKkProducts}
+        items={ktpRequireKkItems}
+        initialNik="3525090101900001"
+        initialLimitCheck={{
+          nik_valid: true,
+          nik_registered: true,
+          has_kk: true,
+          requires_kk: false,
+          allowed: true,
+          items: [
+            {
+              product_id: 'p-minyak-ktp-kk',
+              product_name: 'Minyak Subsidi',
+              limit_max_qty: 1,
+              limit_period: 'daily',
+              remaining_qty: 1,
+              allowed: true,
+            },
+          ],
+        }}
+      />
+    );
+    expect(alreadyHasKkHtml).toContain('NIK &amp; KK sudah terdaftar.');
+    expect(alreadyHasKkHtml).not.toContain('No. KK (16 digit) *');
+
     const unrestrictedSheetHtml = renderToStaticMarkup(
       <CheckoutSheet
         open
