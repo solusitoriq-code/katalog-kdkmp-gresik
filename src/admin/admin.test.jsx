@@ -128,6 +128,8 @@ import {
   createPoNote,
   approvePoNote,
   getOperationalReport,
+  getSalesExportData,
+  getInventoryExportData,
 } from '../lib/api';
 import {
   DEMO_VILLAGE_DIRECTORY,
@@ -5412,6 +5414,46 @@ describe('F2-07: Laporan Penjualan Aplikasi & Persediaan', () => {
     const csvManual = buildOperationalReportCsv('inventory', invRep, { dataset: 'manual_adjustments' });
     expect(csvManual.content).toContain('Catatan');
     expect(csvManual.content).toContain('Penjualan di tempat / POS asli');
+
+    const salesExport = await getSalesExportData(
+      { villageId: GOLOKAN.id },
+      { isDemo: true, actorUserId: F207_MANAGER_ID }
+    );
+    expect(salesExport.transactions.length).toBeGreaterThanOrEqual(4);
+    expect(salesExport.transactions.every((t) => t.status === 'completed' && t.channel !== 'pos')).toBe(true);
+    expect(Object.keys(salesExport.product_categories).length).toBeGreaterThan(0);
+
+    const csvTx = buildOperationalReportCsv('sales', salesExport, {
+      dataset: 'transactions',
+      scopeLabel: 'KDKMP Desa Golokan',
+    });
+    expect(csvTx.content).toContain('No. Transaksi,Tanggal (WIB),Jam (WIB),Sumber');
+    expect(csvTx.content).toContain('Total Bayar (Rp)');
+
+    const csvItems = buildOperationalReportCsv('sales', salesExport, {
+      dataset: 'transaction_items',
+      scopeLabel: 'KDKMP Desa Golokan',
+    });
+    expect(csvItems.content).toContain('Nama Produk,Kategori,Qty,Satuan Jual');
+
+    const invAllExport = await getInventoryExportData(
+      { villageId: GOLOKAN.id, dataset: 'all_products' },
+      { isDemo: true, actorUserId: F207_MANAGER_ID }
+    );
+    expect(invAllExport.rows).toHaveLength(10);
+    expect(invAllExport.rows[0].cost_price).toBeUndefined();
+    const csvAllInv = buildOperationalReportCsv('inventory', invAllExport, {
+      dataset: 'all_products',
+      scopeLabel: 'KDKMP Desa Golokan',
+    });
+    expect(csvAllInv.content).toContain('Stok Saat Ini,Batas Minimum,Status Stok,Harga Jual (Rp)');
+
+    const invMovesExport = await getInventoryExportData(
+      { villageId: GOLOKAN.id, dataset: 'stock_movements' },
+      { isDemo: true, actorUserId: F207_MANAGER_ID }
+    );
+    expect(invMovesExport.rows.some((r) => r.movement_type === 'manual_adjust')).toBe(true);
+    expect(invMovesExport.rows[0].unit_cost).toBeUndefined();
   });
 
   it('renders 2-tab AdminReportsPage, manual stock notes, Super Admin breakdown, AdminSummaryPage & AdminPurchaseOrdersPage pagination', async () => {
@@ -5455,6 +5497,7 @@ describe('F2-07: Laporan Penjualan Aplikasi & Persediaan', () => {
     );
 
     expect(managerRouteHtml).toContain('Unduh CSV');
+    expect(managerRouteHtml).toContain('CSV Harian');
     expect(managerRouteHtml).toContain('Cetak Laporan');
     expect(managerRouteHtml).toContain('Penjualan');
     expect(managerRouteHtml).toContain('Persediaan');
@@ -5466,6 +5509,22 @@ describe('F2-07: Laporan Penjualan Aplikasi & Persediaan', () => {
     expect(managerRouteHtml).toContain('tabular-nums');
     expect(managerRouteHtml).not.toMatch(/gradient|bg-linear|bg-radial|bg-conic/i);
     expect(managerRouteHtml).not.toMatch(/\b(Toko|BUMDes)\b/);
+
+    const salesMenuOpenHtml = renderToStaticMarkup(
+      <MemoryRouter initialEntries={['/admin/laporan']}>
+        <AuthProvider initialState={makeGolokanAuth()}>
+          <AdminReportsPage
+            initialReport={salesRep}
+            initialSection="sales"
+            initialCsvMenuOpen
+          />
+        </AuthProvider>
+      </MemoryRouter>
+    );
+    expect(salesMenuOpenHtml).toContain('Per Transaksi');
+    expect(salesMenuOpenHtml).toContain('Detail Item Transaksi');
+    expect(salesMenuOpenHtml).toContain('Rekap per Produk');
+    expect(salesMenuOpenHtml).toContain('Rekap Harian');
 
     const superRouteHtml = renderToStaticMarkup(
       <MemoryRouter initialEntries={['/admin/laporan']}>
@@ -5491,10 +5550,18 @@ describe('F2-07: Laporan Penjualan Aplikasi & Persediaan', () => {
     const invTabHtml = renderToStaticMarkup(
       <MemoryRouter initialEntries={['/admin/laporan?tab=inventory']}>
         <AuthProvider initialState={makeGolokanAuth()}>
-          <AdminReportsPage initialReport={invRep} initialSection="inventory" />
+          <AdminReportsPage
+            initialReport={invRep}
+            initialSection="inventory"
+            initialCsvMenuOpen
+          />
         </AuthProvider>
       </MemoryRouter>
     );
+    expect(invTabHtml).toContain('Semua Stok Produk');
+    expect(invTabHtml).toContain('Detail Mutasi Stok');
+    expect(invTabHtml).toContain('CSV Semua Stok');
+    expect(invTabHtml).toContain('CSV Detail Mutasi');
     expect(invTabHtml).toContain('Daftar Stok Menipis');
     expect(invTabHtml).toContain('Ringkasan Mutasi Stok');
     expect(invTabHtml).toContain('Catatan Edit Stok Manual (POS Asli / Koreksi)');

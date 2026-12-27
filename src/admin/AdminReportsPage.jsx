@@ -1,6 +1,7 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   BarChart3,
+  ChevronDown,
   Download,
   Printer,
   Lock,
@@ -17,7 +18,11 @@ import {
   Select,
   Skeleton,
 } from '../components/ui';
-import { getOperationalReport } from '../lib/api';
+import {
+  getInventoryExportData,
+  getOperationalReport,
+  getSalesExportData,
+} from '../lib/api';
 import { useQuery } from '../lib/hooks/useQuery';
 import { getJakartaTodayDateString, shiftIsoDate } from '../lib/inventory';
 import { downloadOperationalReportCsv } from '../lib/reportCsv';
@@ -26,6 +31,21 @@ import { useAuth } from './AuthContext';
 const REPORT_TABS = [
   { id: 'sales', label: 'Penjualan' },
   { id: 'inventory', label: 'Persediaan' },
+];
+
+const SALES_CSV_OPTIONS = [
+  { id: 'transactions', label: 'Per Transaksi' },
+  { id: 'transaction_items', label: 'Detail Item Transaksi' },
+  { id: 'product_sales', label: 'Rekap per Produk' },
+  { id: 'daily', label: 'Rekap Harian' },
+];
+
+const INVENTORY_CSV_OPTIONS = [
+  { id: 'all_products', label: 'Semua Stok Produk' },
+  { id: 'low_stock', label: 'Stok Menipis' },
+  { id: 'stock_movements', label: 'Detail Mutasi Stok' },
+  { id: 'movements', label: 'Ringkasan Mutasi Stok' },
+  { id: 'manual_adjustments', label: 'Edit Manual Stok' },
 ];
 
 const VALID_TABS = new Set(REPORT_TABS.map((t) => t.id));
@@ -95,18 +115,92 @@ function SectionCard({ title, action = null, children }) {
   );
 }
 
-function MiniCsvButton({ label = 'CSV', onClick }) {
+function MiniCsvButton({ label = 'CSV', disabled = false, onClick }) {
   return (
     <Button
       type="button"
       variant="secondary"
       size="sm"
+      disabled={disabled}
       className="no-print min-h-11"
       onClick={onClick}
     >
       <Download className="h-3.5 w-3.5" aria-hidden="true" />
       <span>{label}</span>
     </Button>
+  );
+}
+
+function CsvExportMenu({
+  options = [],
+  disabled = false,
+  isExporting = false,
+  isOpen = false,
+  onToggle,
+  onClose,
+  onSelect,
+}) {
+  const containerRef = useRef(null);
+
+  useEffect(() => {
+    if (!isOpen) return undefined;
+    const handlePointerDown = (e) => {
+      if (containerRef.current && !containerRef.current.contains(e.target)) {
+        onClose();
+      }
+    };
+    const handleKeyDown = (e) => {
+      if (e.key === 'Escape') {
+        onClose();
+      }
+    };
+    document.addEventListener('mousedown', handlePointerDown);
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', handlePointerDown);
+      document.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [isOpen, onClose]);
+
+  return (
+    <div ref={containerRef} className="relative">
+      <Button
+        type="button"
+        variant="secondary"
+        disabled={disabled}
+        aria-haspopup="menu"
+        aria-expanded={isOpen}
+        onClick={onToggle}
+      >
+        <Download className="h-4 w-4" aria-hidden="true" />
+        <span>{isExporting ? 'Menyiapkan CSV...' : 'Unduh CSV'}</span>
+        <ChevronDown className="h-4 w-4" aria-hidden="true" />
+      </Button>
+
+      {isOpen && (
+        <div
+          role="menu"
+          aria-label="Pilihan unduh CSV"
+          className="absolute left-0 z-30 mt-1.5 w-60 max-w-[calc(100vw-2rem)] rounded-xl border border-border bg-surface p-1.5 shadow-lg sm:left-auto sm:right-0"
+        >
+          {options.map((opt) => (
+            <button
+              key={opt.id}
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                onClose();
+                onSelect(opt.id);
+              }}
+              className="flex min-h-11 w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-xs font-semibold text-text transition-colors hover:bg-surface-3 cursor-pointer"
+            >
+              <Download className="h-3.5 w-3.5 shrink-0 text-text-2" aria-hidden="true" />
+              <span>{opt.label}</span>
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
   );
 }
 
@@ -177,6 +271,7 @@ function SuperAdminAreaSection({
   section,
   byVillage = [],
   bySubdistrict = [],
+  isExportingCsv = false,
   onDownloadVillageCsv,
 }) {
   const villagesList = Array.isArray(byVillage) ? byVillage : [];
@@ -188,7 +283,11 @@ function SuperAdminAreaSection({
         title="Rekap per KDKMP"
         action={
           villagesList.length > 0 ? (
-            <MiniCsvButton label="CSV KDKMP" onClick={onDownloadVillageCsv} />
+            <MiniCsvButton
+              label="CSV KDKMP"
+              disabled={isExportingCsv}
+              onClick={onDownloadVillageCsv}
+            />
           ) : null
         }
       >
@@ -310,7 +409,7 @@ function SuperAdminAreaSection({
   );
 }
 
-function SalesReportView({ report }) {
+function SalesReportView({ report, isExportingCsv = false, onDownloadDailyCsv }) {
   const s = report?.summary || {};
   const byPayment = report?.by_payment_method || [];
   const byDelivery = report?.by_delivery_method || [];
@@ -401,7 +500,18 @@ function SalesReportView({ report }) {
 
       <DailySalesChart daily={daily} />
 
-      <SectionCard title="Rincian Harian Penjualan">
+      <SectionCard
+        title="Rincian Harian Penjualan"
+        action={
+          daily.length > 0 ? (
+            <MiniCsvButton
+              label="CSV Harian"
+              disabled={isExportingCsv}
+              onClick={onDownloadDailyCsv}
+            />
+          ) : null
+        }
+      >
         {daily.length === 0 ? (
           <p className="text-xs text-text-3">Belum ada data pada rentang tanggal ini.</p>
         ) : (
@@ -437,7 +547,15 @@ function SalesReportView({ report }) {
   );
 }
 
-function InventoryReportView({ report, onDownloadMovementsCsv, onDownloadManualCsv }) {
+function InventoryReportView({
+  report,
+  isExportingCsv = false,
+  onDownloadAllProductsCsv,
+  onDownloadLowStockCsv,
+  onDownloadMovementsCsv,
+  onDownloadDetailMovementsCsv,
+  onDownloadManualCsv,
+}) {
   const s = report?.summary || {};
   const lowStock = report?.low_stock_products || [];
   const movements = report?.movements_summary || [];
@@ -476,14 +594,28 @@ function InventoryReportView({ report, onDownloadMovementsCsv, onDownloadManualC
       <SectionCard
         title="Daftar Stok Menipis"
         action={
-          lowStock.length > 0 ? (
-            <Badge variant="warn">
-              <AlertTriangle className="h-3 w-3" aria-hidden="true" />
-              <Num value={lowStock.length} /> SKU
-            </Badge>
-          ) : (
-            <Badge variant="ok">Aman</Badge>
-          )
+          <div className="flex flex-wrap items-center gap-2">
+            {lowStock.length > 0 ? (
+              <Badge variant="warn">
+                <AlertTriangle className="h-3 w-3" aria-hidden="true" />
+                <Num value={lowStock.length} /> SKU
+              </Badge>
+            ) : (
+              <Badge variant="ok">Aman</Badge>
+            )}
+            {lowStock.length > 0 && (
+              <MiniCsvButton
+                label="CSV Stok Menipis"
+                disabled={isExportingCsv}
+                onClick={onDownloadLowStockCsv}
+              />
+            )}
+            <MiniCsvButton
+              label="CSV Semua Stok"
+              disabled={isExportingCsv}
+              onClick={onDownloadAllProductsCsv}
+            />
+          </div>
         }
       >
         {lowStock.length === 0 ? (
@@ -528,7 +660,20 @@ function InventoryReportView({ report, onDownloadMovementsCsv, onDownloadManualC
 
       <SectionCard
         title="Ringkasan Mutasi Stok"
-        action={<MiniCsvButton label="CSV Mutasi" onClick={onDownloadMovementsCsv} />}
+        action={
+          <div className="flex flex-wrap items-center gap-2">
+            <MiniCsvButton
+              label="CSV Mutasi"
+              disabled={isExportingCsv}
+              onClick={onDownloadMovementsCsv}
+            />
+            <MiniCsvButton
+              label="CSV Detail Mutasi"
+              disabled={isExportingCsv}
+              onClick={onDownloadDetailMovementsCsv}
+            />
+          </div>
+        }
       >
         <div className="overflow-x-auto">
           <table className="w-full text-left text-xs">
@@ -568,7 +713,11 @@ function InventoryReportView({ report, onDownloadMovementsCsv, onDownloadManualC
         title="Catatan Edit Stok Manual (POS Asli / Koreksi)"
         action={
           manualAdjustments.length > 0 ? (
-            <MiniCsvButton label="CSV Edit Manual" onClick={onDownloadManualCsv} />
+            <MiniCsvButton
+              label="CSV Edit Manual"
+              disabled={isExportingCsv}
+              onClick={onDownloadManualCsv}
+            />
           ) : null
         }
       >
@@ -637,6 +786,7 @@ export function AdminReportsPage({
   initialFrom = '',
   initialTo = '',
   initialVillageId = null,
+  initialCsvMenuOpen = false,
 }) {
   const auth = useOptionalAuth();
   const routerSearch = useRouterSearch();
@@ -645,6 +795,7 @@ export function AdminReportsPage({
   const activeVillage = auth?.activeVillage || null;
   const villages = useMemo(() => auth?.villages || [], [auth?.villages]);
   const isDemo = auth?.session?.is_demo ? true : undefined;
+  const actorUserId = auth?.user?.id || auth?.session?.user?.id;
 
   const todayStr = useMemo(() => getJakartaTodayDateString(), []);
   const defaultRange = useMemo(() => computePresetRange('7d', todayStr), [todayStr]);
@@ -670,12 +821,16 @@ export function AdminReportsPage({
     if (isSuperAdmin) return initialReport?.village_id || 'all';
     return activeVillageId;
   });
+  const [isCsvMenuOpen, setIsCsvMenuOpen] = useState(initialCsvMenuOpen);
+  const [isExportingCsv, setIsExportingCsv] = useState(false);
+  const [exportNotice, setExportNotice] = useState(null);
+  const exportCacheRef = useRef(new Map());
 
   const effectiveVillageId = isSuperAdmin
     ? selectedVillageId === 'all' || !selectedVillageId
       ? null
       : selectedVillageId
-    : activeVillageId || null;
+    : activeVillageId || initialReport?.village_id || null;
 
   const matchesInitialReport =
     Boolean(initialReport) &&
@@ -726,6 +881,7 @@ export function AdminReportsPage({
 
   const handleSelectPreset = (presetId) => {
     setPreset(presetId);
+    setExportNotice(null);
     if (presetId !== 'custom') {
       const next = computePresetRange(presetId, todayStr);
       setFromDate(next.from);
@@ -733,12 +889,90 @@ export function AdminReportsPage({
     }
   };
 
-  const handleDownloadCsv = (dataset = 'primary') => {
-    if (!report) return;
-    downloadOperationalReportCsv(activeTab, report, {
-      dataset,
-      scopeLabel,
-    });
+  const handleDownloadCsv = async (dataset = 'primary') => {
+    if (!report || isExportingCsv) return;
+    setExportNotice(null);
+
+    const directDatasets =
+      dataset === 'by_village' ||
+      (activeTab === 'sales' && (dataset === 'primary' || dataset === 'daily')) ||
+      (activeTab === 'inventory' && dataset === 'movements');
+
+    if (directDatasets) {
+      const res = downloadOperationalReportCsv(activeTab, report, {
+        dataset,
+        scopeLabel,
+      });
+      setExportNotice({
+        type: 'ok',
+        filename: res.filename,
+        rowCount: res.rowCount,
+      });
+      return;
+    }
+
+    setIsExportingCsv(true);
+    try {
+      let exportPayload;
+
+      if (activeTab === 'sales') {
+        const cacheKey = `sales::${effectiveVillageId || 'all'}::${fromDate}::${toDate}`;
+        exportPayload = exportCacheRef.current.get(cacheKey);
+        if (!exportPayload) {
+          exportPayload = await getSalesExportData(
+            {
+              villageId: effectiveVillageId,
+              from: fromDate,
+              to: toDate,
+              channel: 'all',
+              isSuperAdmin,
+            },
+            { isDemo, actorUserId }
+          );
+          exportCacheRef.current.set(cacheKey, exportPayload);
+        }
+      } else {
+        const invDataset = dataset === 'primary' ? 'low_stock' : dataset;
+        const isStaticSnapshot = invDataset === 'all_products' || invDataset === 'low_stock';
+        const cacheKey = isStaticSnapshot
+          ? `inv::${invDataset}::${effectiveVillageId || 'all'}`
+          : `inv::${invDataset}::${effectiveVillageId || 'all'}::${fromDate}::${toDate}`;
+        let cached = exportCacheRef.current.get(cacheKey);
+        if (!cached) {
+          cached = await getInventoryExportData(
+            {
+              villageId: effectiveVillageId,
+              from: fromDate,
+              to: toDate,
+              dataset: invDataset,
+              isSuperAdmin,
+            },
+            { isDemo, actorUserId }
+          );
+          exportCacheRef.current.set(cacheKey, cached);
+        }
+        exportPayload = isStaticSnapshot
+          ? { ...cached, from_date: fromDate, to_date: toDate }
+          : cached;
+      }
+
+      const res = downloadOperationalReportCsv(activeTab, exportPayload, {
+        dataset,
+        scopeLabel,
+      });
+      setExportNotice({
+        type: 'ok',
+        filename: res.filename,
+        rowCount: res.rowCount,
+      });
+    } catch (err) {
+      setExportNotice({
+        type: 'error',
+        message: err?.message || 'Gagal mengunduh CSV.',
+      });
+    } finally {
+      setIsExportingCsv(false);
+    }
   };
 
   const handlePrint = () => {
@@ -746,6 +980,8 @@ export function AdminReportsPage({
       window.print();
     }
   };
+
+  const csvOptions = activeTab === 'sales' ? SALES_CSV_OPTIONS : INVENTORY_CSV_OPTIONS;
 
   const villageSelectOptions = useMemo(
     () => [
@@ -774,15 +1010,15 @@ export function AdminReportsPage({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <Button
-            type="button"
-            variant="secondary"
-            disabled={!report || isLoading}
-            onClick={() => handleDownloadCsv('primary')}
-          >
-            <Download className="h-4 w-4" aria-hidden="true" />
-            <span>Unduh CSV</span>
-          </Button>
+          <CsvExportMenu
+            options={csvOptions}
+            disabled={!report || isLoading || isExportingCsv}
+            isExporting={isExportingCsv}
+            isOpen={isCsvMenuOpen}
+            onToggle={() => setIsCsvMenuOpen((prev) => !prev)}
+            onClose={() => setIsCsvMenuOpen(false)}
+            onSelect={(datasetId) => handleDownloadCsv(datasetId)}
+          />
           <Button
             type="button"
             variant="primary"
@@ -794,6 +1030,25 @@ export function AdminReportsPage({
           </Button>
         </div>
       </div>
+
+      {exportNotice && (
+        <div
+          role={exportNotice.type === 'error' ? 'alert' : 'status'}
+          className={`no-print rounded-lg border px-3 py-2 text-xs font-medium ${
+            exportNotice.type === 'error'
+              ? 'border-primary-700/30 bg-primary-50 text-primary-700'
+              : 'border-ok-700/30 bg-ok-50 text-ok-700'
+          }`}
+        >
+          {exportNotice.type === 'error' ? (
+            exportNotice.message
+          ) : (
+            <span>
+              Berhasil mengunduh {exportNotice.filename} (<Num value={exportNotice.rowCount} /> baris)
+            </span>
+          )}
+        </div>
+      )}
 
       {/* Tab Bagian Laporan */}
       <div
@@ -809,7 +1064,11 @@ export function AdminReportsPage({
               type="button"
               role="tab"
               aria-selected={isActive}
-              onClick={() => setTabState({ search: routerSearch, tabId: tab.id })}
+              onClick={() => {
+                setTabState({ search: routerSearch, tabId: tab.id });
+                setIsCsvMenuOpen(false);
+                setExportNotice(null);
+              }}
               className={`min-h-11 shrink-0 rounded-lg px-3.5 text-xs font-semibold transition-colors cursor-pointer ${
                 isActive
                   ? 'bg-primary-700 text-white'
@@ -858,7 +1117,10 @@ export function AdminReportsPage({
                 <input
                   type="date"
                   value={fromDate}
-                  onChange={(e) => setFromDate(e.target.value)}
+                  onChange={(e) => {
+                    setFromDate(e.target.value);
+                    setExportNotice(null);
+                  }}
                   className="min-h-11 rounded-lg border border-border bg-surface px-3 text-sm text-text tabular-nums"
                 />
               </label>
@@ -867,7 +1129,10 @@ export function AdminReportsPage({
                 <input
                   type="date"
                   value={toDate}
-                  onChange={(e) => setToDate(e.target.value)}
+                  onChange={(e) => {
+                    setToDate(e.target.value);
+                    setExportNotice(null);
+                  }}
                   className="min-h-11 rounded-lg border border-border bg-surface px-3 text-sm text-text tabular-nums"
                 />
               </label>
@@ -880,7 +1145,10 @@ export function AdminReportsPage({
             <Select
               label="Filter KDKMP"
               value={selectedVillageId}
-              onChange={(e) => setSelectedVillageId(e.target.value)}
+              onChange={(e) => {
+                setSelectedVillageId(e.target.value);
+                setExportNotice(null);
+              }}
               options={villageSelectOptions}
             />
           </div>
@@ -895,7 +1163,10 @@ export function AdminReportsPage({
         <EmptyState
           message={error?.message || 'Gagal memuat laporan.'}
           actionLabel="Muat Ulang"
-          onAction={() => refetch()}
+          onAction={() => {
+            exportCacheRef.current.clear();
+            refetch();
+          }}
         />
       )}
 
@@ -922,11 +1193,21 @@ export function AdminReportsPage({
             </div>
           ) : report ? (
             <>
-              {activeTab === 'sales' && <SalesReportView report={report} />}
+              {activeTab === 'sales' && (
+                <SalesReportView
+                  report={report}
+                  isExportingCsv={isExportingCsv}
+                  onDownloadDailyCsv={() => handleDownloadCsv('daily')}
+                />
+              )}
               {activeTab === 'inventory' && (
                 <InventoryReportView
                   report={report}
+                  isExportingCsv={isExportingCsv}
+                  onDownloadAllProductsCsv={() => handleDownloadCsv('all_products')}
+                  onDownloadLowStockCsv={() => handleDownloadCsv('low_stock')}
                   onDownloadMovementsCsv={() => handleDownloadCsv('movements')}
+                  onDownloadDetailMovementsCsv={() => handleDownloadCsv('stock_movements')}
                   onDownloadManualCsv={() => handleDownloadCsv('manual_adjustments')}
                 />
               )}
@@ -936,6 +1217,7 @@ export function AdminReportsPage({
                   section={activeTab}
                   byVillage={report.by_village}
                   bySubdistrict={report.by_subdistrict}
+                  isExportingCsv={isExportingCsv}
                   onDownloadVillageCsv={() => handleDownloadCsv('by_village')}
                 />
               )}

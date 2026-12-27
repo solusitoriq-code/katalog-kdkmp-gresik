@@ -5904,3 +5904,244 @@ export function getDemoOperationalReport({
     by_subdistrict,
   };
 }
+
+const VALID_SALES_EXPORT_CHANNELS = new Set(['all', 'catalog_wa', 'kopdes']);
+const VALID_INVENTORY_EXPORT_DATASETS = new Set([
+  'all_products',
+  'low_stock',
+  'stock_movements',
+  'manual_adjustments',
+]);
+
+function assertDemoReportScope(villageId, isSuperAdmin) {
+  const cleanVillageId = villageId ? String(villageId).trim() : null;
+  if (!cleanVillageId && !isSuperAdmin) {
+    const err = new Error('Akses ditolak. Ekspor seluruh koperasi hanya untuk super admin.');
+    err.code = '42501';
+    throw err;
+  }
+  return cleanVillageId;
+}
+
+/**
+ * Ambil data transaksi selesai non-POS untuk ekspor CSV Laporan Penjualan (mode demo).
+ */
+export function getDemoSalesExportData({
+  villageId = null,
+  from = null,
+  to = null,
+  channel = 'all',
+  isSuperAdmin = false,
+  now = new Date(),
+} = {}) {
+  const cleanVillageId = assertDemoReportScope(villageId, isSuperAdmin);
+  const cleanChannel = String(channel || 'all').trim().toLowerCase() || 'all';
+  if (!VALID_SALES_EXPORT_CHANNELS.has(cleanChannel)) {
+    const err = new Error(`Filter sumber transaksi tidak valid: ${channel}`);
+    err.code = '22023';
+    throw err;
+  }
+
+  const { fromDate, toDate } = resolveReportDateRange({ from, to, now });
+  const scopedVillages = getDemoVillageScopeList();
+  const villageById = new Map(scopedVillages.map((v) => [v.id, v]));
+  const allProducts = cleanVillageId
+    ? getDemoAdminProductsByVillageId(cleanVillageId)
+    : getAllDemoAdminProducts();
+  const productMap = new Map(allProducts.map((p) => [p.id, p]));
+
+  const matchingOrders = getDemoOrders({
+    villageId: cleanVillageId,
+    status: 'completed',
+    isSuperAdmin,
+  })
+    .filter((o) => {
+      const ch = String(o.channel || 'catalog_wa').trim().toLowerCase() || 'catalog_wa';
+      if (ch === 'pos') return false;
+      if (cleanChannel !== 'all' && ch !== cleanChannel) return false;
+      const d = getJakartaDateParts(o.created_at).dateString;
+      return d >= fromDate && d <= toDate;
+    })
+    .sort((a, b) => {
+      const tDiff = new Date(a.created_at).getTime() - new Date(b.created_at).getTime();
+      if (tDiff !== 0) return tDiff;
+      return String(a.order_number || '').localeCompare(String(b.order_number || ''), 'id');
+    });
+
+  const productCategories = {};
+  const transactions = matchingOrders.map((o) => {
+    const vInfo = villageById.get(o.village_id) || null;
+    const deliveryFee = Math.max(0, Number(o.delivery_fee || 0));
+    const discountAmount = Math.max(0, Number(o.discount_amount || 0));
+    const total = Math.max(0, Number(o.total || 0));
+    const subtotal =
+      Number(o.subtotal || 0) > 0
+        ? Number(o.subtotal)
+        : Math.max(0, total - deliveryFee + discountAmount);
+    const items = Array.isArray(o.items) ? o.items : [];
+
+    for (const it of items) {
+      const pid = String(it?.product_id || it?.id || '').trim();
+      if (!pid || Object.prototype.hasOwnProperty.call(productCategories, pid)) continue;
+      const prod = productMap.get(pid);
+      if (prod?.category_name) {
+        productCategories[pid] = prod.category_name;
+      }
+    }
+
+    return {
+      id: o.id,
+      order_number: o.order_number,
+      village_id: o.village_id,
+      kdkmp_name: vInfo?.display_name || formatDemoKdkmpName(vInfo),
+      subdistrict_name: vInfo?.subdistrict_name || '-',
+      channel: String(o.channel || 'catalog_wa').trim() || 'catalog_wa',
+      status: o.status,
+      customer_name: String(o.customer_name || '').trim() || 'Pelanggan Umum',
+      customer_phone: o.customer_phone || '',
+      customer_address: o.customer_address || '',
+      customer_nik: o.customer_nik || null,
+      customer_kk: o.customer_kk || null,
+      delivery_method: String(o.delivery_method || '').trim() || 'Diantar',
+      payment_method: String(o.payment_method || '').trim() || 'COD',
+      items,
+      items_count: Number(o.items_count || 0),
+      subtotal,
+      discount_amount: discountAmount,
+      delivery_fee: deliveryFee,
+      total,
+      note: o.note || '',
+      created_at: o.created_at,
+    };
+  });
+
+  return {
+    from_date: fromDate,
+    to_date: toDate,
+    village_id: cleanVillageId,
+    channel: cleanChannel,
+    transactions,
+    product_categories: productCategories,
+  };
+}
+
+/**
+ * Ambil data persediaan utuh (tanpa batas 100/200 & tanpa cost_price) untuk ekspor CSV (mode demo).
+ */
+export function getDemoInventoryExportData({
+  villageId = null,
+  from = null,
+  to = null,
+  dataset = 'all_products',
+  isSuperAdmin = false,
+  now = new Date(),
+} = {}) {
+  const cleanVillageId = assertDemoReportScope(villageId, isSuperAdmin);
+  const cleanDataset = String(dataset || 'all_products').trim().toLowerCase() || 'all_products';
+  if (!VALID_INVENTORY_EXPORT_DATASETS.has(cleanDataset)) {
+    const err = new Error(`Jenis ekspor persediaan tidak valid: ${dataset}`);
+    err.code = '22023';
+    throw err;
+  }
+
+  const { fromDate, toDate } = resolveReportDateRange({ from, to, now });
+  const scopedVillages = getDemoVillageScopeList();
+  const villageById = new Map(scopedVillages.map((v) => [v.id, v]));
+  const products = cleanVillageId
+    ? getDemoAdminProductsByVillageId(cleanVillageId)
+    : getAllDemoAdminProducts();
+
+  if (cleanDataset === 'all_products' || cleanDataset === 'low_stock') {
+    const rows = products
+      .filter((p) => {
+        if (cleanDataset !== 'low_stock') return true;
+        return Boolean(p.track_stock) && Number(p.stock_qty || 0) <= Number(p.min_stock ?? 5);
+      })
+      .map((p) => {
+        const vInfo = villageById.get(p.village_id) || null;
+        return {
+          product_id: p.id,
+          name: p.name,
+          category_name: p.category_name || '',
+          barcode: p.barcode || '',
+          unit: p.unit || 'pcs',
+          pack_unit: p.pack_unit || null,
+          pack_qty: p.pack_qty ?? null,
+          retail_only: p.retail_only !== false,
+          track_stock: Boolean(p.track_stock),
+          stock_qty: Math.max(0, Number(p.stock_qty || 0)),
+          min_stock: Math.max(0, Number(p.min_stock ?? 0)),
+          stock_status: p.stock_status || 'ready',
+          price: Math.max(0, Number(p.price || 0)),
+          purchase_limit_enabled: Boolean(p.purchase_limit_enabled),
+          village_id: p.village_id,
+          kdkmp_name: p.kdkmp_name || vInfo?.display_name || formatDemoKdkmpName(vInfo),
+          subdistrict_name: vInfo?.subdistrict_name || '-',
+          updated_at: p.updated_at || null,
+        };
+      })
+      .sort((a, b) => {
+        if (cleanDataset === 'low_stock') {
+          return (
+            a.stock_qty - a.min_stock - (b.stock_qty - b.min_stock) ||
+            a.stock_qty - b.stock_qty ||
+            a.name.localeCompare(b.name, 'id')
+          );
+        }
+        return (
+          a.kdkmp_name.localeCompare(b.kdkmp_name, 'id') ||
+          a.category_name.localeCompare(b.category_name, 'id') ||
+          a.name.localeCompare(b.name, 'id')
+        );
+      });
+
+    return {
+      dataset: cleanDataset,
+      from_date: fromDate,
+      to_date: toDate,
+      village_id: cleanVillageId,
+      rows,
+    };
+  }
+
+  const productMap = new Map(products.map((p) => [p.id, p]));
+  const rows = demoStockMovements
+    .filter((m) => {
+      if (cleanVillageId && m.village_id !== cleanVillageId) return false;
+      if (cleanDataset === 'manual_adjustments' && m.movement_type !== 'manual_adjust') {
+        return false;
+      }
+      const d = getJakartaDateParts(m.created_at).dateString;
+      return d >= fromDate && d <= toDate;
+    })
+    .sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime())
+    .map((m) => {
+      const prod = productMap.get(m.product_id);
+      const vInfo = villageById.get(m.village_id) || null;
+      return {
+        id: m.id,
+        created_at: m.created_at,
+        village_id: m.village_id,
+        kdkmp_name: vInfo?.display_name || formatDemoKdkmpName(vInfo),
+        subdistrict_name: vInfo?.subdistrict_name || '-',
+        product_id: m.product_id,
+        product_name: prod?.name || 'Produk',
+        barcode: prod?.barcode || '',
+        unit: prod?.unit || 'pcs',
+        movement_type: m.movement_type,
+        qty_before: Number(m.qty_before || 0),
+        qty_delta: Number(m.qty_delta || 0),
+        qty_after: Number(m.qty_after || 0),
+        ref_table: m.ref_table || null,
+        note: m.note || '',
+      };
+    });
+
+  return {
+    dataset: cleanDataset,
+    from_date: fromDate,
+    to_date: toDate,
+    village_id: cleanVillageId,
+    rows,
+  };
+}

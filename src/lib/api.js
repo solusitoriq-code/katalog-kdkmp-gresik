@@ -5531,12 +5531,24 @@ const VALID_REPORT_SECTIONS = new Set([
   'inventory',
 ]);
 
-export async function getOperationalReport(
+const VALID_SALES_EXPORT_CHANNELS = new Set([
+  'all',
+  'catalog_wa',
+  'kopdes',
+]);
+
+const VALID_INVENTORY_EXPORT_DATASETS = new Set([
+  'all_products',
+  'low_stock',
+  'stock_movements',
+  'manual_adjustments',
+]);
+
+async function resolveReportRequestContext(
   {
     villageId = null,
     from = null,
     to = null,
-    section = 'sales',
     isSuperAdmin = false,
   } = {},
   options = {}
@@ -5544,11 +5556,6 @@ export async function getOperationalReport(
   const isDemo = resolveOptionsDemo(options);
   const rawVillage = villageId ? String(villageId).trim() : '';
   const targetVillage = rawVillage && rawVillage !== 'all' ? rawVillage : null;
-
-  const cleanSection = String(section || 'sales').trim().toLowerCase();
-  if (!VALID_REPORT_SECTIONS.has(cleanSection)) {
-    throw new Error(`Jenis laporan tidak valid: ${section}`);
-  }
 
   const todayStr = getJakartaTodayDateString(options.now || new Date());
   const resolvedTo = to ? String(to).trim() : todayStr;
@@ -5573,7 +5580,44 @@ export async function getOperationalReport(
     } else if (!effectiveSuperAdmin) {
       throw createRlsError('Akses ditolak. Rekap seluruh koperasi hanya untuk super admin.');
     }
+  }
 
+  return {
+    isDemo,
+    targetVillage,
+    resolvedFrom,
+    resolvedTo,
+    effectiveSuperAdmin,
+  };
+}
+
+export async function getOperationalReport(
+  {
+    villageId = null,
+    from = null,
+    to = null,
+    section = 'sales',
+    isSuperAdmin = false,
+  } = {},
+  options = {}
+) {
+  const cleanSection = String(section || 'sales').trim().toLowerCase();
+  if (!VALID_REPORT_SECTIONS.has(cleanSection)) {
+    throw new Error(`Jenis laporan tidak valid: ${section}`);
+  }
+
+  const {
+    isDemo,
+    targetVillage,
+    resolvedFrom,
+    resolvedTo,
+    effectiveSuperAdmin,
+  } = await resolveReportRequestContext(
+    { villageId, from, to, isSuperAdmin },
+    options
+  );
+
+  if (isDemo) {
     const { getDemoOperationalReport } = await loadDemoData();
     return getDemoOperationalReport({
       villageId: targetVillage,
@@ -5594,6 +5638,116 @@ export async function getOperationalReport(
 
   if (error) {
     throw new Error(error.message || 'Gagal memuat laporan operasional.');
+  }
+
+  return data;
+}
+
+/**
+ * Ambil daftar transaksi selesai (non-POS) dan peta kategori produk untuk ekspor CSV penjualan.
+ */
+export async function getSalesExportData(
+  {
+    villageId = null,
+    from = null,
+    to = null,
+    channel = 'all',
+    isSuperAdmin = false,
+  } = {},
+  options = {}
+) {
+  const cleanChannel = String(channel || 'all').trim().toLowerCase() || 'all';
+  if (!VALID_SALES_EXPORT_CHANNELS.has(cleanChannel)) {
+    throw new Error(`Filter sumber transaksi tidak valid: ${channel}`);
+  }
+
+  const {
+    isDemo,
+    targetVillage,
+    resolvedFrom,
+    resolvedTo,
+    effectiveSuperAdmin,
+  } = await resolveReportRequestContext(
+    { villageId, from, to, isSuperAdmin },
+    options
+  );
+
+  if (isDemo) {
+    const { getDemoSalesExportData } = await loadDemoData();
+    return getDemoSalesExportData({
+      villageId: targetVillage,
+      from: resolvedFrom,
+      to: resolvedTo,
+      channel: cleanChannel,
+      isSuperAdmin: effectiveSuperAdmin,
+      now: options.now || new Date(),
+    });
+  }
+
+  const { data, error } = await supabase.rpc('get_sales_export_data', {
+    p_village: targetVillage,
+    p_from: resolvedFrom,
+    p_to: resolvedTo,
+    p_channel: cleanChannel,
+  });
+
+  if (error) {
+    throw new Error(error.message || 'Gagal memuat data ekspor penjualan.');
+  }
+
+  return data;
+}
+
+/**
+ * Ambil dataset persediaan utuh (tanpa batas preview 100/200) untuk ekspor CSV.
+ */
+export async function getInventoryExportData(
+  {
+    villageId = null,
+    from = null,
+    to = null,
+    dataset = 'all_products',
+    isSuperAdmin = false,
+  } = {},
+  options = {}
+) {
+  const cleanDataset = String(dataset || 'all_products').trim().toLowerCase() || 'all_products';
+  if (!VALID_INVENTORY_EXPORT_DATASETS.has(cleanDataset)) {
+    throw new Error(`Jenis ekspor persediaan tidak valid: ${dataset}`);
+  }
+
+  const {
+    isDemo,
+    targetVillage,
+    resolvedFrom,
+    resolvedTo,
+    effectiveSuperAdmin,
+  } = await resolveReportRequestContext(
+    { villageId, from, to, isSuperAdmin },
+    options
+  );
+
+  if (isDemo) {
+    const { getDemoInventoryExportData } = await loadDemoData();
+    return getDemoInventoryExportData({
+      villageId: targetVillage,
+      from: resolvedFrom,
+      to: resolvedTo,
+      dataset: cleanDataset,
+      isSuperAdmin: effectiveSuperAdmin,
+      now: options.now || new Date(),
+    });
+  }
+
+  const { data, error } = await supabase.rpc('get_inventory_export_data', {
+    p_village: targetVillage,
+    p_from: resolvedFrom,
+    p_to: resolvedTo,
+    p_dataset: cleanDataset,
+  });
+
+  if (error) {
+    throw new Error(error.message || 'Gagal memuat data ekspor persediaan.');
   }
 
   return data;

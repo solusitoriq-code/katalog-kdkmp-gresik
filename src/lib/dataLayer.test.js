@@ -705,10 +705,87 @@ describe('F2-02 operational inventory, stock ledger, and village flags', () => {
           section: 'sales',
         })
       ).rejects.toThrow(/Tanggal awal tidak boleh melebihi tanggal akhir/i);
+
+      const salesExportRes = await mockedApi.getSalesExportData({
+        villageId: GOLOKAN_VILLAGE_ID,
+        from: '2026-11-01',
+        to: '2026-11-15',
+      });
+      expect(rpcCalls[2]).toEqual({
+        fnName: 'get_sales_export_data',
+        params: {
+          p_village: GOLOKAN_VILLAGE_ID,
+          p_from: '2026-11-01',
+          p_to: '2026-11-15',
+          p_channel: 'all',
+        },
+      });
+      expect(salesExportRes.from_date).toBe('2026-11-01');
+
+      const invExportRes = await mockedApi.getInventoryExportData({
+        villageId: 'all',
+        from: '2026-11-01',
+        to: '2026-11-15',
+        dataset: 'all_products',
+        isSuperAdmin: true,
+      });
+      expect(rpcCalls[3]).toEqual({
+        fnName: 'get_inventory_export_data',
+        params: {
+          p_village: null,
+          p_from: '2026-11-01',
+          p_to: '2026-11-15',
+          p_dataset: 'all_products',
+        },
+      });
+      expect(invExportRes.to_date).toBe('2026-11-15');
+
+      await expect(
+        mockedApi.getInventoryExportData({
+          villageId: GOLOKAN_VILLAGE_ID,
+          dataset: 'invalid_ds',
+        })
+      ).rejects.toThrow(/tidak valid/i);
     } finally {
       vi.doUnmock('./supabase');
       vi.resetModules();
     }
+  });
+
+  it('enforces demo RBAC and excludes cost fields on sales & inventory CSV exports', async () => {
+    const {
+      getSalesExportData,
+      getInventoryExportData,
+      SUPER_ADMIN_USER_ID,
+    } = await import('./api');
+
+    await expect(
+      getSalesExportData(
+        { villageId: null },
+        { isDemo: true, actorUserId: '00000000-0000-4000-8000-000000000099' }
+      )
+    ).rejects.toThrow(/Akses ditolak/i);
+
+    await expect(
+      getInventoryExportData(
+        { villageId: SUKOREJO_VILLAGE_ID, dataset: 'all_products' },
+        { isDemo: true, actorUserId: ADMIN_GOLOKAN_ID }
+      )
+    ).rejects.toThrow(/Akses ditolak/i);
+
+    const superSalesExport = await getSalesExportData(
+      { villageId: null, isSuperAdmin: true },
+      { isDemo: true, actorUserId: SUPER_ADMIN_USER_ID }
+    );
+    expect(superSalesExport.village_id).toBeNull();
+    expect(superSalesExport.transactions.length).toBeGreaterThan(0);
+
+    const superInvExport = await getInventoryExportData(
+      { villageId: null, dataset: 'all_products', isSuperAdmin: true },
+      { isDemo: true, actorUserId: SUPER_ADMIN_USER_ID }
+    );
+    expect(superInvExport.rows.length).toBeGreaterThanOrEqual(20);
+    expect(superInvExport.rows.every((r) => r.cost_price === undefined)).toBe(true);
   });
 });
 
