@@ -2,6 +2,7 @@ import { useState, useEffect, useMemo, useRef } from 'react';
 import { useNavigate, useParams, Link } from 'react-router';
 import {
   ArrowLeft,
+  ArrowRight,
   Plus,
   Minus,
   Trash2,
@@ -10,8 +11,6 @@ import {
   X,
   ScanBarcode,
   CheckCircle2,
-  ShoppingBag,
-  ChevronUp,
 } from 'lucide-react';
 import {
   Button,
@@ -189,11 +188,17 @@ export function AdminOrderFormPage({
     return [];
   });
 
-  // Product picker states
+  // Product picker & mobile stepper states
   const [searchQuery, setSearchQuery] = useState('');
   const [isSearchOpen, setIsSearchOpen] = useState(() => Boolean(initialSearchOpen));
+  const [isMobilePickerOpen, setIsMobilePickerOpen] = useState(false);
+  const [mobileStep, setMobileStep] = useState(() =>
+    isEditing && (effectiveInitialOrder?.stock_deducted || effectiveInitialOrder?.status === 'completed')
+      ? 'customer'
+      : 'items'
+  );
+  const [qtyDrafts, setQtyDrafts] = useState({});
   const [isBarcodeModalOpen, setIsBarcodeModalOpen] = useState(false);
-  const [isCartSheetOpen, setIsCartSheetOpen] = useState(false);
   const [barcodeFeedback, setBarcodeFeedback] = useState(null);
   const feedbackTimeoutRef = useRef(null);
   const searchContainerRef = useRef(null);
@@ -267,6 +272,9 @@ export function AdminOrderFormPage({
         setCustomerNik(data.customer_nik || '');
         setCustomerKk(data.customer_kk || '');
         setAllowOverrideKk(false);
+        if (data.stock_deducted || data.status === 'completed') {
+          setMobileStep('customer');
+        }
         setItems(
           Array.isArray(data.items)
             ? data.items.map(mapOrderItemToDraft)
@@ -646,17 +654,13 @@ export function AdminOrderFormPage({
       return;
     }
     setItems((prev) => prev.filter((_, idx) => idx !== index));
+    setQtyDrafts({});
   };
 
-  const handleScrollToCustomerData = () => {
-    setIsCartSheetOpen(false);
-    const customerSection = document.getElementById('order-customer-section');
-    if (customerSection) {
-      customerSection.scrollIntoView({ behavior: 'smooth', block: 'start' });
-      const input = document.getElementById('order-customer-name');
-      if (input) {
-        input.focus({ preventScroll: true });
-      }
+  const handleGoToMobileStep = (nextStep) => {
+    setMobileStep(nextStep);
+    if (typeof window !== 'undefined' && typeof window.scrollTo === 'function') {
+      window.scrollTo({ top: 0, behavior: 'smooth' });
     }
   };
 
@@ -669,6 +673,7 @@ export function AdminOrderFormPage({
 
     if (items.length === 0) {
       setErrorMessage('Pilih minimal 1 produk dari katalog koperasi untuk transaksi ini.');
+      setMobileStep('items');
       return;
     }
 
@@ -679,6 +684,7 @@ export function AdminOrderFormPage({
 
     if (!purchaseDate) {
       setErrorMessage('Tanggal pembelian wajib diisi.');
+      setMobileStep('customer');
       return;
     }
 
@@ -690,16 +696,19 @@ export function AdminOrderFormPage({
       );
     } catch (err) {
       setErrorMessage(err.message || 'Tanggal pembelian tidak valid.');
+      setMobileStep('customer');
       return;
     }
 
     if (hasLimitedItems && !nikReady) {
       setErrorMessage('NIK pembeli wajib 16 digit untuk produk dengan batas pembelian.');
+      setMobileStep('customer');
       return;
     }
 
     if (!hasLimitedItems && cleanNik.length > 0 && !nikReady) {
       setErrorMessage('NIK pembeli harus 16 digit angka.');
+      setMobileStep('customer');
       return;
     }
 
@@ -744,6 +753,7 @@ export function AdminOrderFormPage({
         );
         if (needsKkNow && !kkReady) {
           setErrorMessage('No. KK wajib 16 digit angka untuk produk yang memerlukan KK.');
+          setMobileStep('customer');
           setIsSubmitting(false);
           return;
         }
@@ -752,6 +762,7 @@ export function AdminOrderFormPage({
           setErrorMessage(
             resolvedCheck?.reason || 'Melebihi batas pembelian produk untuk identitas ini.'
           );
+          setMobileStep('customer');
           setIsSubmitting(false);
           return;
         }
@@ -924,20 +935,20 @@ export function AdminOrderFormPage({
 
   return (
     <div
-      className={`space-y-5 max-w-5xl mx-auto ${items.length > 0 ? 'pb-36 md:pb-24 lg:pb-0' : 'pb-16 lg:pb-0'}`}
+      className="space-y-4 max-w-5xl mx-auto pb-28 lg:pb-0"
       aria-label="Halaman Form Transaksi"
     >
       {/* Top Bar Navigation */}
-      <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between border-b border-border pb-4">
-        <div className="flex items-center gap-3">
+      <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between border-b border-border pb-3.5">
+        <div className="flex items-center gap-3 min-w-0">
           <Link
             to="/admin/transaksi"
-            className="inline-flex min-h-11 items-center gap-1.5 rounded-lg border border-border bg-surface px-3 py-2 text-xs font-semibold text-text hover:bg-surface-3 transition-colors"
+            className="inline-flex min-h-11 shrink-0 items-center gap-1.5 rounded-lg border border-border bg-surface px-3 py-2 text-xs font-semibold text-text hover:bg-surface-3 transition-colors"
           >
             <ArrowLeft className="h-4 w-4" aria-hidden="true" />
             <span>Kembali</span>
           </Link>
-          <h1 className="text-lg font-bold text-text md:text-xl">
+          <h1 className="truncate text-lg font-bold text-text md:text-xl">
             {isEditing
               ? currentOrderNumber
                 ? `Edit Transaksi #${currentOrderNumber}`
@@ -945,6 +956,46 @@ export function AdminOrderFormPage({
               : 'Tambah Transaksi'}
           </h1>
         </div>
+      </div>
+
+      {/* Mobile 2-Step Switcher (< lg) */}
+      <div
+        role="tablist"
+        aria-label="Langkah form transaksi"
+        className="grid grid-cols-2 gap-1.5 rounded-xl border border-border bg-surface-3 p-1 lg:hidden"
+      >
+        <button
+          type="button"
+          role="tab"
+          aria-selected={mobileStep === 'items'}
+          onClick={() => handleGoToMobileStep('items')}
+          className={`flex min-h-11 items-center justify-center gap-1.5 rounded-lg px-3 text-xs font-semibold transition-colors cursor-pointer ${
+            mobileStep === 'items'
+              ? 'bg-surface text-primary-700 shadow-xs'
+              : 'text-text-2 hover:text-text'
+          }`}
+        >
+          <span>1. Item</span>
+          <span className="rounded-full bg-primary-50 px-1.5 py-0.5 text-[11px] font-bold text-primary-700 tabular-nums">
+            <Num value={items.length} />
+          </span>
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={mobileStep === 'customer'}
+          onClick={() => handleGoToMobileStep('customer')}
+          className={`flex min-h-11 items-center justify-center gap-1.5 rounded-lg px-3 text-xs font-semibold transition-colors cursor-pointer ${
+            mobileStep === 'customer'
+              ? 'bg-surface text-primary-700 shadow-xs'
+              : 'text-text-2 hover:text-text'
+          }`}
+        >
+          <span>2. Data &amp; Bayar</span>
+          {hasLimitedItems && (
+            <span className="h-2 w-2 rounded-full bg-warn-700" aria-hidden="true" />
+          )}
+        </button>
       </div>
 
       {errorMessage && (
@@ -959,8 +1010,8 @@ export function AdminOrderFormPage({
       <form id="order-form-page" onSubmit={handleSubmit} className="space-y-6">
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
           {/* Kolom Kiri: Input Cari Produk & Daftar Item Pesanan (7 Cols) */}
-          <div className="lg:col-span-7 space-y-4">
-            {/* Box 1: Pencarian Cepat & Scan Barcode Produk (Search-to-Add) */}
+          <div className={`lg:col-span-7 space-y-4 ${mobileStep === 'items' ? 'block' : 'hidden lg:block'}`}>
+            {/* Box 1: Pencarian Cepat & Scan Barcode Produk */}
             {!isStockLocked && (
               <div
                 ref={searchContainerRef}
@@ -993,8 +1044,34 @@ export function AdminOrderFormPage({
                 </div>
               ) : (
                 <div className="space-y-3">
-                  {/* Search Bar + Barcode Scanner Trigger */}
-                  <div className="flex items-center gap-2">
+                  {/* Mobile Trigger: Full-Screen Product Picker Sheet + Scan (< lg) */}
+                  <div className="flex items-center gap-2 lg:hidden">
+                    <Button
+                      type="button"
+                      variant="primary"
+                      size="md"
+                      onClick={() => setIsMobilePickerOpen(true)}
+                      className="min-h-11 flex-1 font-semibold"
+                    >
+                      <Plus className="h-4 w-4" aria-hidden="true" />
+                      <span>Pilih Produk</span>
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      size="md"
+                      onClick={() => setIsBarcodeModalOpen(true)}
+                      className="min-h-11 shrink-0 px-3.5 font-semibold"
+                      title="Pindai Barcode via Kamera"
+                      aria-label="Pindai barcode via kamera mobile"
+                    >
+                      <ScanBarcode className="h-4 w-4 text-primary-700" aria-hidden="true" />
+                      <span>Scan</span>
+                    </Button>
+                  </div>
+
+                  {/* Desktop Inline Search Bar + Barcode Scanner Trigger (lg+) */}
+                  <div className="hidden lg:flex items-center gap-2">
                     <div className="relative flex-1">
                       <Search
                         className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-text-3"
@@ -1009,14 +1086,14 @@ export function AdminOrderFormPage({
                         onFocus={() => setIsSearchOpen(true)}
                         onKeyDown={handleSearchKeyDown}
                         placeholder="Cari produk atau scan barcode..."
-                        className="min-h-11 pl-9 pr-9 text-base md:text-sm"
+                        className="min-h-11 pl-9 pr-10 text-base md:text-sm"
                         aria-label="Pilih produk dari katalog"
                       />
                       {searchQuery && (
                         <button
                           type="button"
                           onClick={() => setSearchQuery('')}
-                          className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded p-1 text-text-3 hover:text-text"
+                          className="absolute right-1.5 top-1/2 inline-flex min-h-9 min-w-9 -translate-y-1/2 items-center justify-center rounded text-text-3 hover:text-text cursor-pointer"
                           aria-label="Bersihkan pencarian"
                         >
                           <X className="h-4 w-4" />
@@ -1058,7 +1135,7 @@ export function AdminOrderFormPage({
                       <button
                         type="button"
                         onClick={() => setBarcodeFeedback(null)}
-                        className="text-text-3 hover:text-text p-1"
+                        className="inline-flex min-h-9 min-w-9 items-center justify-center rounded text-text-3 hover:text-text cursor-pointer"
                         aria-label="Tutup notifikasi"
                       >
                         <X className="h-3.5 w-3.5" />
@@ -1066,7 +1143,7 @@ export function AdminOrderFormPage({
                     </div>
                   )}
 
-                  {/* Autocomplete / Quick Picker Suggestions Dropdown */}
+                  {/* Autocomplete / Quick Picker Suggestions Dropdown (Desktop / initialSearchOpen) */}
                   {isSearchOpen && (
                     <div
                       className="absolute left-0 right-0 top-full mt-1.5 z-30 max-h-[55dvh] sm:max-h-80 overflow-y-auto rounded-xl border border-border bg-surface shadow-xl divide-y divide-border"
@@ -1088,7 +1165,7 @@ export function AdminOrderFormPage({
                             <button
                               type="button"
                               onClick={() => setIsSearchOpen(false)}
-                              className="inline-flex min-h-9 items-center rounded-lg px-2 text-xs font-medium text-text-2 hover:bg-surface hover:text-text"
+                              className="inline-flex min-h-9 items-center rounded-lg px-2 text-xs font-medium text-text-2 hover:bg-surface hover:text-text cursor-pointer"
                             >
                               Tutup
                             </button>
@@ -1107,12 +1184,7 @@ export function AdminOrderFormPage({
                             return (
                               <div
                                 key={p.id}
-                                onClick={() => {
-                                  handleQuickAddProduct(p, 1);
-                                  setSearchQuery('');
-                                  setIsSearchOpen(false);
-                                }}
-                                className={`p-3 flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between sm:gap-3 hover:bg-surface-3/60 transition-colors cursor-pointer ${
+                                className={`p-3 flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between sm:gap-3 hover:bg-surface-3/60 transition-colors ${
                                   isOutOfStock ? 'opacity-60' : ''
                                 }`}
                               >
@@ -1157,10 +1229,7 @@ export function AdminOrderFormPage({
                                   </div>
                                 </div>
 
-                                <div
-                                  onClick={(e) => e.stopPropagation()}
-                                  className="flex flex-wrap items-center justify-between gap-2 sm:shrink-0 sm:justify-end"
-                                >
+                                <div className="flex flex-wrap items-center justify-between gap-2 sm:shrink-0 sm:justify-end">
                                   <div className="text-left sm:text-right">
                                     <Money
                                       value={p.price}
@@ -1176,8 +1245,7 @@ export function AdminOrderFormPage({
                                       variant="secondary"
                                       size="sm"
                                       className="min-h-11 sm:min-h-9 px-3 text-xs font-semibold hover:border-primary-700 hover:text-primary-700"
-                                      onClick={(e) => {
-                                        e.stopPropagation();
+                                      onClick={() => {
                                         handleQuickAddProduct(p, 1, p.unit || '');
                                         setSearchQuery('');
                                         setIsSearchOpen(false);
@@ -1193,8 +1261,7 @@ export function AdminOrderFormPage({
                                         variant="secondary"
                                         size="sm"
                                         className="min-h-11 sm:min-h-9 px-3 text-xs font-semibold hover:border-primary-700 hover:text-primary-700 whitespace-nowrap"
-                                        onClick={(e) => {
-                                          e.stopPropagation();
+                                        onClick={() => {
                                           handleQuickAddProduct(p, 1, packOpt.unit);
                                           setSearchQuery('');
                                           setIsSearchOpen(false);
@@ -1218,7 +1285,7 @@ export function AdminOrderFormPage({
               </div>
             )}
 
-            {/* Box 2: Daftar Item Pesanan (Satu-satunya daftar produk di halaman) */}
+            {/* Box 2: Daftar Item Pesanan */}
             <div className="rounded-xl border border-border bg-surface p-4 space-y-3 shadow-xs">
               <div className="flex items-center justify-between border-b border-border pb-2.5">
                 <div className="flex items-center gap-2">
@@ -1243,8 +1310,8 @@ export function AdminOrderFormPage({
               )}
 
               {items.length === 0 ? (
-                <div className="py-8 text-center text-xs text-text-3 border border-dashed border-border rounded-xl">
-                  Belum ada item pesanan. Ketik nama produk atau scan barcode di atas untuk menambah produk.
+                <div className="py-8 text-center text-xs text-text-3 border border-dashed border-border rounded-xl px-4">
+                  Belum ada item pesanan. Pilih produk atau pindai barcode di atas untuk menambah item.
                 </div>
               ) : (
                 <div className="divide-y divide-border">
@@ -1266,95 +1333,139 @@ export function AdminOrderFormPage({
                     const packOption = prod
                       ? getProductPackOption(prod, { allowWhenLimited: false })
                       : null;
+                    const rowKey = `${it.product_id || idx}::${displayUnit}`;
+                    const draftQty =
+                      qtyDrafts[rowKey] !== undefined ? qtyDrafts[rowKey] : String(it.qty);
 
                     return (
                       <div
-                        key={`${it.product_id || idx}::${displayUnit}`}
-                        className="py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                        key={rowKey}
+                        className="py-3 space-y-2.5"
                       >
-                        <div className="flex items-center gap-2.5 min-w-0 flex-1">
-                          <div className="h-9 w-9 shrink-0 overflow-hidden rounded-lg border border-border bg-surface-3 flex items-center justify-center">
-                            <ProductImage
-                              src={displayImage}
-                              alt=""
-                              loading="lazy"
-                              className="h-full w-full object-cover"
-                              fallbackClassName="flex h-full w-full items-center justify-center text-text-3"
-                              iconClassName="h-4 w-4"
-                            />
-                          </div>
-                          <div className="min-w-0 flex-1">
-                            <p className="text-xs md:text-sm font-semibold text-text">
-                              {displayName}
-                            </p>
-                            <p className="text-xs text-text-3 tabular-nums">
-                              <Money value={it.price} /> /{displayUnit}
-                              {factor > 1 ? (
-                                <span className="ml-1">
-                                  (×<Num value={factor} /> = <Num value={it.qty * factor} />{' '}
-                                  {it.base_unit || prod?.unit || ''})
-                                </span>
-                              ) : null}
-                            </p>
-                            {!isStockLocked && packOption && (
-                              <ProductUnitToggle
-                                baseUnit={prod.unit}
-                                packOption={packOption}
-                                selectedUnit={displayUnit}
-                                onChange={(nextUnit) => handleSwitchItemUnit(idx, prod, nextUnit)}
-                                size="sm"
-                                className="mt-1.5 max-w-[220px]"
+                        <div className="flex items-start justify-between gap-2.5">
+                          <div className="flex items-start gap-2.5 min-w-0 flex-1">
+                            <div className="h-10 w-10 shrink-0 overflow-hidden rounded-lg border border-border bg-surface-3 flex items-center justify-center">
+                              <ProductImage
+                                src={displayImage}
+                                alt=""
+                                loading="lazy"
+                                className="h-full w-full object-cover"
+                                fallbackClassName="flex h-full w-full items-center justify-center text-text-3"
+                                iconClassName="h-4 w-4"
                               />
-                            )}
-                          </div>
-                        </div>
-
-                        <div className="flex items-center justify-between sm:justify-end gap-3 shrink-0">
-                          {/* Stepper */}
-                          <div className="flex items-center gap-1 border border-border rounded-lg bg-surface-3/30 p-0.5">
-                            <button
-                              type="button"
-                              onClick={() => handleUpdateItemQty(idx, Math.max(1, it.qty - 1))}
-                              disabled={isStockLocked || it.qty <= 1}
-                              className="h-11 w-10 sm:h-8 sm:w-8 flex items-center justify-center rounded text-text-2 hover:bg-surface disabled:opacity-30 disabled:pointer-events-none"
-                              aria-label={`Kurangi qty ${displayName}`}
-                            >
-                              <Minus className="h-3.5 w-3.5" />
-                            </button>
-                            <span className="w-8 text-center text-xs font-bold tabular-nums text-text">
-                              <Num value={it.qty} />
-                            </span>
-                            <button
-                              type="button"
-                              onClick={() => handleUpdateItemQty(idx, it.qty + 1)}
-                              disabled={isStockLocked}
-                              className="h-11 w-10 sm:h-8 sm:w-8 flex items-center justify-center rounded text-text-2 hover:bg-surface disabled:opacity-30 disabled:pointer-events-none"
-                              aria-label={`Tambah qty ${displayName}`}
-                            >
-                              <Plus className="h-3.5 w-3.5" />
-                            </button>
+                            </div>
+                            <div className="min-w-0 flex-1">
+                              <p className="text-sm font-semibold text-text leading-snug break-words">
+                                {displayName}
+                              </p>
+                              <p className="mt-0.5 text-xs text-text-3 tabular-nums">
+                                <Money value={it.price} /> /{displayUnit}
+                                {factor > 1 ? (
+                                  <span className="ml-1">
+                                    (×<Num value={factor} /> = <Num value={it.qty * factor} />{' '}
+                                    {it.base_unit || prod?.unit || ''})
+                                  </span>
+                                ) : null}
+                              </p>
+                            </div>
                           </div>
 
-                          {/* Subtotal */}
-                          <div className="w-24 text-right">
-                            <Money
-                              value={subtotal}
-                              className="text-xs md:text-sm font-bold text-text tabular-nums"
-                            />
-                          </div>
-
-                          {/* Remove button */}
+                          {/* Remove button isolated at top-right */}
                           {!isStockLocked && (
                             <button
                               type="button"
                               onClick={() => handleRemoveItem(idx)}
-                              className="h-11 w-10 sm:h-8 sm:w-8 inline-flex items-center justify-center rounded text-text-3 hover:text-primary-700 hover:bg-primary-50 transition-colors"
+                              className="inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center rounded-lg border border-transparent text-text-3 hover:border-primary-700/20 hover:bg-primary-50 hover:text-primary-700 transition-colors cursor-pointer"
                               title="Hapus produk"
                               aria-label={`Hapus ${displayName}`}
                             >
                               <Trash2 className="h-4 w-4" aria-hidden="true" />
                             </button>
                           )}
+                        </div>
+
+                        {!isStockLocked && packOption && (
+                          <ProductUnitToggle
+                            baseUnit={prod.unit}
+                            packOption={packOption}
+                            selectedUnit={displayUnit}
+                            onChange={(nextUnit) => handleSwitchItemUnit(idx, prod, nextUnit)}
+                            size="sm"
+                            className="max-w-[240px]"
+                          />
+                        )}
+
+                        <div className="flex items-center justify-between gap-3">
+                          {/* Stepper + Direct Qty Input (>= 44px touch targets) */}
+                          <div className="flex items-center gap-1 rounded-lg border border-border bg-surface-3/30 p-0.5">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const nextQty = Math.max(1, it.qty - 1);
+                                handleUpdateItemQty(idx, nextQty);
+                                setQtyDrafts((prev) => {
+                                  const next = { ...prev };
+                                  delete next[rowKey];
+                                  return next;
+                                });
+                              }}
+                              disabled={isStockLocked || it.qty <= 1}
+                              className="inline-flex min-h-11 min-w-11 sm:min-h-9 sm:min-w-9 items-center justify-center rounded-md text-text-2 hover:bg-surface disabled:opacity-30 disabled:pointer-events-none cursor-pointer"
+                              aria-label={`Kurangi qty ${displayName}`}
+                            >
+                              <Minus className="h-4 w-4" />
+                            </button>
+                            <input
+                              type="text"
+                              inputMode="numeric"
+                              disabled={isStockLocked}
+                              value={draftQty}
+                              aria-label={`Jumlah ${displayName}`}
+                              onChange={(e) => {
+                                const clean = e.target.value.replace(/\D/g, '');
+                                setQtyDrafts((prev) => ({ ...prev, [rowKey]: clean }));
+                                const parsed = parseInt(clean, 10);
+                                if (Number.isFinite(parsed) && parsed >= 1) {
+                                  handleUpdateItemQty(idx, parsed);
+                                }
+                              }}
+                              onBlur={() => {
+                                const parsed = parseInt(draftQty, 10);
+                                handleUpdateItemQty(idx, Number.isFinite(parsed) && parsed >= 1 ? parsed : 1);
+                                setQtyDrafts((prev) => {
+                                  const next = { ...prev };
+                                  delete next[rowKey];
+                                  return next;
+                                });
+                              }}
+                              className="min-h-11 sm:min-h-9 w-14 rounded-md bg-surface px-1.5 text-center text-base sm:text-sm font-bold tabular-nums text-text outline-none focus:ring-1 focus:ring-primary-700 disabled:bg-transparent"
+                            />
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const nextQty = it.qty + 1;
+                                handleUpdateItemQty(idx, nextQty);
+                                setQtyDrafts((prev) => {
+                                  const next = { ...prev };
+                                  delete next[rowKey];
+                                  return next;
+                                });
+                              }}
+                              disabled={isStockLocked}
+                              className="inline-flex min-h-11 min-w-11 sm:min-h-9 sm:min-w-9 items-center justify-center rounded-md text-text-2 hover:bg-surface disabled:opacity-30 disabled:pointer-events-none cursor-pointer"
+                              aria-label={`Tambah qty ${displayName}`}
+                            >
+                              <Plus className="h-4 w-4" />
+                            </button>
+                          </div>
+
+                          {/* Subtotal */}
+                          <div className="text-right">
+                            <Money
+                              value={subtotal}
+                              className="text-sm font-bold text-text tabular-nums"
+                            />
+                          </div>
                         </div>
                       </div>
                     );
@@ -1378,10 +1489,10 @@ export function AdminOrderFormPage({
           </div>
 
           {/* Kolom Kanan: Data Pemesan & Pengiriman (5 Cols) */}
-          <div className="lg:col-span-5 space-y-4">
+          <div className={`lg:col-span-5 space-y-4 ${mobileStep === 'customer' ? 'block' : 'hidden lg:block'}`}>
             <div id="order-customer-section" className="rounded-xl border border-border bg-surface p-4 space-y-4 shadow-xs">
               <h2 className="text-xs font-bold uppercase tracking-wider text-text-2 border-b border-border pb-2.5">
-                Data Pemesan & Pengiriman
+                Data Pemesan &amp; Pengiriman
               </h2>
 
               <div className="space-y-1.5">
@@ -1393,7 +1504,7 @@ export function AdminOrderFormPage({
                   type="date"
                   value={purchaseDate}
                   onChange={(e) => setPurchaseDate(e.target.value)}
-                  className="min-h-11 text-xs md:text-sm tabular-nums"
+                  className="min-h-11 text-base md:text-sm tabular-nums"
                   required
                 />
               </div>
@@ -1432,14 +1543,14 @@ export function AdminOrderFormPage({
                         setAllowOverrideKk(false);
                       }}
                       placeholder="16 digit NIK KTP"
-                      className="min-h-11 text-xs md:text-sm tabular-nums"
+                      className="min-h-11 text-base md:text-sm tabular-nums"
                       required
                     />
                   </div>
 
                   {limitCheckState.loading && (
                     <div role="status" aria-live="polite" className="text-xs text-text-2">
-                      Memeriksa riwayat & kuota pembelian...
+                      Memeriksa riwayat &amp; kuota pembelian...
                     </div>
                   )}
 
@@ -1491,7 +1602,7 @@ export function AdminOrderFormPage({
                         value={cleanKk}
                         onChange={(e) => setCustomerKk(sanitizeDigitId(e.target.value, 16))}
                         placeholder="16 digit Nomor Kartu Keluarga"
-                        className="min-h-11 text-xs md:text-sm tabular-nums"
+                        className="min-h-11 text-base md:text-sm tabular-nums"
                         required
                       />
                     </div>
@@ -1552,7 +1663,7 @@ export function AdminOrderFormPage({
                         setAllowOverrideKk(false);
                       }}
                       placeholder="Opsional, 16 digit NIK KTP"
-                      className="min-h-11 text-xs md:text-sm tabular-nums"
+                      className="min-h-11 text-base md:text-sm tabular-nums"
                     />
                   </div>
                   {limitCheckState.loading && nikReady && (
@@ -1580,7 +1691,7 @@ export function AdminOrderFormPage({
                   value={customerName}
                   onChange={(e) => setCustomerName(e.target.value)}
                   placeholder="Opsional (default: Pelanggan Umum)"
-                  className="min-h-11 text-xs md:text-sm"
+                  className="min-h-11 text-base md:text-sm"
                 />
               </div>
 
@@ -1591,10 +1702,11 @@ export function AdminOrderFormPage({
                 <Input
                   id="order-customer-phone"
                   type="tel"
+                  inputMode="tel"
                   value={customerPhone}
                   onChange={(e) => setCustomerPhone(e.target.value)}
                   placeholder="Contoh: 08123456789"
-                  className="min-h-11 text-xs md:text-sm"
+                  className="min-h-11 text-base md:text-sm"
                 />
               </div>
 
@@ -1607,7 +1719,7 @@ export function AdminOrderFormPage({
                     id="order-delivery-method"
                     value={deliveryMethod}
                     onChange={(e) => setDeliveryMethod(e.target.value)}
-                    className="min-h-11 w-full text-xs md:text-sm"
+                    className="min-h-11 w-full text-base md:text-sm"
                   >
                     <option value="Ambil di Koperasi">Ambil di Koperasi</option>
                     {(villageDeliveryEnabled || deliveryMethod === 'Diantar') && (
@@ -1623,7 +1735,7 @@ export function AdminOrderFormPage({
                     id="order-payment-method"
                     value={paymentMethod}
                     onChange={(e) => setPaymentMethod(e.target.value)}
-                    className="min-h-11 w-full text-xs md:text-sm"
+                    className="min-h-11 w-full text-base md:text-sm"
                   >
                     {villagePaymentOptions.map((opt) => (
                       <option key={opt} value={opt}>
@@ -1649,7 +1761,7 @@ export function AdminOrderFormPage({
                     onChange={(e) => setCustomerAddress(e.target.value)}
                     placeholder="RT / RW, nomor rumah, patokan..."
                     rows={2}
-                    className="w-full rounded-xl border border-border bg-surface px-3 py-2 text-xs md:text-sm text-text focus:border-primary-700 focus:outline-none"
+                    className="w-full rounded-xl border border-border bg-surface px-3 py-2 text-base md:text-sm text-text focus:border-primary-700 focus:outline-none"
                   />
                 </div>
               )}
@@ -1664,7 +1776,7 @@ export function AdminOrderFormPage({
                     value={status}
                     disabled={isCompletedOrder}
                     onChange={(e) => setStatus(e.target.value)}
-                    className="min-h-11 w-full text-xs md:text-sm"
+                    className="min-h-11 w-full text-base md:text-sm"
                   >
                     <option value="pending">Menunggu</option>
                     <option value="processing">Diproses</option>
@@ -1683,12 +1795,12 @@ export function AdminOrderFormPage({
                   value={note}
                   onChange={(e) => setNote(e.target.value)}
                   placeholder="Catatan pesanan (opsional)"
-                  className="min-h-11 text-xs md:text-sm"
+                  className="min-h-11 text-base md:text-sm"
                 />
               </div>
 
-              {/* Submit Buttons */}
-              <div className="border-t border-border pt-4 flex items-center justify-end gap-2.5">
+              {/* Desktop Submit Buttons */}
+              <div className="hidden lg:flex border-t border-border pt-4 items-center justify-end gap-2.5">
                 {onClose ? (
                   <Button
                     type="button"
@@ -1733,194 +1845,251 @@ export function AdminOrderFormPage({
         </div>
       </form>
 
-      {/* Floating Sticky Bottom Bar di Layar Mobile (< lg), ditempatkan di atas bottom nav admin (bottom-14 di mobile, bottom-0 di tablet) */}
-      {items.length > 0 && (
-        <aside
-          aria-label="Ringkasan belanja mengambang"
-          className="fixed bottom-14 md:bottom-0 left-0 right-0 z-40 border-t border-border bg-surface p-3 shadow-lg lg:hidden"
-        >
-          <div className="flex items-center justify-between gap-3 max-w-lg mx-auto">
-            <button
-              type="button"
-              onClick={() => setIsCartSheetOpen(true)}
-              className="flex items-center gap-2.5 min-w-0 text-left hover:opacity-80 transition-opacity"
-              aria-label="Buka rincian item pesanan"
-            >
-              <div className="relative flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-primary-50 text-primary-700">
-                <ShoppingBag className="h-5 w-5" aria-hidden="true" />
-                <span className="absolute -top-1 -right-1 flex h-5 min-w-5 items-center justify-center rounded-full bg-primary-700 px-1 text-[10px] font-bold text-white tabular-nums">
-                  <Num value={items.length} />
-                </span>
-              </div>
+      {/* Single Sticky Bottom Action Bar di Layar Mobile (< lg) */}
+      <aside
+        aria-label="Ringkasan belanja mengambang"
+        className="fixed inset-x-0 bottom-0 z-40 border-t border-border bg-surface px-4 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] shadow-lg lg:hidden"
+      >
+        <div className="mx-auto flex max-w-lg items-center justify-between gap-3">
+          {mobileStep === 'items' ? (
+            <>
               <div className="min-w-0">
-                <p className="text-[11px] font-medium text-text-3">
-                  Total (<Num value={items.length} /> item)
+                <p className="text-xs font-medium text-text-3 tabular-nums">
+                  Total (<Num value={computedItemsCount} /> unit)
                 </p>
                 <Money
                   value={computedTotal}
-                  className="text-sm font-bold text-primary-700 tabular-nums block truncate"
+                  className="block truncate text-base font-bold text-primary-700 tabular-nums"
                 />
               </div>
-              <ChevronUp className="h-4 w-4 text-text-3 shrink-0" aria-hidden="true" />
-            </button>
-
-            <div className="flex items-center gap-2 shrink-0">
-              <Button
-                type="button"
-                variant="secondary"
-                size="sm"
-                onClick={() => setIsCartSheetOpen(true)}
-                className="min-h-11 px-3 text-xs font-semibold"
-              >
-                Lihat Item
-              </Button>
               <Button
                 type="button"
                 variant="primary"
-                size="sm"
-                onClick={handleScrollToCustomerData}
-                className="min-h-11 px-3.5 text-xs font-semibold flex items-center gap-1"
+                size="md"
+                disabled={items.length === 0}
+                onClick={() => handleGoToMobileStep('customer')}
+                className="min-h-11 shrink-0 px-4 font-semibold"
               >
                 <span>Isi Data</span>
+                <ArrowRight className="h-4 w-4" aria-hidden="true" />
               </Button>
-            </div>
-          </div>
-        </aside>
-      )}
-
-      {/* Mobile Bottom Sheet untuk Daftar Item Pesanan */}
-      <Sheet
-        open={isCartSheetOpen}
-        onClose={() => setIsCartSheetOpen(false)}
-        title={`Rincian Pesanan (${items.length} item)`}
-        footer={
-          <div className="space-y-2.5 w-full">
-            <div className="flex items-center justify-between text-xs font-semibold text-text border-t border-border pt-2.5">
-              <span>Total Pembayaran</span>
-              <Money
-                value={computedTotal}
-                className="text-base font-bold text-primary-700 tabular-nums"
-              />
-            </div>
-            <div className="flex items-center gap-2">
+            </>
+          ) : (
+            <>
               <Button
                 type="button"
                 variant="secondary"
                 size="md"
-                onClick={() => setIsCartSheetOpen(false)}
-                className="min-h-11 flex-1 text-xs font-semibold"
+                onClick={() => handleGoToMobileStep('items')}
+                className="min-h-11 shrink-0 px-3.5 font-semibold"
               >
-                {isStockLocked ? 'Tutup' : 'Tambah Produk Lain'}
+                <ArrowLeft className="h-4 w-4" aria-hidden="true" />
+                <span>Item (<Num value={items.length} />)</span>
               </Button>
               <Button
-                type="button"
+                type="submit"
+                form="order-form-page"
                 variant="primary"
                 size="md"
-                onClick={handleScrollToCustomerData}
-                className="min-h-11 flex-1 text-xs font-semibold"
+                disabled={isSubmitting || items.length === 0}
+                className="min-h-11 flex-1 font-semibold"
               >
-                Lanjut Isi Data
+                <Check className="h-4 w-4" aria-hidden="true" />
+                <span>
+                  {isSubmitting
+                    ? 'Menyimpan...'
+                    : isEditing
+                    ? 'Simpan Perubahan'
+                    : 'Simpan Transaksi'}
+                </span>
               </Button>
+            </>
+          )}
+        </div>
+      </aside>
+
+      {/* Mobile Full-Screen Product Picker Sheet (< lg) */}
+      <Sheet
+        open={isMobilePickerOpen}
+        onClose={() => setIsMobilePickerOpen(false)}
+        title="Pilih Produk"
+        mobileFull
+        closeOnBackdrop={false}
+        footer={
+          <div className="flex items-center justify-between gap-3">
+            <div className="min-w-0">
+              <div className="text-xs text-text-3 tabular-nums">
+                <Num value={items.length} /> produk · <Num value={computedItemsCount} /> unit
+              </div>
+              <Money
+                value={computedTotal}
+                className="text-sm font-bold text-primary-700 tabular-nums"
+              />
             </div>
+            <Button
+              type="button"
+              variant="primary"
+              size="md"
+              onClick={() => setIsMobilePickerOpen(false)}
+              className="min-h-11 shrink-0 px-5 font-semibold"
+            >
+              Selesai
+            </Button>
           </div>
         }
       >
-        <div className="divide-y divide-border">
-          {items.map((it, idx) => {
-            const subtotal = it.qty * it.price;
-            const displayName =
-              it.name ||
-              it.product_name ||
-              it.productName ||
-              products.find((p) => p.id === it.product_id)?.name ||
-              'Produk';
-            const prod = products.find((p) => p.id === it.product_id);
-            const displayUnit =
-              it.unit ||
-              prod?.unit ||
-              'pcs';
-            const factor = Math.max(1, Math.round(Number(it.conversion_factor ?? 1) || 1));
-            const packOption = prod
-              ? getProductPackOption(prod, { allowWhenLimited: false })
-              : null;
+        <div className="space-y-3">
+          <div className="flex items-center gap-2">
+            <div className="relative flex-1">
+              <Search
+                className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-text-3"
+                aria-hidden="true"
+              />
+              <Input
+                type="search"
+                enterKeyHint="search"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                onKeyDown={handleSearchKeyDown}
+                placeholder="Cari nama produk atau barcode..."
+                className="min-h-11 pl-9 pr-10 text-base md:text-sm"
+                aria-label="Cari produk di picker"
+              />
+              {searchQuery && (
+                <button
+                  type="button"
+                  onClick={() => setSearchQuery('')}
+                  className="absolute right-1.5 top-1/2 inline-flex min-h-9 min-w-9 -translate-y-1/2 items-center justify-center rounded text-text-3 hover:text-text cursor-pointer"
+                  aria-label="Bersihkan pencarian produk"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              )}
+            </div>
+            <Button
+              type="button"
+              variant="secondary"
+              size="sm"
+              onClick={() => setIsBarcodeModalOpen(true)}
+              className="min-h-11 shrink-0 px-3 font-semibold"
+              aria-label="Scan barcode dari picker"
+            >
+              <ScanBarcode className="h-4 w-4 text-primary-700" aria-hidden="true" />
+            </Button>
+          </div>
 
-            return (
-              <div
-                key={`${it.product_id || idx}::${displayUnit}`}
-                className="py-3 flex flex-col gap-2.5"
-              >
-                <div className="min-w-0">
-                  <p className="text-sm font-semibold text-text leading-snug line-clamp-2 break-words">
-                    {displayName}
-                  </p>
-                  <p className="mt-0.5 text-xs text-text-3 tabular-nums">
-                    <Money value={it.price} /> /{displayUnit}
-                    {factor > 1 ? (
-                      <span className="ml-1">
-                        (×<Num value={factor} /> = <Num value={it.qty * factor} />{' '}
-                        {it.base_unit || prod?.unit || ''})
-                      </span>
-                    ) : null}
-                  </p>
-                  {!isStockLocked && packOption && (
-                    <ProductUnitToggle
-                      baseUnit={prod.unit}
-                      packOption={packOption}
-                      selectedUnit={displayUnit}
-                      onChange={(nextUnit) => handleSwitchItemUnit(idx, prod, nextUnit)}
-                      size="sm"
-                      className="mt-1.5 max-w-[220px]"
-                    />
-                  )}
-                </div>
+          {barcodeFeedback && (
+            <div
+              role={barcodeFeedback.type === 'error' ? 'alert' : 'status'}
+              className={`rounded-lg border px-3 py-2 text-xs font-semibold ${
+                barcodeFeedback.type === 'error'
+                  ? 'border-primary-700/20 bg-primary-50 text-primary-700'
+                  : 'border-ok-700/20 bg-ok-50 text-ok-700'
+              }`}
+            >
+              {barcodeFeedback.message}
+            </div>
+          )}
 
-                <div className="flex items-center justify-between gap-2">
-                  {/* Stepper */}
-                  <div className="flex items-center gap-1 border border-border rounded-lg bg-surface-3/30 p-0.5">
-                    <button
-                      type="button"
-                      onClick={() => handleUpdateItemQty(idx, Math.max(1, it.qty - 1))}
-                      disabled={isStockLocked || it.qty <= 1}
-                      className="h-11 w-10 flex items-center justify-center rounded text-text-2 hover:bg-surface disabled:opacity-30 disabled:pointer-events-none"
-                      aria-label={`Kurangi qty ${displayName}`}
-                    >
-                      <Minus className="h-3.5 w-3.5" />
-                    </button>
-                    <span className="w-7 text-center text-xs font-bold tabular-nums text-text">
-                      <Num value={it.qty} />
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => handleUpdateItemQty(idx, it.qty + 1)}
-                      disabled={isStockLocked}
-                      className="h-11 w-10 flex items-center justify-center rounded text-text-2 hover:bg-surface disabled:opacity-30 disabled:pointer-events-none"
-                      aria-label={`Tambah qty ${displayName}`}
-                    >
-                      <Plus className="h-3.5 w-3.5" />
-                    </button>
+          {filteredProducts.length === 0 ? (
+            <div className="py-8 text-center text-sm text-text-3">
+              Produk &ldquo;{searchQuery}&rdquo; tidak ditemukan.
+            </div>
+          ) : (
+            <div className="divide-y divide-border rounded-xl border border-border bg-surface">
+              {filteredProducts.slice(0, 30).map((p) => {
+                const catName = p.categories?.name || p.category_name;
+                const isOutOfStock = p.stock_status === 'habis';
+                const totalQtyInCart = items
+                  .filter((it) => it.product_id === p.id)
+                  .reduce((sum, it) => sum + it.qty, 0);
+                const packOpt = getProductPackOption(p, {
+                  allowWhenLimited: false,
+                });
+
+                return (
+                  <div
+                    key={p.id}
+                    className={`p-3 space-y-2.5 ${isOutOfStock ? 'opacity-60' : ''}`}
+                  >
+                    <div className="flex items-start gap-3">
+                      <div className="h-12 w-12 shrink-0 overflow-hidden rounded-lg border border-border bg-surface-3 flex items-center justify-center">
+                        <ProductImage
+                          src={p.image_url}
+                          alt=""
+                          loading="lazy"
+                          className="h-full w-full object-cover"
+                          fallbackClassName="flex h-full w-full items-center justify-center text-text-3"
+                          iconClassName="h-4 w-4"
+                        />
+                      </div>
+                      <div className="min-w-0 flex-1">
+                        <p className="text-sm font-semibold text-text leading-snug line-clamp-2 break-words">
+                          {p.name}
+                        </p>
+                        <div className="mt-1 flex flex-wrap items-center gap-1.5 text-xs text-text-3">
+                          {p.stock_status === 'ready' && (
+                            <span className="inline-flex items-center rounded px-1.5 py-0.5 text-[11px] font-semibold bg-ok-50 text-ok-700">
+                              Tersedia
+                            </span>
+                          )}
+                          {p.stock_status === 'pre-order' && (
+                            <span className="inline-flex items-center rounded px-1.5 py-0.5 text-[11px] font-semibold bg-warn-50 text-warn-700">
+                              Pre-Order
+                            </span>
+                          )}
+                          {p.stock_status === 'habis' && (
+                            <span className="inline-flex items-center rounded px-1.5 py-0.5 text-[11px] font-semibold bg-mute-50 text-mute-700">
+                              Habis
+                            </span>
+                          )}
+                          {catName && <span className="truncate">{catName}</span>}
+                          {totalQtyInCart > 0 && (
+                            <span className="inline-flex items-center rounded bg-primary-50 px-1.5 py-0.5 text-[11px] font-bold text-primary-700 tabular-nums">
+                              Di daftar: <Num value={totalQtyInCart} />
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="min-w-0">
+                        <Money
+                          value={p.price}
+                          className="text-sm font-bold text-primary-700 tabular-nums"
+                        />
+                        <span className="ml-1 text-xs text-text-3">/{p.unit || 'pcs'}</span>
+                      </div>
+                      <div className="flex items-center gap-2 shrink-0">
+                        <Button
+                          type="button"
+                          variant="primary"
+                          size="sm"
+                          className="min-h-11 px-3.5 text-xs font-semibold"
+                          onClick={() => handleQuickAddProduct(p, 1, p.unit || '')}
+                        >
+                          <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+                          <span>Tambah</span>
+                        </Button>
+                        {packOpt && (
+                          <Button
+                            type="button"
+                            variant="secondary"
+                            size="sm"
+                            className="min-h-11 px-3 text-xs font-semibold whitespace-nowrap"
+                            onClick={() => handleQuickAddProduct(p, 1, packOpt.unit)}
+                          >
+                            + {packOpt.unit}
+                          </Button>
+                        )}
+                      </div>
+                    </div>
                   </div>
-
-                  <div className="flex items-center gap-2">
-                    <Money
-                      value={subtotal}
-                      className="text-sm font-bold text-text tabular-nums"
-                    />
-                    {!isStockLocked && (
-                      <button
-                        type="button"
-                        onClick={() => handleRemoveItem(idx)}
-                        className="h-11 w-10 inline-flex items-center justify-center rounded text-text-3 hover:text-primary-700 hover:bg-primary-50 transition-colors"
-                        title="Hapus produk"
-                        aria-label={`Hapus ${displayName}`}
-                      >
-                        <Trash2 className="h-4 w-4" aria-hidden="true" />
-                      </button>
-                    )}
-                  </div>
-                </div>
-              </div>
-            );
-          })}
+                );
+              })}
+            </div>
+          )}
         </div>
       </Sheet>
 

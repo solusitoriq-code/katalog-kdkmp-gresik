@@ -1,11 +1,12 @@
 import { useEffect, useState } from 'react';
-import { Plus, Pencil, Trash2, Phone, Check, X } from 'lucide-react';
+import { Plus, Pencil, Trash2, Phone, Check } from 'lucide-react';
 import { Sheet } from '../components/ui/Sheet';
 import { Button } from '../components/ui/Button';
 import { Input } from '../components/ui/Input';
 import { Badge } from '../components/ui/Badge';
 import { EmptyState } from '../components/ui/EmptyState';
 import { Num } from '../components/ui/Num';
+import { Switch } from '../components/ui/Switch';
 import {
   getAdminSuppliers,
   createAdminSupplier,
@@ -21,36 +22,6 @@ const SUPPLIER_FILTERS = [
   { id: 'other', label: 'Supplier Lain' },
 ];
 
-function SlideSwitch({
-  id,
-  checked,
-  onChange,
-  disabled = false,
-  'aria-label': ariaLabel,
-}) {
-  return (
-    <button
-      id={id}
-      type="button"
-      role="switch"
-      aria-checked={Boolean(checked)}
-      aria-label={ariaLabel}
-      disabled={disabled}
-      onClick={() => onChange(!checked)}
-      className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full border transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-700 focus-visible:ring-offset-2 ${
-        checked ? 'border-primary-700 bg-primary-700' : 'border-border bg-surface-3'
-      } ${disabled ? 'cursor-not-allowed opacity-50' : ''}`}
-    >
-      <span
-        aria-hidden="true"
-        className={`pointer-events-none inline-block h-4 w-4 rounded-full bg-surface shadow-sm transition-transform ${
-          checked ? 'translate-x-6' : 'translate-x-1'
-        }`}
-      />
-    </button>
-  );
-}
-
 function buildInitialForm(supplier = null) {
   return {
     name: supplier?.name || '',
@@ -63,7 +34,8 @@ function buildInitialForm(supplier = null) {
   };
 }
 
-function SuppliersSheetBody({
+function SuppliersSheetContent({
+  open,
   onClose,
   villageId,
   initialSuppliers,
@@ -84,7 +56,6 @@ function SuppliersSheetBody({
   const [fieldErrors, setFieldErrors] = useState({});
   const [saving, setSaving] = useState(false);
   const [originFilter, setOriginFilter] = useState('all');
-  const [togglingAgrinasId, setTogglingAgrinasId] = useState(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState(null);
   const [deletingId, setDeletingId] = useState(null);
 
@@ -119,6 +90,7 @@ function SuppliersSheetBody({
     setForm(buildInitialForm(null));
     setFieldErrors({});
     setError('');
+    setConfirmDeleteId(null);
     setFormOpen(true);
   };
 
@@ -127,10 +99,15 @@ function SuppliersSheetBody({
     setForm(buildInitialForm(sup));
     setFieldErrors({});
     setError('');
+    setConfirmDeleteId(null);
     setFormOpen(true);
   };
 
   const handleCancelForm = () => {
+    if (defaultStartCreating && onClose && !editingSupplier) {
+      onClose();
+      return;
+    }
     setFormOpen(false);
     setEditingSupplier(null);
     setFieldErrors({});
@@ -217,28 +194,6 @@ function SuppliersSheetBody({
     }
   };
 
-  const handleTogglePoAgrinas = async (sup, nextValue) => {
-    if (readOnly || togglingAgrinasId === sup.id) return;
-    setTogglingAgrinasId(sup.id);
-    setError('');
-    try {
-      const saved = await updateAdminSupplier(
-        sup.id,
-        { is_po_agrinas: nextValue },
-        { villageId }
-      );
-      const nextList = suppliers
-        .map((s) => (s.id === saved.id ? saved : s))
-        .sort((a, b) => a.name.localeCompare(b.name, 'id'));
-      setSuppliers(nextList);
-      onChanged?.({ supplier: saved, suppliers: nextList, action: 'update' });
-    } catch (err) {
-      setError(err?.message || 'Gagal memperbarui status PO Agrinas.');
-    } finally {
-      setTogglingAgrinasId(null);
-    }
-  };
-
   const filteredSuppliers = suppliers.filter((sup) => {
     const isAgrinas = Boolean(sup.is_po_agrinas);
     if (originFilter === 'agrinas') return isAgrinas;
@@ -246,280 +201,306 @@ function SuppliersSheetBody({
     return true;
   });
 
-  return (
-    <div className="space-y-4">
-      {!formOpen && suppliers.length > 0 && (
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Filter asal supplier">
-            {SUPPLIER_FILTERS.map((f) => {
-              const active = originFilter === f.id;
-              return (
-                <button
-                  key={f.id}
-                  type="button"
-                  onClick={() => setOriginFilter(f.id)}
-                  className={`min-h-11 rounded-lg border px-3 text-xs font-semibold transition-colors cursor-pointer ${
-                    active
-                      ? 'border-primary-700 bg-primary-700 text-white'
-                      : 'border-border bg-surface text-text-2 hover:bg-surface-3 hover:text-text'
-                  }`}
-                >
-                  {f.label}
-                </button>
-              );
-            })}
-          </div>
-          {!readOnly && (
-            <Button type="button" variant="primary" size="sm" onClick={handleOpenCreate}>
-              <Plus className="h-4 w-4" aria-hidden="true" />
-              Tambah Supplier
-            </Button>
-          )}
-        </div>
-      )}
+  const sheetTitle = formOpen
+    ? editingSupplier
+      ? 'Ubah Supplier'
+      : 'Supplier Baru'
+    : 'Data Supplier';
 
-      {error && (
-        <div className="rounded-lg border border-primary-600 bg-primary-50 px-3 py-2 text-xs font-medium text-primary-800">
-          {error}
-        </div>
-      )}
-
-      {formOpen && !readOnly && (
-        <form
-          onSubmit={handleSubmit}
-          className="space-y-3 rounded-xl border border-border bg-surface p-3.5"
+  const footerNode =
+    formOpen && !readOnly ? (
+      <div className="flex w-full items-center gap-3">
+        <Button
+          type="button"
+          variant="secondary"
+          onClick={handleCancelForm}
+          disabled={saving}
+          className="min-h-11 shrink-0"
         >
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-sm font-bold text-text">
-              {editingSupplier ? 'Ubah Supplier' : 'Supplier Baru'}
-            </span>
-            <button
-              type="button"
-              onClick={handleCancelForm}
-              className="min-h-11 min-w-11 inline-flex items-center justify-center rounded-lg text-text-3 hover:bg-surface-3 hover:text-text cursor-pointer"
-              aria-label="Batal"
-            >
-              <X className="h-4 w-4" aria-hidden="true" />
-            </button>
-          </div>
-
-          <Input
-            label="Nama Supplier *"
-            value={form.name}
-            onChange={(e) => {
-              setForm((prev) => ({ ...prev, name: e.target.value }));
-              setFieldErrors((prev) => ({ ...prev, name: '' }));
-            }}
-            error={fieldErrors.name}
-            placeholder="Contoh: UD Berkah Pangan"
-          />
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <Input
-              label="No. WhatsApp"
-              type="tel"
-              inputMode="tel"
-              value={form.phone}
-              onChange={(e) => {
-                setForm((prev) => ({ ...prev, phone: e.target.value }));
-                setFieldErrors((prev) => ({ ...prev, phone: '' }));
-              }}
-              error={fieldErrors.phone}
-              placeholder="081234567890"
-            />
-            <Input
-              label="Tempo (hari)"
-              inputMode="numeric"
-              className="text-right tabular-nums"
-              value={formatDigitsInput(form.paymentTermDigits)}
-              onChange={(e) => {
-                setForm((prev) => ({
-                  ...prev,
-                  paymentTermDigits: e.target.value.replace(/\D/g, ''),
-                }));
-                setFieldErrors((prev) => ({ ...prev, paymentTermDigits: '' }));
-              }}
-              error={fieldErrors.paymentTermDigits}
-              placeholder="0"
-            />
-          </div>
-
-          <Input
-            label="Alamat"
-            value={form.address}
-            onChange={(e) => setForm((prev) => ({ ...prev, address: e.target.value }))}
-            placeholder="Alamat supplier"
-          />
-
-          <Input
-            label="Catatan"
-            value={form.note}
-            onChange={(e) => setForm((prev) => ({ ...prev, note: e.target.value }))}
-            placeholder="Catatan tambahan"
-          />
-
-          <label
-            htmlFor="supplier-po-agrinas-switch"
-            className="flex min-h-11 cursor-pointer items-center justify-between gap-3 rounded-lg border border-border bg-surface px-3 py-2 text-sm text-text"
+          Batal
+        </Button>
+        <Button
+          type="submit"
+          form="supplier-editor-form"
+          variant="primary"
+          disabled={saving}
+          className="min-h-11 flex-1"
+        >
+          <Check className="h-4 w-4" aria-hidden="true" />
+          <span>{saving ? 'Menyimpan...' : 'Simpan Supplier'}</span>
+        </Button>
+      </div>
+    ) : (
+      <div className="flex w-full items-center justify-between gap-3">
+        <Button
+          type="button"
+          variant="secondary"
+          onClick={onClose}
+          className={`min-h-11 ${readOnly ? 'w-full sm:w-auto sm:ml-auto' : 'shrink-0'}`}
+        >
+          Tutup
+        </Button>
+        {!readOnly && (
+          <Button
+            type="button"
+            variant="primary"
+            onClick={handleOpenCreate}
+            className="min-h-11 flex-1 sm:flex-initial"
           >
-            <span className="font-medium">PO Agrinas</span>
-            <SlideSwitch
-              id="supplier-po-agrinas-switch"
-              checked={form.is_po_agrinas}
-              onChange={(nextVal) => setForm((prev) => ({ ...prev, is_po_agrinas: nextVal }))}
-              aria-label="PO Agrinas"
-            />
-          </label>
+            <Plus className="h-4 w-4" aria-hidden="true" />
+            <span>Tambah Supplier</span>
+          </Button>
+        )}
+      </div>
+    );
 
-          {editingSupplier && (
+  return (
+    <Sheet
+      open={open}
+      onClose={onClose}
+      title={sheetTitle}
+      mobileFull
+      closeOnBackdrop={!formOpen}
+      footer={footerNode}
+    >
+      <div className="space-y-4">
+        {error && (
+          <div className="rounded-lg border border-primary-600 bg-primary-50 px-3 py-2 text-xs font-medium text-primary-800">
+            {error}
+          </div>
+        )}
+
+        {formOpen && !readOnly ? (
+          <form
+            id="supplier-editor-form"
+            onSubmit={handleSubmit}
+            className="space-y-3.5"
+          >
+            <Input
+              label="Nama Supplier *"
+              value={form.name}
+              onChange={(e) => {
+                setForm((prev) => ({ ...prev, name: e.target.value }));
+                setFieldErrors((prev) => ({ ...prev, name: '' }));
+              }}
+              error={fieldErrors.name}
+              placeholder="Contoh: UD Berkah Pangan"
+            />
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <Input
+                label="No. WhatsApp"
+                type="tel"
+                inputMode="tel"
+                value={form.phone}
+                onChange={(e) => {
+                  setForm((prev) => ({ ...prev, phone: e.target.value }));
+                  setFieldErrors((prev) => ({ ...prev, phone: '' }));
+                }}
+                error={fieldErrors.phone}
+                placeholder="081234567890"
+              />
+              <Input
+                label="Tempo (hari)"
+                inputMode="numeric"
+                className="text-right tabular-nums"
+                value={formatDigitsInput(form.paymentTermDigits)}
+                onChange={(e) => {
+                  setForm((prev) => ({
+                    ...prev,
+                    paymentTermDigits: e.target.value.replace(/\D/g, ''),
+                  }));
+                  setFieldErrors((prev) => ({ ...prev, paymentTermDigits: '' }));
+                }}
+                error={fieldErrors.paymentTermDigits}
+                placeholder="0"
+              />
+            </div>
+
+            <Input
+              label="Alamat"
+              value={form.address}
+              onChange={(e) => setForm((prev) => ({ ...prev, address: e.target.value }))}
+              placeholder="Alamat supplier"
+            />
+
+            <Input
+              label="Catatan"
+              value={form.note}
+              onChange={(e) => setForm((prev) => ({ ...prev, note: e.target.value }))}
+              placeholder="Catatan tambahan"
+            />
+
             <label
-              htmlFor="supplier-active-switch"
-              className="flex min-h-11 cursor-pointer items-center justify-between gap-3 rounded-lg border border-border bg-surface px-3 py-2 text-sm text-text"
+              htmlFor="supplier-po-agrinas-switch"
+              className="flex min-h-11 cursor-pointer items-center justify-between gap-3 rounded-lg border border-border bg-surface px-3.5 py-2 text-sm text-text"
             >
-              <span className="font-medium">Supplier aktif</span>
-              <SlideSwitch
-                id="supplier-active-switch"
-                checked={form.is_active}
-                onChange={(nextVal) => setForm((prev) => ({ ...prev, is_active: nextVal }))}
-                aria-label="Supplier aktif"
+              <span className="font-medium">PO Agrinas</span>
+              <Switch
+                id="supplier-po-agrinas-switch"
+                checked={form.is_po_agrinas}
+                onChange={(nextVal) => setForm((prev) => ({ ...prev, is_po_agrinas: nextVal }))}
+                aria-label="PO Agrinas"
               />
             </label>
-          )}
 
-          <div className="flex justify-end gap-2 pt-1">
-            <Button type="button" variant="secondary" size="sm" onClick={handleCancelForm}>
-              Batal
-            </Button>
-            <Button type="submit" variant="primary" size="sm" disabled={saving}>
-              <Check className="h-4 w-4" aria-hidden="true" />
-              {saving ? 'Menyimpan...' : 'Simpan'}
-            </Button>
-          </div>
-        </form>
-      )}
-
-      {loading ? (
-        <div className="py-8 text-center text-sm text-text-3">Memuat daftar supplier...</div>
-      ) : suppliers.length === 0 ? (
-        <EmptyState
-          message="Belum ada supplier terdaftar."
-          actionLabel={!readOnly ? 'Tambah Supplier' : undefined}
-          onAction={!readOnly ? handleOpenCreate : undefined}
-        />
-      ) : filteredSuppliers.length === 0 ? (
-        <EmptyState message="Tidak ada supplier di kategori ini." />
-      ) : (
-        <div className="space-y-2.5">
-          {filteredSuppliers.map((sup) => (
-            <div
-              key={sup.id}
-              className="rounded-xl border border-border bg-surface p-3 space-y-2"
-            >
-              <div className="flex items-start justify-between gap-2">
-                <div className="min-w-0 space-y-1">
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    <span className="text-sm font-semibold text-text truncate">{sup.name}</span>
-                    <Badge variant={sup.is_po_agrinas ? 'primary' : 'mute'}>
-                      {sup.is_po_agrinas ? 'PO Agrinas' : 'Supplier Lain'}
-                    </Badge>
-                    <Badge variant={sup.is_active !== false ? 'ok' : 'mute'}>
-                      {sup.is_active !== false ? 'Aktif' : 'Nonaktif'}
-                    </Badge>
-                    <Badge variant="mute">
-                      {Number(sup.payment_term_days || 0) > 0 ? (
-                        <Num value={sup.payment_term_days} prefix="Tempo " suffix=" hr" />
-                      ) : (
-                        'Tunai'
-                      )}
-                    </Badge>
-                  </div>
-                  {sup.phone && (
-                    <div className="flex items-center gap-1.5 text-xs text-text-2 tabular-nums">
-                      <Phone className="h-3.5 w-3.5 text-text-3" aria-hidden="true" />
-                      <a
-                        href={buildWaUrl(sup.phone)}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="hover:text-primary-700 hover:underline"
-                      >
-                        {sup.phone}
-                      </a>
-                    </div>
-                  )}
-                  {sup.address && <p className="text-xs text-text-3">{sup.address}</p>}
-                </div>
-
-                {!readOnly && (
-                  <div className="flex items-center gap-1 shrink-0">
+            {editingSupplier && (
+              <label
+                htmlFor="supplier-active-switch"
+                className="flex min-h-11 cursor-pointer items-center justify-between gap-3 rounded-lg border border-border bg-surface px-3.5 py-2 text-sm text-text"
+              >
+                <span className="font-medium">Supplier aktif</span>
+                <Switch
+                  id="supplier-active-switch"
+                  checked={form.is_active}
+                  onChange={(nextVal) => setForm((prev) => ({ ...prev, is_active: nextVal }))}
+                  aria-label="Supplier aktif"
+                />
+              </label>
+            )}
+          </form>
+        ) : (
+          <>
+            {suppliers.length > 0 && (
+              <div
+                className="no-scrollbar flex flex-nowrap items-center gap-1.5 overflow-x-auto pb-1"
+                role="group"
+                aria-label="Filter asal supplier"
+              >
+                {SUPPLIER_FILTERS.map((f) => {
+                  const active = originFilter === f.id;
+                  return (
                     <button
+                      key={f.id}
                       type="button"
-                      onClick={() => handleOpenEdit(sup)}
-                      className="min-h-11 min-w-11 inline-flex items-center justify-center rounded-lg text-text-2 hover:bg-surface-3 hover:text-text cursor-pointer"
-                      aria-label={`Ubah ${sup.name}`}
+                      onClick={() => setOriginFilter(f.id)}
+                      className={`min-h-11 shrink-0 rounded-lg border px-3 text-xs font-semibold transition-colors cursor-pointer ${
+                        active
+                          ? 'border-primary-700 bg-primary-700 text-white'
+                          : 'border-border bg-surface text-text-2 hover:bg-surface-3 hover:text-text'
+                      }`}
                     >
-                      <Pencil className="h-4 w-4" aria-hidden="true" />
+                      {f.label}
                     </button>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setConfirmDeleteId(confirmDeleteId === sup.id ? null : sup.id)
-                      }
-                      className="min-h-11 min-w-11 inline-flex items-center justify-center rounded-lg text-text-2 hover:bg-primary-50 hover:text-primary-700 cursor-pointer"
-                      aria-label={`Hapus ${sup.name}`}
-                    >
-                      <Trash2 className="h-4 w-4" aria-hidden="true" />
-                    </button>
-                  </div>
-                )}
+                  );
+                })}
               </div>
+            )}
 
-              {!readOnly && (
-                <div className="border-t border-border pt-1">
-                  <label
-                    htmlFor={`supplier-agrinas-switch-${sup.id}`}
-                    className="flex min-h-11 cursor-pointer items-center justify-between gap-3 text-xs font-medium text-text-2"
+            {loading ? (
+              <div className="py-8 text-center text-sm text-text-3">Memuat daftar supplier...</div>
+            ) : suppliers.length === 0 ? (
+              <EmptyState
+                message="Belum ada supplier terdaftar."
+                actionLabel={!readOnly ? 'Tambah Supplier' : undefined}
+                onAction={!readOnly ? handleOpenCreate : undefined}
+              />
+            ) : filteredSuppliers.length === 0 ? (
+              <EmptyState message="Tidak ada supplier di kategori ini." />
+            ) : (
+              <div className="space-y-2.5">
+                {filteredSuppliers.map((sup) => (
+                  <div
+                    key={sup.id}
+                    className="rounded-xl border border-border bg-surface p-3.5 space-y-2.5"
                   >
-                    <span>PO Agrinas</span>
-                    <SlideSwitch
-                      id={`supplier-agrinas-switch-${sup.id}`}
-                      checked={Boolean(sup.is_po_agrinas)}
-                      disabled={togglingAgrinasId === sup.id}
-                      onChange={(nextVal) => handleTogglePoAgrinas(sup, nextVal)}
-                      aria-label={`PO Agrinas ${sup.name}`}
-                    />
-                  </label>
-                </div>
-              )}
+                    <div className="space-y-1.5">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="text-sm font-semibold text-text break-words">
+                          {sup.name}
+                        </span>
+                        <Badge variant={sup.is_po_agrinas ? 'primary' : 'mute'}>
+                          {sup.is_po_agrinas ? 'PO Agrinas' : 'Supplier Lain'}
+                        </Badge>
+                        <Badge variant={sup.is_active !== false ? 'ok' : 'mute'}>
+                          {sup.is_active !== false ? 'Aktif' : 'Nonaktif'}
+                        </Badge>
+                        <Badge variant="mute">
+                          {Number(sup.payment_term_days || 0) > 0 ? (
+                            <Num value={sup.payment_term_days} prefix="Tempo " suffix=" hr" />
+                          ) : (
+                            'Tunai'
+                          )}
+                        </Badge>
+                      </div>
+                      {sup.phone && (
+                        <div className="flex items-center gap-1.5 text-xs text-text-2 tabular-nums">
+                          <Phone className="h-3.5 w-3.5 text-text-3" aria-hidden="true" />
+                          <a
+                            href={buildWaUrl(sup.phone)}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="hover:text-primary-700 hover:underline"
+                          >
+                            {sup.phone}
+                          </a>
+                        </div>
+                      )}
+                      {sup.address && <p className="text-xs text-text-3">{sup.address}</p>}
+                    </div>
 
-              {confirmDeleteId === sup.id && !readOnly && (
-                <div className="flex items-center justify-between gap-2 rounded-lg bg-primary-50 px-3 py-2 text-xs">
-                  <span className="font-medium text-primary-800">Hapus supplier ini?</span>
-                  <div className="flex items-center gap-1.5">
-                    <Button
-                      type="button"
-                      variant="secondary"
-                      size="sm"
-                      onClick={() => setConfirmDeleteId(null)}
-                    >
-                      Batal
-                    </Button>
-                    <Button
-                      type="button"
-                      variant="primary"
-                      size="sm"
-                      disabled={deletingId === sup.id}
-                      onClick={() => handleConfirmDelete(sup.id)}
-                    >
-                      {deletingId === sup.id ? 'Menghapus...' : 'Ya, Hapus'}
-                    </Button>
+                    {!readOnly &&
+                      (confirmDeleteId === sup.id ? (
+                        <div className="space-y-2 rounded-lg border border-primary-700/30 bg-primary-50 p-2.5 text-xs">
+                          <span className="block font-semibold text-primary-800">
+                            Hapus supplier ini?
+                          </span>
+                          <div className="grid grid-cols-2 gap-2">
+                            <Button
+                              type="button"
+                              variant="secondary"
+                              size="sm"
+                              className="min-h-11 w-full"
+                              onClick={() => setConfirmDeleteId(null)}
+                            >
+                              Batal
+                            </Button>
+                            <Button
+                              type="button"
+                              variant="primary"
+                              size="sm"
+                              className="min-h-11 w-full"
+                              disabled={deletingId === sup.id}
+                              onClick={() => handleConfirmDelete(sup.id)}
+                            >
+                              {deletingId === sup.id ? 'Menghapus...' : 'Ya, Hapus'}
+                            </Button>
+                          </div>
+                        </div>
+                      ) : (
+                        <div className="grid grid-cols-2 gap-2 border-t border-border pt-2.5">
+                          <Button
+                            type="button"
+                            variant="secondary"
+                            size="sm"
+                            onClick={() => handleOpenEdit(sup)}
+                            aria-label={`Ubah ${sup.name}`}
+                            className="min-h-11 w-full"
+                          >
+                            <Pencil className="h-4 w-4" aria-hidden="true" />
+                            <span>Ubah</span>
+                          </Button>
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="sm"
+                            onClick={() => setConfirmDeleteId(sup.id)}
+                            aria-label={`Hapus ${sup.name}`}
+                            className="min-h-11 w-full text-primary-700 hover:bg-primary-50"
+                          >
+                            <Trash2 className="h-4 w-4" aria-hidden="true" />
+                            <span>Hapus</span>
+                          </Button>
+                        </div>
+                      ))}
                   </div>
-                </div>
-              )}
-            </div>
-          ))}
-        </div>
-      )}
-    </div>
+                ))}
+              </div>
+            )}
+          </>
+        )}
+      </div>
+    </Sheet>
   );
 }
 
@@ -532,32 +513,18 @@ export function SuppliersSheet({
   defaultStartCreating = false,
   onChanged,
 }) {
+  if (!open) return null;
   return (
-    <Sheet
+    <SuppliersSheetContent
+      key={`${villageId || 'none'}:${defaultStartCreating ? 'new' : 'list'}`}
       open={open}
       onClose={onClose}
-      title="Data Supplier"
-      mobileFull
-      footer={
-        <div className="flex justify-end">
-          <Button type="button" variant="secondary" onClick={onClose}>
-            Tutup
-          </Button>
-        </div>
-      }
-    >
-      {open && (
-        <SuppliersSheetBody
-          key={`${villageId || 'none'}:${defaultStartCreating ? 'new' : 'list'}`}
-          onClose={onClose}
-          villageId={villageId}
-          initialSuppliers={initialSuppliers}
-          readOnly={readOnly}
-          defaultStartCreating={defaultStartCreating}
-          onChanged={onChanged}
-        />
-      )}
-    </Sheet>
+      villageId={villageId}
+      initialSuppliers={initialSuppliers}
+      readOnly={readOnly}
+      defaultStartCreating={defaultStartCreating}
+      onChanged={onChanged}
+    />
   );
 }
 

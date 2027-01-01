@@ -3500,7 +3500,8 @@ describe('Admin: CRUD Transaksi / Orders (S14)', () => {
     expect(editHtml).toContain('Rp 144.000');
     expect(editHtml).toContain('Simpan Perubahan');
     expect(editHtml).toContain('Ringkasan belanja mengambang');
-    expect(editHtml).toContain('Lihat Item');
+    expect(editHtml).toContain('1. Item');
+    expect(editHtml).toContain('2. Data &amp; Bayar');
     expect(editHtml).toContain('Isi Data');
     expect(editHtml).toContain('order-customer-section');
   });
@@ -6721,9 +6722,9 @@ describe('Pembatasan Pembelian Produk per KDKMP Desa', () => {
     expect(productsPageHtml).toContain('Master');
     expect(productsPageHtml).toContain('Tersedia');
     expect(productsPageHtml).toContain('Stok <span class="tabular-nums">20</span>');
-    expect(productsPageHtml).toContain('<span>Unggulan</span>');
-    expect(productsPageHtml).toContain('<span>Poster</span>');
-    expect(productsPageHtml).toContain('<span>Hapus</span>');
+    expect(productsPageHtml).toContain('aria-label="Ubah Gas LPG 3 Kg"');
+    expect(productsPageHtml).toContain('aria-label="Aksi lainnya Gas LPG 3 Kg"');
+    expect(productsPageHtml).toContain('aria-label="Hapus Gas LPG 3 Kg"');
   });
 
   it('renders NIK/KK verification in AdminOrderFormPage for limited items, hides it for unrestricted items, and shows NIK/KK in OrderDetailsSheet', () => {
@@ -8070,6 +8071,378 @@ describe('Editable Completed Orders, Optional Buyer Name, & Default Pickup (0030
     expect(html).toContain('text-base md:text-sm');
     expect(html).toContain('Rp 3.700');
     expect(html).toContain('+ ctn');
+  });
+
+  it('Tahap 1 mobile UX: moves mobile header actions into Menu Lainnya sheet and renders compact KPI + card lists on AdminSummaryPage', () => {
+    const authState = {
+      isLoading: false,
+      session: {
+        is_demo: true,
+        user: { id: SUPER_ADMIN_USER_ID, email: 'superadmin@kdkmp-gresik.id' },
+      },
+      admin: { user_id: SUPER_ADMIN_USER_ID, role: 'super_admin', village_id: null },
+      villages: [GOLOKAN],
+    };
+
+    const html = renderToStaticMarkup(
+      <MemoryRouter initialEntries={['/admin']}>
+        <Routes>
+          <Route
+            path="/admin/*"
+            element={
+              <AdminApp
+                initialAuthState={authState}
+                initialMoreOpen={true}
+                initialPwaState={{
+                  canPrompt: true,
+                  isStandalone: false,
+                  isInstalled: false,
+                }}
+                initialSummary={{ total: 10, ready: 8, habis: 1, preOrder: 1 }}
+                initialSalesReport={{
+                  summary: { order_count: 12, net_sales: 1450000, average_order_value: 120833 },
+                }}
+                initialStats={{
+                  period_days: 7,
+                  summary: { checkout_count: 18, total_value: 2100000, average_value: 116667 },
+                  top_products: [
+                    { product_id: 'p-1', name: 'Beras Pandan Wangi 5kg', qty: 10, total_value: 720000 },
+                  ],
+                  daily_stats: [],
+                  by_village: [
+                    {
+                      village_id: 'v-1',
+                      village_name: 'KDKMP Desa Golokan',
+                      subdistrict_name: 'Sidayu',
+                      checkout_count: 18,
+                      total_value: 2100000,
+                    },
+                  ],
+                  by_subdistrict: [
+                    {
+                      subdistrict_id: 'sidayu',
+                      subdistrict_name: 'Sidayu',
+                      checkout_count: 18,
+                      total_value: 2100000,
+                    },
+                  ],
+                }}
+              />
+            }
+          />
+        </Routes>
+      </MemoryRouter>
+    );
+
+    // Header actions hidden on mobile (< md), moved to Menu Lainnya sheet
+    expect(html).toContain('hidden md:flex shrink-0 items-center gap-2');
+    expect(html).toContain('Akun &amp; Aplikasi');
+    expect(html).toContain('Ganti Kata Sandi');
+    expect(html).toContain('Instal Aplikasi');
+    expect(html).toContain('pb-[env(safe-area-inset-bottom)]');
+
+    // Compact mobile KPI layout & full-width period selector
+    expect(html).toContain('grid w-full grid-cols-3 gap-1.5');
+    expect(html).toContain('col-span-2 order-first');
+    expect(html).toContain('aria-label="Daftar top 5 produk mobile"');
+    expect(html).toContain('aria-label="Peringkat koperasi mobile"');
+    expect(html).toContain('min-h-11 md:min-h-9 flex-1 sm:flex-initial');
+  });
+
+  it('Tahap 2 mobile UX: hides mobile bottom nav on form routes, removes 1-tap cancel on order mobile cards, and renders 2-step order & PO mobile UX', () => {
+    const villageAuthState = {
+      isLoading: false,
+      session: {
+        is_demo: true,
+        user: { id: ADMIN_GOLOKAN_ID, email: 'golokan@kdkmp-gresik.id' },
+      },
+      admin: { user_id: ADMIN_GOLOKAN_ID, role: 'village_admin', village_id: GOLOKAN.id },
+      activeVillage: GOLOKAN,
+      villages: [GOLOKAN],
+    };
+
+    // 1. Mobile bottom nav hidden on Create Order & Create PO routes, shown on list route
+    const orderCreateLayoutHtml = renderToStaticMarkup(
+      <MemoryRouter initialEntries={['/admin/transaksi/tambah']}>
+        <Routes>
+          <Route
+            path="/admin/*"
+            element={
+              <AdminApp
+                initialAuthState={villageAuthState}
+                initialProducts={[]}
+              />
+            }
+          />
+        </Routes>
+      </MemoryRouter>
+    );
+    expect(orderCreateLayoutHtml).not.toContain('aria-label="Navigasi Bawah Admin"');
+    expect(orderCreateLayoutHtml).toContain('aria-label="Langkah form transaksi"');
+    expect(orderCreateLayoutHtml).toContain('fixed inset-x-0 bottom-0 z-40');
+
+    const poCreateLayoutHtml = renderToStaticMarkup(
+      <MemoryRouter initialEntries={['/admin/pembelian/tambah']}>
+        <Routes>
+          <Route
+            path="/admin/*"
+            element={
+              <AdminApp
+                initialAuthState={villageAuthState}
+                initialProducts={[]}
+                initialSuppliers={[]}
+              />
+            }
+          />
+        </Routes>
+      </MemoryRouter>
+    );
+    expect(poCreateLayoutHtml).not.toContain('aria-label="Navigasi Bawah Admin"');
+    expect(poCreateLayoutHtml).toContain('aria-label="Ringkasan simpan catatan PO"');
+    expect(poCreateLayoutHtml).toContain('min-h-11 min-w-11');
+
+    // 2. AdminOrdersPage mobile cards omit 1-tap Batalkan button (safe 2-col Detail + Edit)
+    const pendingOrder = {
+      id: 'ord-m-1',
+      order_number: 'ORD-20270101-001',
+      village_id: GOLOKAN.id,
+      customer_name: 'Ibu Sari',
+      delivery_method: 'Ambil di Koperasi',
+      payment_method: 'COD',
+      items: [{ product_id: 'p-1', name: 'Beras 5kg', qty: 2, price: 72000, unit: 'sak' }],
+      items_count: 2,
+      total: 144000,
+      status: 'pending',
+      created_at: '2027-01-01T08:00:00+07:00',
+    };
+    const ordersListHtml = renderToStaticMarkup(
+      <MemoryRouter>
+        <AdminOrdersPage initialOrders={[pendingOrder]} />
+      </MemoryRouter>
+    );
+    const mobileCardsSection = ordersListHtml.split('aria-label="Tabel transaksi desktop"')[0];
+    expect(mobileCardsSection).toContain('grid grid-cols-2 gap-2');
+    expect(mobileCardsSection).not.toContain('>Batalkan<');
+
+    // 3. AdminPurchaseOrdersPage compact 3-col summary + single-row scrollable status tabs
+    const poListHtml = renderToStaticMarkup(
+      <MemoryRouter>
+        <AdminPurchaseOrdersPage initialPurchaseOrders={[]} initialSuppliers={[]} />
+      </MemoryRouter>
+    );
+    expect(poListHtml).toContain('grid grid-cols-3 gap-2 sm:gap-3');
+    expect(poListHtml).toContain('flex-nowrap items-center gap-1.5 overflow-x-auto');
+
+    // 4. PurchaseOrderFormPage renders direct stepper + 44px touch targets for draft items
+    const poEditHtml = renderToStaticMarkup(
+      <MemoryRouter initialEntries={['/admin/pembelian/po-1']}>
+        <PurchaseOrderFormPage
+          defaultVillageId={GOLOKAN.id}
+          initialProducts={[{ id: 'p-1', name: 'Beras 5kg', unit: 'sak', stock_qty: 10 }]}
+          initialSuppliers={[]}
+          initialPo={{
+            id: 'po-1',
+            po_number: 'PO-20270101-0001',
+            village_id: GOLOKAN.id,
+            status: 'draft',
+            purchase_date: '2027-01-01',
+            items: [
+              {
+                id: 'poi-1',
+                product_id: 'p-1',
+                product_name: 'Beras 5kg',
+                product_unit: 'sak',
+                current_stock_qty: 10,
+                qty_ordered: 5,
+              },
+            ],
+          }}
+        />
+      </MemoryRouter>
+    );
+    expect(poEditHtml).toContain('aria-label="Kurangi jumlah Beras 5kg"');
+    expect(poEditHtml).toContain('aria-label="Tambah jumlah Beras 5kg"');
+    expect(poEditHtml).toContain('aria-label="Jumlah Beras 5kg"');
+
+    // 5. SuppliersSheet create form renders focused form with sticky footer Simpan Supplier & 44px Switch
+    const supplierCreateHtml = renderToStaticMarkup(
+      <SuppliersSheet
+        open={true}
+        onClose={() => {}}
+        villageId={GOLOKAN.id}
+        initialSuppliers={[]}
+        defaultStartCreating={true}
+      />
+    );
+    expect(supplierCreateHtml).toContain('Supplier Baru');
+    expect(supplierCreateHtml).toContain('Simpan Supplier');
+    expect(supplierCreateHtml).toContain('form="supplier-editor-form"');
+    expect(supplierCreateHtml).toContain('min-h-11 min-w-11');
+  });
+
+  it('Tahap 3 mobile UX: compact product cards, accordion mobile forms, locked master summary, safe stock card draft, and mobile report lists', async () => {
+    const categories = await getAdminCategories(GOLOKAN.id, {
+      isDemo: true,
+      actorUserId: ADMIN_GOLOKAN_ID,
+    });
+
+    // 1. ProductFormSheet (create & locked master edit)
+    const createProdHtml = renderToStaticMarkup(
+      <ProductFormSheet
+        open={true}
+        onClose={() => {}}
+        categories={categories}
+        villageId={GOLOKAN.id}
+        isDemo={true}
+        actorUserId={ADMIN_GOLOKAN_ID}
+      />
+    );
+    expect(createProdHtml).toContain('top-0 h-dvh max-h-dvh');
+    expect(createProdHtml).toContain('Opsi Lanjutan (Barcode, HPP, Kemasan, Batas, Deskripsi)');
+    expect(createProdHtml).toContain('grid grid-cols-2 gap-3');
+    expect(createProdHtml).toContain('min-h-11 min-w-11');
+
+    const lockedMasterHtml = renderToStaticMarkup(
+      <ProductFormSheet
+        open={true}
+        onClose={() => {}}
+        initialProduct={{
+          id: 'prod-adopted-1',
+          village_id: GOLOKAN.id,
+          master_product_id: 'master-1',
+          name: 'Beras SPHP 5kg',
+          price: 62500,
+          unit: 'sak',
+          stock_status: 'ready',
+          track_stock: true,
+          stock_qty: 12,
+          min_stock: 3,
+        }}
+        categories={categories}
+        villageId={GOLOKAN.id}
+        isDemo={true}
+        actorUserId={ADMIN_GOLOKAN_ID}
+      />
+    );
+    expect(lockedMasterHtml).toContain('Lihat Detail Master');
+    expect(lockedMasterHtml).toContain('Data produk master dikelola Super Admin');
+
+    // 2. MasterProductFormSheet mobileFull + 44px status switch + accordion
+    const masterCreateHtml = renderToStaticMarkup(
+      <MasterProductFormSheet
+        open={true}
+        onClose={() => {}}
+        categories={categories}
+        isDemo={true}
+        actorUserId={SUPER_ADMIN_USER_ID}
+      />
+    );
+    expect(masterCreateHtml).toContain('top-0 h-dvh max-h-dvh');
+    expect(masterCreateHtml).toContain('Opsi Lanjutan (Barcode, HPP, Kemasan, Deskripsi)');
+    expect(masterCreateHtml).toContain('min-h-11 min-w-20');
+
+    // 3. Quick Price sticky bar on AdminProductsPage
+    const quickPriceHtml = renderToStaticMarkup(
+      <MemoryRouter initialEntries={['/admin/produk']}>
+        <AuthProvider
+          initialState={{
+            isLoading: false,
+            session: { is_demo: true, user: { id: ADMIN_GOLOKAN_ID } },
+            admin: { user_id: ADMIN_GOLOKAN_ID, role: 'village_admin', village_id: GOLOKAN.id },
+            villages: [GOLOKAN],
+          }}
+        >
+          <AdminProductsPage
+            initialProducts={[
+              {
+                id: 'p-qp-1',
+                village_id: GOLOKAN.id,
+                name: 'Gula Pasir 1kg',
+                price: 17500,
+                unit: 'kg',
+                stock_status: 'ready',
+              },
+            ]}
+            initialCategories={[]}
+            initialQuickPriceMode={true}
+          />
+        </AuthProvider>
+      </MemoryRouter>
+    );
+    expect(quickPriceHtml).toContain('Simpan Harga');
+    expect(quickPriceHtml).toContain('form="quick-price-form"');
+
+    // 4. StockCardSheet includes note presets and 4-col step buttons
+    const stockCardHtml = renderToStaticMarkup(
+      <StockCardSheet
+        open={true}
+        onClose={() => {}}
+        product={{
+          id: 'p-sc-1',
+          village_id: GOLOKAN.id,
+          name: 'Minyak 1L',
+          unit: 'liter',
+          stock_status: 'ready',
+          track_stock: true,
+          stock_qty: 10,
+          min_stock: 3,
+        }}
+        villageId={GOLOKAN.id}
+        isDemo={true}
+        initialMovements={[]}
+      />
+    );
+    expect(stockCardHtml).toContain('Penjualan di tempat / POS asli');
+    expect(stockCardHtml).toContain('Koreksi hitung fisik');
+    expect(stockCardHtml).toContain('grid grid-cols-4 gap-1.5');
+
+    // 5. AdminReportsPage mobile vertical lists (sales + inventory + super admin area)
+    const [salesRep, invRep] = await Promise.all([
+      getOperationalReport(
+        { villageId: null, section: 'sales', isSuperAdmin: true },
+        { isDemo: true, actorUserId: SUPER_ADMIN_USER_ID }
+      ),
+      getOperationalReport(
+        { villageId: GOLOKAN.id, section: 'inventory' },
+        { isDemo: true, actorUserId: ADMIN_GOLOKAN_ID }
+      ),
+    ]);
+
+    const superSalesHtml = renderToStaticMarkup(
+      <MemoryRouter initialEntries={['/admin/laporan']}>
+        <AuthProvider
+          initialState={{
+            isLoading: false,
+            session: { is_demo: true, user: { id: SUPER_ADMIN_USER_ID } },
+            admin: { user_id: SUPER_ADMIN_USER_ID, role: 'super_admin', village_id: null },
+            villages: [GOLOKAN],
+          }}
+        >
+          <AdminReportsPage initialReport={salesRep} initialSection="sales" />
+        </AuthProvider>
+      </MemoryRouter>
+    );
+    expect(superSalesHtml).toContain('flex-nowrap gap-1.5 overflow-x-auto');
+    expect(superSalesHtml).toContain('aria-label="Rincian harian mobile"');
+    expect(superSalesHtml).toContain('aria-label="Rekap per KDKMP mobile"');
+    expect(superSalesHtml).toContain('hidden overflow-x-auto md:block print:block');
+
+    const invHtml = renderToStaticMarkup(
+      <MemoryRouter initialEntries={['/admin/laporan?tab=inventory']}>
+        <AuthProvider
+          initialState={{
+            isLoading: false,
+            session: { is_demo: true, user: { id: ADMIN_GOLOKAN_ID } },
+            admin: { user_id: ADMIN_GOLOKAN_ID, role: 'village_admin', village_id: GOLOKAN.id },
+            villages: [GOLOKAN],
+          }}
+        >
+          <AdminReportsPage initialReport={invRep} initialSection="inventory" />
+        </AuthProvider>
+      </MemoryRouter>
+    );
+    expect(invHtml).toContain('grid grid-cols-3 gap-2 sm:gap-3');
+    expect(invHtml).toContain('aria-label="Ringkasan mutasi stok mobile"');
   });
 });
 

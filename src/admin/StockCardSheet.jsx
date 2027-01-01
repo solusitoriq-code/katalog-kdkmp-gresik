@@ -147,9 +147,21 @@ export function StockCardSheet({
   const currentQty = Number(activeProduct?.stock_qty ?? 0);
   const displayedQtyInput =
     qtyDraft !== null ? qtyDraft : formatDigitsInput(currentQty);
+  const parsedDraftQty =
+    displayedQtyInput.trim() === ''
+      ? 0
+      : (parseFormattedInt(displayedQtyInput) ?? currentQty);
+  const draftDelta = parsedDraftQty - currentQty;
+  const hasPendingDraft = qtyDraft !== null && draftDelta !== 0;
   const lowStock = isLowStock(activeProduct);
   const statusMeta =
     STOCK_STATUS_BADGE[activeProduct?.stock_status] || STOCK_STATUS_BADGE.ready;
+
+  const handleStepDraftQty = (delta) => {
+    const nextQty = Math.max(0, parsedDraftQty + delta);
+    setQtyDraft(formatDigitsInput(nextQty));
+    setSubmitError('');
+  };
 
   const applyStockAdjustment = async (newQty, customNote) => {
     if (!activeProduct?.id || saving || readOnly) return;
@@ -207,8 +219,9 @@ export function StockCardSheet({
       onClose={onClose}
       title="Kartu Stok"
       mobileFull
+      closeOnBackdrop={!hasPendingDraft && !noteInput.trim()}
       footer={
-        <div className="flex items-center justify-between gap-2">
+        <div className="flex w-full items-center justify-between gap-3">
           {!readOnly && activeProduct?.id ? (
             <a
               href={`/admin/pembelian/tambah?product=${encodeURIComponent(activeProduct.id)}`}
@@ -219,8 +232,9 @@ export function StockCardSheet({
                   navigate(`/admin/pembelian/tambah?product=${encodeURIComponent(activeProduct.id)}`);
                 }
               }}
+              className="flex-1 sm:flex-initial"
             >
-              <Button type="button" variant="primary">
+              <Button type="button" variant="primary" className="min-h-11 w-full sm:w-auto">
                 <Truck className="h-4 w-4" aria-hidden="true" />
                 Catatan PO
               </Button>
@@ -228,7 +242,7 @@ export function StockCardSheet({
           ) : (
             <span />
           )}
-          <Button type="button" variant="secondary" onClick={onClose}>
+          <Button type="button" variant="secondary" onClick={onClose} className="min-h-11 shrink-0">
             Tutup
           </Button>
         </div>
@@ -281,20 +295,15 @@ export function StockCardSheet({
               onSubmit={handleSubmitForm}
               className="space-y-3 rounded-xl border border-border bg-surface p-3.5"
             >
-              <div className="flex items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="text-xs font-bold uppercase tracking-wide text-text-2">
                   Penyesuaian Stok Manual
                 </span>
-                <div className="flex flex-wrap items-center gap-1.5">
+                <div className="grid grid-cols-4 gap-1.5 w-full sm:w-auto sm:flex sm:items-center">
                   <button
                     type="button"
-                    disabled={saving || currentQty <= 0}
-                    onClick={() =>
-                      applyStockAdjustment(
-                        Math.max(0, currentQty - 1),
-                        noteInput.trim() || 'Koreksi cepat (-1)'
-                      )
-                    }
+                    disabled={saving || parsedDraftQty <= 0}
+                    onClick={() => handleStepDraftQty(-1)}
                     aria-label="Kurangi 1 stok"
                     className="inline-flex min-h-11 min-w-11 items-center justify-center gap-0.5 rounded-lg border border-border bg-surface px-2.5 text-xs font-bold text-text transition hover:bg-surface-3 disabled:opacity-40 cursor-pointer"
                   >
@@ -306,12 +315,7 @@ export function StockCardSheet({
                       key={step}
                       type="button"
                       disabled={saving}
-                      onClick={() =>
-                        applyStockAdjustment(
-                          currentQty + step,
-                          noteInput.trim() || `Koreksi cepat (+${step})`
-                        )
-                      }
+                      onClick={() => handleStepDraftQty(step)}
                       aria-label={`Tambah ${step} stok`}
                       className="inline-flex min-h-11 min-w-11 items-center justify-center gap-0.5 rounded-lg border border-border bg-surface px-2.5 text-xs font-bold text-primary-700 transition hover:bg-primary-50 disabled:opacity-40 cursor-pointer"
                     >
@@ -321,6 +325,28 @@ export function StockCardSheet({
                   ))}
                 </div>
               </div>
+
+              {hasPendingDraft && (
+                <div
+                  role="status"
+                  className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-surface-3 px-3 py-2 text-xs"
+                >
+                  <span className="font-semibold text-text tabular-nums">
+                    Stok: <Num value={currentQty} /> &rarr; <Num value={parsedDraftQty} /> (
+                    <span className={draftDelta > 0 ? 'text-ok-700' : 'text-primary-700'}>
+                      <Num value={draftDelta} prefix={draftDelta > 0 ? '+' : ''} />
+                    </span>
+                    )
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setQtyDraft(null)}
+                    className="min-h-9 px-2 text-xs font-semibold text-text-2 hover:text-text cursor-pointer"
+                  >
+                    Reset
+                  </button>
+                </div>
+              )}
 
               <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
                 <Input
@@ -344,13 +370,27 @@ export function StockCardSheet({
                 />
               </div>
 
+              <div className="flex flex-wrap gap-1.5">
+                {['Penjualan di tempat / POS asli', 'Koreksi hitung fisik'].map((preset) => (
+                  <button
+                    key={preset}
+                    type="button"
+                    disabled={saving}
+                    onClick={() => setNoteInput(preset)}
+                    className="inline-flex min-h-11 md:min-h-9 items-center rounded-lg border border-border bg-surface-3 px-3 text-xs font-medium text-text-2 transition hover:border-primary-700 hover:bg-primary-50 hover:text-primary-700 cursor-pointer"
+                  >
+                    {preset}
+                  </button>
+                ))}
+              </div>
+
               <div className="flex justify-end">
                 <Button
                   type="submit"
                   variant="primary"
                   size="sm"
                   disabled={saving}
-                  className="min-h-11"
+                  className="min-h-11 w-full sm:w-auto"
                 >
                   {saving ? 'Menyimpan...' : 'Simpan Koreksi'}
                 </Button>

@@ -15,6 +15,7 @@ import {
   ImagePlus,
   Users,
   Download,
+  LogOut,
 } from 'lucide-react';
 import { Badge, Button, Sheet } from '../components/ui';
 import {
@@ -55,6 +56,7 @@ export function AdminLayout({
   children,
   initialPasswordModalOpen = false,
   initialInstallSheetOpen = false,
+  initialMoreOpen = false,
   initialPwaState = null,
   initialPwaPlatform = null,
 }) {
@@ -72,7 +74,8 @@ export function AdminLayout({
         ? detectPwaPlatform(navigator.userAgent, navigator.maxTouchPoints)
         : { os: 'desktop', browser: 'chrome', isInApp: false })
   );
-  const [isMoreOpen, setIsMoreOpen] = useState(false);
+  const [isMoreOpen, setIsMoreOpen] = useState(initialMoreOpen);
+  const [confirmMobileSignOut, setConfirmMobileSignOut] = useState(false);
   const pwaInstall = usePwaInstall();
   const effectivePwa = initialPwaState ?? pwaInstall;
   const showInstallButton =
@@ -163,6 +166,14 @@ export function AdminLayout({
     [location.pathname, mobileMoreItems]
   );
 
+  const hideMobileBottomNav = useMemo(() => {
+    const path = location.pathname || '';
+    return (
+      /^\/admin\/transaksi\/(tambah|[^/]+\/edit)\/?$/.test(path) ||
+      /^\/admin\/pembelian\/[^/]+\/?$/.test(path)
+    );
+  }, [location.pathname]);
+
   return (
     <div className="min-h-dvh bg-surface text-text">
       <header className="sticky top-0 z-30 border-b border-border bg-surface">
@@ -183,7 +194,7 @@ export function AdminLayout({
             </span>
           </div>
 
-          <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
+          <div className="hidden md:flex shrink-0 items-center gap-2">
             {showInstallButton && (
               <Button
                 type="button"
@@ -192,15 +203,13 @@ export function AdminLayout({
                 onClick={handleInstallClick}
                 title="Instal Aplikasi"
                 aria-label="Instal Aplikasi"
-                className="px-2.5 sm:px-3"
+                className="px-3"
               >
                 <Download
                   className="h-4 w-4 shrink-0 text-primary-700"
                   aria-hidden="true"
                 />
-                <span>
-                  Instal<span className="hidden sm:inline"> Aplikasi</span>
-                </span>
+                <span>Instal Aplikasi</span>
               </Button>
             )}
             <Button
@@ -210,17 +219,17 @@ export function AdminLayout({
               onClick={() => setIsPasswordModalOpen(true)}
               title="Ganti Kata Sandi"
               aria-label="Ganti Kata Sandi"
-              className="px-2.5 sm:px-3"
+              className="px-3"
             >
               <KeyRound className="h-4 w-4 shrink-0" aria-hidden="true" />
-              <span className="hidden sm:inline">Ganti Sandi</span>
+              <span>Ganti Sandi</span>
             </Button>
             <Button
               type="button"
               variant="secondary"
               size="sm"
               onClick={signOut}
-              className="px-2.5 sm:px-3"
+              className="px-3"
             >
               Keluar
             </Button>
@@ -278,97 +287,189 @@ export function AdminLayout({
           </nav>
         </aside>
 
-        <main className="min-w-0 flex-1 px-4 pt-5 pb-20 md:px-6 md:py-6 lg:px-8">
+        <main
+          className={`min-w-0 flex-1 px-4 pt-5 md:px-6 md:py-6 lg:px-8 ${
+            hideMobileBottomNav ? 'pb-6' : 'pb-20'
+          }`}
+        >
           <div className="mx-auto max-w-6xl">{children || <Outlet />}</div>
         </main>
       </div>
 
-      <nav
-        aria-label="Navigasi Bawah Admin"
-        className="fixed inset-x-0 bottom-0 z-30 flex h-14 items-stretch border-t border-border bg-surface md:hidden"
-      >
-        {mobilePrimaryItems.map((item) => {
-          const Icon = item.icon;
-          return (
-            <NavLink
-              key={item.to}
-              to={item.to}
-              end={item.end}
-              className={({ isActive }) =>
-                `flex h-14 min-h-11 flex-1 flex-col items-center justify-center gap-0.5 px-0.5 text-[10px] sm:text-[11px] transition-colors outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary-600 ${
-                  isActive
-                    ? 'font-semibold text-primary-700'
-                    : 'font-medium text-text-2 hover:text-text'
-                }`
-              }
-            >
-              <Icon className="h-5 w-5 shrink-0" aria-hidden="true" />
-              <span className="max-w-full truncate">
-                {item.mobileLabel || item.label}
-              </span>
-            </NavLink>
-          );
-        })}
-
-        <button
-          type="button"
-          onClick={() => setIsMoreOpen(true)}
-          aria-expanded={isMoreOpen}
-          className={`flex h-14 min-h-11 flex-1 flex-col items-center justify-center gap-0.5 px-0.5 text-[10px] sm:text-[11px] transition-colors outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary-600 cursor-pointer ${
-            isMoreActive
-              ? 'font-semibold text-primary-700'
-              : 'font-medium text-text-2 hover:text-text'
-          }`}
+      {!hideMobileBottomNav && (
+        <nav
+          aria-label="Navigasi Bawah Admin"
+          className="fixed inset-x-0 bottom-0 z-30 flex min-h-14 items-stretch border-t border-border bg-surface pb-[env(safe-area-inset-bottom)] md:hidden"
         >
-          <MoreHorizontal className="h-5 w-5 shrink-0" aria-hidden="true" />
-          <span className="max-w-full truncate">Lainnya</span>
-        </button>
-      </nav>
-
-      <Sheet
-        open={isMoreOpen}
-        onClose={() => setIsMoreOpen(false)}
-        title="Menu Lainnya"
-      >
-        <div className="space-y-1.5">
-          {mobileMoreItems.map((item) => {
+          {mobilePrimaryItems.map((item) => {
             const Icon = item.icon;
-            if (item.comingSoon) {
-              return (
-                <button
-                  key={item.to}
-                  type="button"
-                  disabled
-                  aria-disabled="true"
-                  className="flex min-h-11 w-full items-center justify-between rounded-lg border border-border bg-surface-3/40 px-3.5 py-2.5 text-sm text-text-3 opacity-70 cursor-not-allowed"
-                >
-                  <span className="flex items-center gap-3">
-                    <Icon className="h-5 w-5 shrink-0" aria-hidden="true" />
-                    <span className="font-medium">{item.label}</span>
-                  </span>
-                  <Badge variant="mute">Segera</Badge>
-                </button>
-              );
-            }
             return (
               <NavLink
                 key={item.to}
                 to={item.to}
                 end={item.end}
-                onClick={() => setIsMoreOpen(false)}
                 className={({ isActive }) =>
-                  `flex min-h-11 w-full items-center gap-3 rounded-lg border px-3.5 py-2.5 text-sm transition-colors ${
+                  `flex h-14 min-h-11 flex-1 flex-col items-center justify-center gap-0.5 px-0.5 text-[10px] sm:text-[11px] transition-colors outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary-600 ${
                     isActive
-                      ? 'border-primary-700 bg-primary-50 font-semibold text-primary-700'
-                      : 'border-border bg-surface font-medium text-text hover:bg-surface-3'
+                      ? 'font-semibold text-primary-700'
+                      : 'font-medium text-text-2 hover:text-text'
                   }`
                 }
               >
                 <Icon className="h-5 w-5 shrink-0" aria-hidden="true" />
-                <span>{item.label}</span>
+                <span className="max-w-full truncate">
+                  {item.mobileLabel || item.label}
+                </span>
               </NavLink>
             );
           })}
+
+          <button
+            type="button"
+            onClick={() => setIsMoreOpen(true)}
+            aria-expanded={isMoreOpen}
+            className={`flex h-14 min-h-11 flex-1 flex-col items-center justify-center gap-0.5 px-0.5 text-[10px] sm:text-[11px] transition-colors outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary-600 cursor-pointer ${
+              isMoreActive
+                ? 'font-semibold text-primary-700'
+                : 'font-medium text-text-2 hover:text-text'
+            }`}
+          >
+            <MoreHorizontal className="h-5 w-5 shrink-0" aria-hidden="true" />
+            <span className="max-w-full truncate">Lainnya</span>
+          </button>
+        </nav>
+      )}
+
+      <Sheet
+        open={isMoreOpen}
+        onClose={() => {
+          setIsMoreOpen(false);
+          setConfirmMobileSignOut(false);
+        }}
+        title="Menu Lainnya"
+      >
+        <div className="space-y-4">
+          <div className="space-y-1.5">
+            {mobileMoreItems.map((item) => {
+              const Icon = item.icon;
+              if (item.comingSoon) {
+                return (
+                  <button
+                    key={item.to}
+                    type="button"
+                    disabled
+                    aria-disabled="true"
+                    className="flex min-h-11 w-full items-center justify-between rounded-lg border border-border bg-surface-3/40 px-3.5 py-2.5 text-sm text-text-3 opacity-70 cursor-not-allowed"
+                  >
+                    <span className="flex items-center gap-3">
+                      <Icon className="h-5 w-5 shrink-0" aria-hidden="true" />
+                      <span className="font-medium">{item.label}</span>
+                    </span>
+                    <Badge variant="mute">Segera</Badge>
+                  </button>
+                );
+              }
+              return (
+                <NavLink
+                  key={item.to}
+                  to={item.to}
+                  end={item.end}
+                  onClick={() => {
+                    setIsMoreOpen(false);
+                    setConfirmMobileSignOut(false);
+                  }}
+                  className={({ isActive }) =>
+                    `flex min-h-11 w-full items-center gap-3 rounded-lg border px-3.5 py-2.5 text-sm transition-colors ${
+                      isActive
+                        ? 'border-primary-700 bg-primary-50 font-semibold text-primary-700'
+                        : 'border-border bg-surface font-medium text-text hover:bg-surface-3'
+                    }`
+                  }
+                >
+                  <Icon className="h-5 w-5 shrink-0" aria-hidden="true" />
+                  <span>{item.label}</span>
+                </NavLink>
+              );
+            })}
+          </div>
+
+          <div className="space-y-2 border-t border-border pt-3">
+            <div className="px-1 text-xs font-semibold uppercase tracking-wide text-text-3">
+              Akun &amp; Aplikasi
+            </div>
+
+            {showInstallButton && (
+              <button
+                type="button"
+                onClick={() => {
+                  setIsMoreOpen(false);
+                  setConfirmMobileSignOut(false);
+                  handleInstallClick();
+                }}
+                className="flex min-h-11 w-full items-center gap-3 rounded-lg border border-border bg-surface px-3.5 py-2.5 text-sm font-medium text-text transition-colors hover:bg-surface-3 cursor-pointer"
+              >
+                <Download
+                  className="h-5 w-5 shrink-0 text-primary-700"
+                  aria-hidden="true"
+                />
+                <span>Instal Aplikasi</span>
+              </button>
+            )}
+
+            <button
+              type="button"
+              onClick={() => {
+                setIsMoreOpen(false);
+                setConfirmMobileSignOut(false);
+                setIsPasswordModalOpen(true);
+              }}
+              className="flex min-h-11 w-full items-center gap-3 rounded-lg border border-border bg-surface px-3.5 py-2.5 text-sm font-medium text-text transition-colors hover:bg-surface-3 cursor-pointer"
+            >
+              <KeyRound className="h-5 w-5 shrink-0 text-text-2" aria-hidden="true" />
+              <span>Ganti Kata Sandi</span>
+            </button>
+
+            {confirmMobileSignOut ? (
+              <div className="space-y-2.5 rounded-xl border border-primary-700/30 bg-primary-50 p-3">
+                <p className="text-xs font-semibold text-primary-800">
+                  Keluar dari akun admin?
+                </p>
+                <div className="flex items-center gap-2">
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    size="sm"
+                    onClick={() => setConfirmMobileSignOut(false)}
+                    className="min-h-11 flex-1"
+                  >
+                    Batal
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="primary"
+                    size="sm"
+                    onClick={() => {
+                      setIsMoreOpen(false);
+                      setConfirmMobileSignOut(false);
+                      signOut?.();
+                    }}
+                    className="min-h-11 flex-1"
+                  >
+                    Ya, Keluar
+                  </Button>
+                </div>
+              </div>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setConfirmMobileSignOut(true)}
+                className="flex min-h-11 w-full items-center gap-3 rounded-lg border border-primary-700/30 bg-surface px-3.5 py-2.5 text-sm font-semibold text-primary-700 transition-colors hover:bg-primary-50 cursor-pointer"
+              >
+                <LogOut className="h-5 w-5 shrink-0" aria-hidden="true" />
+                <span>Keluar</span>
+              </button>
+            )}
+          </div>
         </div>
       </Sheet>
 

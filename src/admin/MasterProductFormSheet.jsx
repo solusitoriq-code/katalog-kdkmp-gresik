@@ -1,5 +1,5 @@
 import { useState, useId, useEffect, useMemo } from 'react';
-import { Camera, Trash2, Package, ScanBarcode } from 'lucide-react';
+import { Camera, Trash2, Package, ScanBarcode, ChevronDown } from 'lucide-react';
 import { Badge, Button, Input, Money, Num, Select, Sheet } from '../components/ui';
 import { ProductImage } from '../components/ProductImage';
 import {
@@ -127,6 +127,16 @@ export function MasterProductFormSheet({
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [errors, setErrors] = useState({});
   const [formError, setFormError] = useState('');
+  const [showAdvancedMobile, setShowAdvancedMobile] = useState(() =>
+    Boolean(
+      isEdit &&
+        (initialMasterProduct?.barcode ||
+          initialMasterProduct?.original_price ||
+          Number(initialMasterProduct?.cost_price) > 0 ||
+          initialMasterProduct?.pack_unit ||
+          initialMasterProduct?.description)
+    )
+  );
 
   const categoryOptions = useMemo(
     () => [
@@ -261,6 +271,14 @@ export function MasterProductFormSheet({
 
     if (Object.keys(nextErrors).length > 0) {
       setErrors(nextErrors);
+      if (
+        nextErrors.original_price ||
+        nextErrors.cost_price ||
+        nextErrors.pack_unit ||
+        nextErrors.pack_qty
+      ) {
+        setShowAdvancedMobile(true);
+      }
       return;
     }
 
@@ -321,14 +339,17 @@ export function MasterProductFormSheet({
         open={open}
         onClose={handleCancel}
         title={isEdit ? 'Ubah Master Produk' : 'Tambah Master Produk'}
+        mobileFull
         dialogOnLg
+        closeOnBackdrop={false}
         footer={
-          <div className="flex items-center justify-end gap-2">
+          <div className="flex w-full items-center gap-3 md:justify-end">
             <Button
               type="button"
               variant="secondary"
               onClick={handleCancel}
               disabled={isSubmitting || isUploading}
+              className="min-h-11 shrink-0"
             >
               Batal
             </Button>
@@ -337,6 +358,7 @@ export function MasterProductFormSheet({
               form="admin-master-product-form"
               variant="primary"
               disabled={isSubmitting || isUploading}
+              className="min-h-11 flex-1 md:flex-initial"
             >
               {isSubmitting ? 'Menyimpan...' : 'Simpan Master Produk'}
             </Button>
@@ -377,38 +399,6 @@ export function MasterProductFormSheet({
             options={categoryOptions}
           />
 
-          <div className="space-y-1.5">
-            <label
-              htmlFor={barcodeInputId}
-              className="text-xs font-semibold text-text"
-            >
-              Barcode / Kode Produk (Opsional)
-            </label>
-            <div className="flex items-center gap-2">
-              <Input
-                id={barcodeInputId}
-                value={barcode}
-                onChange={(e) => setBarcode(e.target.value)}
-                placeholder="Contoh: 899000100001"
-                className="min-h-11 flex-1 font-mono tabular-nums text-xs md:text-sm"
-                aria-label="Barcode / Kode Produk (Opsional)"
-                containerClassName="flex-1"
-              />
-              <Button
-                type="button"
-                variant="secondary"
-                size="sm"
-                onClick={() => setIsBarcodeScannerOpen(true)}
-                className="min-h-11 shrink-0 px-3 font-semibold flex items-center gap-1.5"
-                title="Pindai Barcode via Kamera"
-                aria-label="Pindai barcode via kamera"
-              >
-                <ScanBarcode className="h-4 w-4 text-primary-700" aria-hidden="true" />
-                <span>Scan Barcode</span>
-              </Button>
-            </div>
-          </div>
-
           <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
             <Input
               label="Harga Jual (Rp)"
@@ -425,52 +415,6 @@ export function MasterProductFormSheet({
               required
             />
 
-            <Input
-              label="Harga Coret / Diskon (Rp)"
-              type="text"
-              inputMode="numeric"
-              value={originalPriceInput}
-              onChange={(e) => {
-                setOriginalPriceInput(formatDigitsInput(e.target.value));
-                if (errors.original_price) {
-                  setErrors((prev) => ({ ...prev, original_price: '' }));
-                }
-              }}
-              error={errors.original_price}
-              placeholder="Opsional"
-              className="tabular-nums text-right"
-            />
-          </div>
-
-          <div className="grid grid-cols-1 gap-3 md:grid-cols-2 md:items-end">
-            <Input
-              label="Harga Beli / HPP (Rp)"
-              type="text"
-              inputMode="numeric"
-              value={costPriceInput}
-              onChange={(e) => {
-                setCostPriceInput(formatDigitsInput(e.target.value));
-                if (errors.cost_price) {
-                  setErrors((prev) => ({ ...prev, cost_price: '' }));
-                }
-              }}
-              error={errors.cost_price}
-              placeholder="0"
-              className="tabular-nums text-right"
-            />
-
-            <div className="flex min-h-11 items-center justify-between gap-2 rounded-lg border border-border bg-surface-3 px-3.5 py-2 text-sm">
-              <span className="font-medium text-text-2">Margin Laba</span>
-              <div className="flex items-center gap-2">
-                <Money value={marginAmount} className="font-bold text-text" />
-                <Badge variant={marginVariant}>
-                  <Num value={marginPercent} suffix="%" />
-                </Badge>
-              </div>
-            </div>
-          </div>
-
-          <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
             <Select
               label="Satuan"
               value={unitSelect}
@@ -478,26 +422,6 @@ export function MasterProductFormSheet({
               options={unitOptions}
               error={errors.unit}
             />
-
-            <div className="flex flex-col justify-end">
-              <div className="flex min-h-11 items-center justify-between rounded-lg border border-border bg-surface px-3.5 py-2">
-                <span className="text-sm font-medium text-text">Status Aktif</span>
-                <button
-                  type="button"
-                  role="switch"
-                  aria-checked={isActive}
-                  aria-label="Status Aktif Master Produk"
-                  onClick={() => setIsActive((prev) => !prev)}
-                  className={`inline-flex min-h-9 min-w-16 items-center justify-center rounded-lg border px-3 py-1 text-xs font-semibold transition-colors cursor-pointer ${
-                    isActive
-                      ? 'border-ok-700 bg-ok-50 text-ok-700'
-                      : 'border-border bg-surface-3 text-text-2'
-                  }`}
-                >
-                  {isActive ? 'Aktif' : 'Nonaktif'}
-                </button>
-              </div>
-            </div>
           </div>
 
           {unitSelect === 'lainnya' && (
@@ -509,44 +433,22 @@ export function MasterProductFormSheet({
             />
           )}
 
-          <PackUnitFields
-            baseUnit={resolvedBaseUnitPreview}
-            basePrice={parseFormattedInt(priceInput) ?? 0}
-            packUnitSelect={packUnitSelect}
-            onPackUnitSelectChange={(val) => {
-              setPackUnitSelect(val);
-              if (!val) setPackQtyInput('');
-              setErrors((prev) => ({ ...prev, pack_unit: '', pack_qty: '' }));
-            }}
-            customPackUnit={customPackUnit}
-            onCustomPackUnitChange={(val) => {
-              setCustomPackUnit(val);
-              setErrors((prev) => ({ ...prev, pack_unit: '' }));
-            }}
-            packQty={packQtyInput}
-            onPackQtyChange={(val) => {
-              setPackQtyInput(val);
-              setErrors((prev) => ({ ...prev, pack_qty: '' }));
-            }}
-            packUnitOptions={packUnitOptions}
-            errors={errors}
-          />
-
-          <div>
-            <label
-              htmlFor={descId}
-              className="mb-1.5 block text-sm font-medium text-text"
+          <div className="flex min-h-11 items-center justify-between rounded-lg border border-border bg-surface px-3.5 py-2">
+            <span className="text-sm font-medium text-text">Status Aktif</span>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={isActive}
+              aria-label="Status Aktif Master Produk"
+              onClick={() => setIsActive((prev) => !prev)}
+              className={`inline-flex min-h-11 min-w-20 items-center justify-center rounded-lg border px-3 py-1.5 text-xs font-semibold transition-colors cursor-pointer ${
+                isActive
+                  ? 'border-ok-700 bg-ok-50 text-ok-700'
+                  : 'border-border bg-surface-3 text-text-2'
+              }`}
             >
-              Deskripsi
-            </label>
-            <textarea
-              id={descId}
-              rows={3}
-              value={description}
-              onChange={(e) => setDescription(e.target.value)}
-              placeholder="Deskripsi singkat produk"
-              className="w-full rounded-lg border border-border bg-surface px-3.5 py-2.5 text-sm text-text placeholder:text-text-3 outline-none transition focus:border-primary-700 focus:ring-1 focus:ring-primary-700"
-            />
+              {isActive ? 'Aktif' : 'Nonaktif'}
+            </button>
           </div>
 
           <div className="space-y-3 rounded-xl border border-border bg-surface p-3.5">
@@ -626,6 +528,139 @@ export function MasterProductFormSheet({
                 {errors.image_url}
               </p>
             )}
+          </div>
+
+          <button
+            type="button"
+            onClick={() => setShowAdvancedMobile((prev) => !prev)}
+            aria-expanded={showAdvancedMobile}
+            className="flex min-h-11 w-full items-center justify-between gap-2 rounded-xl border border-border bg-surface-3 px-3.5 py-2.5 text-left text-xs font-bold text-text md:hidden cursor-pointer"
+          >
+            <span>Opsi Lanjutan (Barcode, HPP, Kemasan, Deskripsi)</span>
+            <ChevronDown
+              className={`h-4 w-4 shrink-0 text-text-2 transition-transform ${
+                showAdvancedMobile ? 'rotate-180' : ''
+              }`}
+              aria-hidden="true"
+            />
+          </button>
+
+          <div className={`space-y-4 ${showAdvancedMobile ? 'block' : 'hidden md:block'}`}>
+            <div className="space-y-1.5">
+              <label
+                htmlFor={barcodeInputId}
+                className="text-xs font-semibold text-text"
+              >
+                Barcode / Kode Produk (Opsional)
+              </label>
+              <div className="flex items-center gap-2">
+                <Input
+                  id={barcodeInputId}
+                  value={barcode}
+                  onChange={(e) => setBarcode(e.target.value)}
+                  placeholder="Contoh: 899000100001"
+                  className="min-h-11 flex-1 font-mono tabular-nums text-base md:text-sm"
+                  aria-label="Barcode / Kode Produk (Opsional)"
+                  containerClassName="flex-1"
+                />
+                <Button
+                  type="button"
+                  variant="secondary"
+                  size="sm"
+                  onClick={() => setIsBarcodeScannerOpen(true)}
+                  className="min-h-11 shrink-0 px-3 font-semibold flex items-center gap-1.5"
+                  title="Pindai Barcode via Kamera"
+                  aria-label="Pindai barcode via kamera"
+                >
+                  <ScanBarcode className="h-4 w-4 text-primary-700" aria-hidden="true" />
+                  <span>Scan Barcode</span>
+                </Button>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+              <Input
+                label="Harga Coret / Diskon (Rp)"
+                type="text"
+                inputMode="numeric"
+                value={originalPriceInput}
+                onChange={(e) => {
+                  setOriginalPriceInput(formatDigitsInput(e.target.value));
+                  if (errors.original_price) {
+                    setErrors((prev) => ({ ...prev, original_price: '' }));
+                  }
+                }}
+                error={errors.original_price}
+                placeholder="Opsional"
+                className="tabular-nums text-right"
+              />
+
+              <Input
+                label="Harga Beli / HPP (Rp)"
+                type="text"
+                inputMode="numeric"
+                value={costPriceInput}
+                onChange={(e) => {
+                  setCostPriceInput(formatDigitsInput(e.target.value));
+                  if (errors.cost_price) {
+                    setErrors((prev) => ({ ...prev, cost_price: '' }));
+                  }
+                }}
+                error={errors.cost_price}
+                placeholder="0"
+                className="tabular-nums text-right"
+              />
+            </div>
+
+            <div className="flex min-h-11 items-center justify-between gap-2 rounded-lg border border-border bg-surface-3 px-3.5 py-2 text-sm">
+              <span className="font-medium text-text-2">Margin Laba</span>
+              <div className="flex items-center gap-2">
+                <Money value={marginAmount} className="font-bold text-text" />
+                <Badge variant={marginVariant}>
+                  <Num value={marginPercent} suffix="%" />
+                </Badge>
+              </div>
+            </div>
+
+            <PackUnitFields
+              baseUnit={resolvedBaseUnitPreview}
+              basePrice={parseFormattedInt(priceInput) ?? 0}
+              packUnitSelect={packUnitSelect}
+              onPackUnitSelectChange={(val) => {
+                setPackUnitSelect(val);
+                if (!val) setPackQtyInput('');
+                setErrors((prev) => ({ ...prev, pack_unit: '', pack_qty: '' }));
+              }}
+              customPackUnit={customPackUnit}
+              onCustomPackUnitChange={(val) => {
+                setCustomPackUnit(val);
+                setErrors((prev) => ({ ...prev, pack_unit: '' }));
+              }}
+              packQty={packQtyInput}
+              onPackQtyChange={(val) => {
+                setPackQtyInput(val);
+                setErrors((prev) => ({ ...prev, pack_qty: '' }));
+              }}
+              packUnitOptions={packUnitOptions}
+              errors={errors}
+            />
+
+            <div>
+              <label
+                htmlFor={descId}
+                className="mb-1.5 block text-sm font-medium text-text"
+              >
+                Deskripsi
+              </label>
+              <textarea
+                id={descId}
+                rows={3}
+                value={description}
+                onChange={(e) => setDescription(e.target.value)}
+                placeholder="Deskripsi singkat produk"
+                className="w-full rounded-lg border border-border bg-surface px-3.5 py-2.5 text-base md:text-sm text-text placeholder:text-text-3 outline-none transition focus:border-primary-700 focus:ring-1 focus:ring-primary-700"
+              />
+            </div>
           </div>
         </form>
       </Sheet>

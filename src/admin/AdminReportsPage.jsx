@@ -16,6 +16,7 @@ import {
   Money,
   Num,
   Select,
+  Sheet,
   Skeleton,
 } from '../components/ui';
 import {
@@ -92,13 +93,13 @@ function resolveTabParam(searchStr, fallbackSection) {
 
 function MetricCard({ label, children, badge = null, toneClass = 'text-text', footer = null }) {
   return (
-    <div className="flex flex-col justify-between gap-2 rounded-xl border border-border bg-surface p-4">
-      <div className="flex items-center justify-between gap-2">
-        <span className="text-xs font-medium text-text-2">{label}</span>
+    <div className="flex flex-col justify-between gap-1.5 rounded-xl border border-border bg-surface p-3 sm:gap-2 sm:p-4">
+      <div className="flex items-center justify-between gap-1.5">
+        <span className="text-[11px] sm:text-xs font-medium text-text-2 leading-tight">{label}</span>
         {badge}
       </div>
-      <div className={`text-xl font-bold md:text-2xl ${toneClass}`}>{children}</div>
-      {footer ? <div className="text-xs text-text-3">{footer}</div> : null}
+      <div className={`text-lg font-bold sm:text-xl md:text-2xl ${toneClass}`}>{children}</div>
+      {footer ? <div className="text-[11px] sm:text-xs text-text-3 leading-snug">{footer}</div> : null}
     </div>
   );
 }
@@ -141,9 +142,10 @@ function CsvExportMenu({
   onSelect,
 }) {
   const containerRef = useRef(null);
+  const [useMobileSheet, setUseMobileSheet] = useState(false);
 
   useEffect(() => {
-    if (!isOpen) return undefined;
+    if (!isOpen || useMobileSheet) return undefined;
     const handlePointerDown = (e) => {
       if (containerRef.current && !containerRef.current.contains(e.target)) {
         onClose();
@@ -154,30 +156,38 @@ function CsvExportMenu({
         onClose();
       }
     };
-    document.addEventListener('mousedown', handlePointerDown);
+    document.addEventListener('pointerdown', handlePointerDown);
     document.addEventListener('keydown', handleKeyDown);
     return () => {
-      document.removeEventListener('mousedown', handlePointerDown);
+      document.removeEventListener('pointerdown', handlePointerDown);
       document.removeEventListener('keydown', handleKeyDown);
     };
-  }, [isOpen, onClose]);
+  }, [isOpen, useMobileSheet, onClose]);
+
+  const handleToggleClick = () => {
+    if (!isOpen && typeof window !== 'undefined' && typeof window.matchMedia === 'function') {
+      setUseMobileSheet(window.matchMedia('(max-width: 639px)').matches);
+    }
+    onToggle();
+  };
 
   return (
-    <div ref={containerRef} className="relative">
+    <div ref={containerRef} className="relative flex-1 sm:flex-initial">
       <Button
         type="button"
         variant="secondary"
         disabled={disabled}
         aria-haspopup="menu"
         aria-expanded={isOpen}
-        onClick={onToggle}
+        onClick={handleToggleClick}
+        className="min-h-11 w-full sm:w-auto"
       >
         <Download className="h-4 w-4" aria-hidden="true" />
         <span>{isExporting ? 'Menyiapkan CSV...' : 'Unduh CSV'}</span>
         <ChevronDown className="h-4 w-4" aria-hidden="true" />
       </Button>
 
-      {isOpen && (
+      {isOpen && !useMobileSheet && (
         <div
           role="menu"
           aria-label="Pilihan unduh CSV"
@@ -199,6 +209,32 @@ function CsvExportMenu({
             </button>
           ))}
         </div>
+      )}
+
+      {useMobileSheet && (
+        <Sheet
+          open={isOpen}
+          onClose={onClose}
+          title="Unduh CSV"
+        >
+          <div role="menu" aria-label="Pilihan unduh CSV" className="space-y-2">
+            {options.map((opt) => (
+              <button
+                key={opt.id}
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  onClose();
+                  onSelect(opt.id);
+                }}
+                className="flex min-h-11 w-full items-center gap-3 rounded-lg border border-border bg-surface px-3.5 py-2.5 text-left text-sm font-semibold text-text transition-colors hover:bg-surface-3 cursor-pointer"
+              >
+                <Download className="h-4 w-4 shrink-0 text-primary-700" aria-hidden="true" />
+                <span>{opt.label}</span>
+              </button>
+            ))}
+          </div>
+        </Sheet>
       )}
     </div>
   );
@@ -294,64 +330,135 @@ function SuperAdminAreaSection({
         {villagesList.length === 0 ? (
           <p className="text-xs text-text-3">Belum ada data KDKMP.</p>
         ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-xs">
-              <thead>
-                <tr className="border-b border-border text-text-3">
-                  <th className="py-2 pr-3 font-medium">KDKMP</th>
-                  <th className="py-2 pr-3 font-medium">Kec.</th>
-                  {section === 'sales' ? (
-                    <>
-                      <th className="py-2 pr-3 text-right font-medium">Nota</th>
-                      <th className="py-2 text-right font-medium">Omzet Bersih</th>
-                    </>
-                  ) : (
-                    <>
-                      <th className="py-2 pr-3 text-right font-medium">SKU</th>
-                      <th className="py-2 pr-3 text-right font-medium">Total Unit</th>
-                      <th className="py-2 text-right font-medium">Menipis</th>
-                    </>
-                  )}
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-border/70">
-                {villagesList.map((row) => (
-                  <tr key={row.village_id}>
-                    <td className="py-2.5 pr-3 font-medium text-text">{row.village_name}</td>
-                    <td className="py-2.5 pr-3 text-text-2">{row.subdistrict_name}</td>
+          <>
+            <ul className="divide-y divide-border md:hidden print:hidden" aria-label="Rekap per KDKMP mobile">
+              {villagesList.map((row) => (
+                <li
+                  key={row.village_id}
+                  className="flex items-start justify-between gap-3 py-2.5 first:pt-0 last:pb-0 text-xs"
+                >
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate text-sm font-semibold text-text">{row.village_name}</p>
+                    <p className="mt-0.5 text-text-3">Kec. {row.subdistrict_name}</p>
+                  </div>
+                  <div className="shrink-0 text-right tabular-nums">
                     {section === 'sales' ? (
                       <>
-                        <td className="py-2.5 pr-3 text-right tabular-nums">
-                          <Num value={row.order_count} />
-                        </td>
-                        <td className="py-2.5 text-right font-semibold text-text tabular-nums">
+                        <div className="text-sm font-bold text-primary-700">
                           <Money value={row.net_sales} />
-                        </td>
+                        </div>
+                        <div className="text-text-3">
+                          <Num value={row.order_count} /> nota
+                        </div>
                       </>
                     ) : (
                       <>
-                        <td className="py-2.5 pr-3 text-right tabular-nums">
-                          <Num value={row.total_sku} />
-                        </td>
-                        <td className="py-2.5 pr-3 text-right tabular-nums">
-                          <Num value={row.total_units} />
-                        </td>
-                        <td className="py-2.5 text-right font-semibold text-text tabular-nums">
-                          <Num value={row.low_stock_count} />
-                        </td>
+                        <div className="font-semibold text-text">
+                          <Num value={row.total_sku} /> SKU · <Num value={row.total_units} /> unit
+                        </div>
+                        <div className={Number(row.low_stock_count || 0) > 0 ? 'font-semibold text-warn-700' : 'text-text-3'}>
+                          Menipis: <Num value={row.low_stock_count} />
+                        </div>
+                      </>
+                    )}
+                  </div>
+                </li>
+              ))}
+            </ul>
+
+            <div className="hidden overflow-x-auto md:block print:block">
+              <table className="w-full text-left text-xs">
+                <thead>
+                  <tr className="border-b border-border text-text-3">
+                    <th className="py-2 pr-3 font-medium">KDKMP</th>
+                    <th className="py-2 pr-3 font-medium">Kec.</th>
+                    {section === 'sales' ? (
+                      <>
+                        <th className="py-2 pr-3 text-right font-medium">Nota</th>
+                        <th className="py-2 text-right font-medium">Omzet Bersih</th>
+                      </>
+                    ) : (
+                      <>
+                        <th className="py-2 pr-3 text-right font-medium">SKU</th>
+                        <th className="py-2 pr-3 text-right font-medium">Total Unit</th>
+                        <th className="py-2 text-right font-medium">Menipis</th>
                       </>
                     )}
                   </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+                </thead>
+                <tbody className="divide-y divide-border/70">
+                  {villagesList.map((row) => (
+                    <tr key={row.village_id}>
+                      <td className="py-2.5 pr-3 font-medium text-text">{row.village_name}</td>
+                      <td className="py-2.5 pr-3 text-text-2">{row.subdistrict_name}</td>
+                      {section === 'sales' ? (
+                        <>
+                          <td className="py-2.5 pr-3 text-right tabular-nums">
+                            <Num value={row.order_count} />
+                          </td>
+                          <td className="py-2.5 text-right font-semibold text-text tabular-nums">
+                            <Money value={row.net_sales} />
+                          </td>
+                        </>
+                      ) : (
+                        <>
+                          <td className="py-2.5 pr-3 text-right tabular-nums">
+                            <Num value={row.total_sku} />
+                          </td>
+                          <td className="py-2.5 pr-3 text-right tabular-nums">
+                            <Num value={row.total_units} />
+                          </td>
+                          <td className="py-2.5 text-right font-semibold text-text tabular-nums">
+                            <Num value={row.low_stock_count} />
+                          </td>
+                        </>
+                      )}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </>
         )}
       </SectionCard>
 
       {subList.length > 0 && (
         <SectionCard title="Rekap per Kecamatan">
-          <div className="overflow-x-auto">
+          <ul className="divide-y divide-border md:hidden print:hidden" aria-label="Rekap per kecamatan mobile">
+            {subList.map((row) => (
+              <li
+                key={row.subdistrict_id}
+                className="flex items-start justify-between gap-3 py-2.5 first:pt-0 last:pb-0 text-xs"
+              >
+                <span className="truncate text-sm font-semibold text-text">
+                  Kec. {row.subdistrict_name}
+                </span>
+                <div className="shrink-0 text-right tabular-nums">
+                  {section === 'sales' ? (
+                    <>
+                      <div className="text-sm font-bold text-primary-700">
+                        <Money value={row.net_sales} />
+                      </div>
+                      <div className="text-text-3">
+                        <Num value={row.order_count} /> nota
+                      </div>
+                    </>
+                  ) : (
+                    <>
+                      <div className="font-semibold text-text">
+                        <Num value={row.total_sku} /> SKU · <Num value={row.total_units} /> unit
+                      </div>
+                      <div className={Number(row.low_stock_count || 0) > 0 ? 'font-semibold text-warn-700' : 'text-text-3'}>
+                        Menipis: <Num value={row.low_stock_count} />
+                      </div>
+                    </>
+                  )}
+                </div>
+              </li>
+            ))}
+          </ul>
+
+          <div className="hidden overflow-x-auto md:block print:block">
             <table className="w-full text-left text-xs">
               <thead>
                 <tr className="border-b border-border text-text-3">
@@ -515,32 +622,56 @@ function SalesReportView({ report, isExportingCsv = false, onDownloadDailyCsv })
         {daily.length === 0 ? (
           <p className="text-xs text-text-3">Belum ada data pada rentang tanggal ini.</p>
         ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-xs">
-              <thead>
-                <tr className="border-b border-border text-text-3">
-                  <th className="py-2 pr-3 font-medium">Tanggal</th>
-                  <th className="py-2 pr-3 text-right font-medium">Nota</th>
-                  <th className="py-2 text-right font-medium">Omzet Bersih</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-border/70">
-                {daily.map((day) => (
-                  <tr key={day.date}>
-                    <td className="py-2 pr-3 font-medium text-text tabular-nums">
+          <>
+            <ul className="divide-y divide-border md:hidden print:hidden" aria-label="Rincian harian mobile">
+              {daily.map((day) => (
+                <li
+                  key={day.date}
+                  className="flex items-center justify-between gap-3 py-2.5 first:pt-0 last:pb-0 text-xs"
+                >
+                  <div className="tabular-nums">
+                    <div className="text-sm font-semibold text-text">
                       <DateText value={day.date} />
-                    </td>
-                    <td className="py-2 pr-3 text-right tabular-nums">
-                      <Num value={day.order_count} />
-                    </td>
-                    <td className="py-2 text-right font-semibold text-text tabular-nums">
-                      <Money value={day.net_sales} />
-                    </td>
+                    </div>
+                    <div className="text-text-3">
+                      <Num value={day.order_count} /> nota
+                    </div>
+                  </div>
+                  <Money
+                    value={day.net_sales}
+                    className="shrink-0 text-sm font-bold text-primary-700 tabular-nums"
+                  />
+                </li>
+              ))}
+            </ul>
+
+            <div className="hidden overflow-x-auto md:block print:block">
+              <table className="w-full text-left text-xs">
+                <thead>
+                  <tr className="border-b border-border text-text-3">
+                    <th className="py-2 pr-3 font-medium">Tanggal</th>
+                    <th className="py-2 pr-3 text-right font-medium">Nota</th>
+                    <th className="py-2 text-right font-medium">Omzet Bersih</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+                </thead>
+                <tbody className="divide-y divide-border/70">
+                  {daily.map((day) => (
+                    <tr key={day.date}>
+                      <td className="py-2 pr-3 font-medium text-text tabular-nums">
+                        <DateText value={day.date} />
+                      </td>
+                      <td className="py-2 pr-3 text-right tabular-nums">
+                        <Num value={day.order_count} />
+                      </td>
+                      <td className="py-2 text-right font-semibold text-text tabular-nums">
+                        <Money value={day.net_sales} />
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </>
         )}
       </SectionCard>
     </div>
@@ -564,12 +695,12 @@ function InventoryReportView({
 
   return (
     <div className="space-y-4">
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+      <div className="grid grid-cols-3 gap-2 sm:gap-3">
         <MetricCard
           label="Total SKU"
           footer={
             <span>
-              Pantau stok: <Num value={s.tracked_sku} />
+              Pantau: <Num value={s.tracked_sku} />
             </span>
           }
         >
@@ -583,7 +714,7 @@ function InventoryReportView({
           toneClass={Number(s.low_stock_count || 0) > 0 ? 'text-warn-700' : 'text-ok-700'}
           footer={
             <span>
-              Habis: <Num value={s.out_of_stock_count} /> SKU
+              Habis: <Num value={s.out_of_stock_count} />
             </span>
           }
         >
@@ -621,40 +752,71 @@ function InventoryReportView({
         {lowStock.length === 0 ? (
           <p className="text-xs text-text-3">Tidak ada produk di bawah batas minimum stok.</p>
         ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-xs">
-              <thead>
-                <tr className="border-b border-border text-text-3">
-                  <th className="py-2 pr-3 font-medium">Produk</th>
-                  {showVillageCol && <th className="py-2 pr-3 font-medium">KDKMP</th>}
-                  <th className="py-2 pr-3 text-right font-medium">Stok</th>
-                  <th className="py-2 pr-3 text-right font-medium">Min</th>
-                  <th className="py-2 text-right font-medium">Harga Jual</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-border/70">
-                {lowStock.map((item) => (
-                  <tr key={item.product_id}>
-                    <td className="py-2.5 pr-3 font-medium text-text">
-                      {item.name} <span className="text-text-3">({item.unit})</span>
-                    </td>
+          <>
+            <ul className="divide-y divide-border md:hidden print:hidden" aria-label="Daftar stok menipis mobile">
+              {lowStock.map((item) => (
+                <li
+                  key={item.product_id}
+                  className="flex items-start justify-between gap-3 py-2.5 first:pt-0 last:pb-0 text-xs"
+                >
+                  <div className="min-w-0 flex-1">
+                    <p className="line-clamp-2 break-words text-sm font-semibold text-text">
+                      {item.name} <span className="text-xs font-normal text-text-3">({item.unit})</span>
+                    </p>
                     {showVillageCol && (
-                      <td className="py-2.5 pr-3 text-text-2">{item.kdkmp_name}</td>
+                      <p className="mt-0.5 text-text-2">{item.kdkmp_name}</p>
                     )}
-                    <td className="py-2.5 pr-3 text-right font-semibold text-primary-700 tabular-nums">
-                      <Num value={item.stock_qty} />
-                    </td>
-                    <td className="py-2.5 pr-3 text-right text-text-2 tabular-nums">
-                      <Num value={item.min_stock} />
-                    </td>
-                    <td className="py-2.5 text-right font-semibold text-text tabular-nums">
+                    <p className="mt-0.5 text-text-3 tabular-nums">
+                      Batas min: <Num value={item.min_stock} />
+                    </p>
+                  </div>
+                  <div className="shrink-0 text-right tabular-nums">
+                    <div className="text-sm font-bold text-primary-700">
+                      Stok <Num value={item.stock_qty} />
+                    </div>
+                    <div className="text-text-2">
                       <Money value={item.price} />
-                    </td>
+                    </div>
+                  </div>
+                </li>
+              ))}
+            </ul>
+
+            <div className="hidden overflow-x-auto md:block print:block">
+              <table className="w-full text-left text-xs">
+                <thead>
+                  <tr className="border-b border-border text-text-3">
+                    <th className="py-2 pr-3 font-medium">Produk</th>
+                    {showVillageCol && <th className="py-2 pr-3 font-medium">KDKMP</th>}
+                    <th className="py-2 pr-3 text-right font-medium">Stok</th>
+                    <th className="py-2 pr-3 text-right font-medium">Min</th>
+                    <th className="py-2 text-right font-medium">Harga Jual</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+                </thead>
+                <tbody className="divide-y divide-border/70">
+                  {lowStock.map((item) => (
+                    <tr key={item.product_id}>
+                      <td className="py-2.5 pr-3 font-medium text-text">
+                        {item.name} <span className="text-text-3">({item.unit})</span>
+                      </td>
+                      {showVillageCol && (
+                        <td className="py-2.5 pr-3 text-text-2">{item.kdkmp_name}</td>
+                      )}
+                      <td className="py-2.5 pr-3 text-right font-semibold text-primary-700 tabular-nums">
+                        <Num value={item.stock_qty} />
+                      </td>
+                      <td className="py-2.5 pr-3 text-right text-text-2 tabular-nums">
+                        <Num value={item.min_stock} />
+                      </td>
+                      <td className="py-2.5 text-right font-semibold text-text tabular-nums">
+                        <Money value={item.price} />
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </>
         )}
       </SectionCard>
 
@@ -675,7 +837,40 @@ function InventoryReportView({
           </div>
         }
       >
-        <div className="overflow-x-auto">
+        <ul className="divide-y divide-border md:hidden print:hidden" aria-label="Ringkasan mutasi stok mobile">
+          {movements.map((mv) => (
+            <li key={mv.movement_type} className="space-y-2 py-2.5 first:pt-0 last:pb-0 text-xs">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-sm font-semibold text-text">{mv.label}</span>
+                <span className="text-text-3 tabular-nums">
+                  <Num value={mv.movement_count} />× mutasi
+                </span>
+              </div>
+              <div className="grid grid-cols-3 gap-2 rounded-lg bg-surface-3/60 px-2.5 py-2 tabular-nums">
+                <div>
+                  <div className="text-[11px] text-text-3">Masuk</div>
+                  <div className="font-semibold text-ok-700">
+                    <Num value={mv.total_in} prefix={mv.total_in > 0 ? '+' : ''} />
+                  </div>
+                </div>
+                <div>
+                  <div className="text-[11px] text-text-3">Keluar</div>
+                  <div className="font-semibold text-primary-700">
+                    <Num value={mv.total_out} prefix={mv.total_out > 0 ? '-' : ''} />
+                  </div>
+                </div>
+                <div className="text-right">
+                  <div className="text-[11px] text-text-3">Selisih</div>
+                  <div className="font-bold text-text">
+                    <Num value={mv.net_qty} prefix={mv.net_qty > 0 ? '+' : ''} />
+                  </div>
+                </div>
+              </div>
+            </li>
+          ))}
+        </ul>
+
+        <div className="hidden overflow-x-auto md:block print:block">
           <table className="w-full text-left text-xs">
             <thead>
               <tr className="border-b border-border text-text-3">
@@ -726,39 +921,29 @@ function InventoryReportView({
             Belum ada catatan edit stok manual pada periode ini.
           </p>
         ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-xs">
-              <thead>
-                <tr className="border-b border-border text-text-3">
-                  <th className="py-2 pr-3 font-medium">Waktu</th>
-                  {showVillageCol && <th className="py-2 pr-3 font-medium">KDKMP</th>}
-                  <th className="py-2 pr-3 font-medium">Produk</th>
-                  <th className="py-2 pr-3 font-medium">Catatan</th>
-                  <th className="py-2 pr-3 text-right font-medium">Awal &rarr; Akhir</th>
-                  <th className="py-2 text-right font-medium">Selisih</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-border/70">
-                {manualAdjustments.map((adj) => {
-                  const delta = Number(adj.qty_delta || 0);
-                  return (
-                    <tr key={adj.id}>
-                      <td className="py-2.5 pr-3 text-text-2 whitespace-nowrap tabular-nums">
-                        <DateText value={adj.created_at} mode="datetime" />
-                      </td>
-                      {showVillageCol && (
-                        <td className="py-2.5 pr-3 text-text-2">{adj.kdkmp_name}</td>
-                      )}
-                      <td className="py-2.5 pr-3 font-medium text-text">
+          <>
+            <ul className="divide-y divide-border md:hidden print:hidden" aria-label="Catatan edit stok manual mobile">
+              {manualAdjustments.map((adj) => {
+                const delta = Number(adj.qty_delta || 0);
+                return (
+                  <li
+                    key={adj.id}
+                    className="flex items-start justify-between gap-3 py-2.5 first:pt-0 last:pb-0 text-xs"
+                  >
+                    <div className="min-w-0 flex-1 space-y-0.5">
+                      <p className="line-clamp-2 break-words text-sm font-semibold text-text">
                         {adj.product_name}{' '}
-                        <span className="text-text-3">({adj.unit})</span>
-                      </td>
-                      <td className="py-2.5 pr-3 text-text-2">{adj.note || '-'}</td>
-                      <td className="py-2.5 pr-3 text-right text-text-2 tabular-nums">
-                        <Num value={adj.qty_before} /> &rarr; <Num value={adj.qty_after} />
-                      </td>
-                      <td
-                        className={`py-2.5 text-right font-semibold tabular-nums ${
+                        <span className="text-xs font-normal text-text-3">({adj.unit})</span>
+                      </p>
+                      <p className="text-text-2 break-words">{adj.note || '-'}</p>
+                      <p className="text-text-3 tabular-nums">
+                        <DateText value={adj.created_at} mode="datetime" />
+                        {showVillageCol && adj.kdkmp_name ? ` · ${adj.kdkmp_name}` : ''}
+                      </p>
+                    </div>
+                    <div className="shrink-0 text-right tabular-nums">
+                      <div
+                        className={`text-sm font-bold ${
                           delta > 0
                             ? 'text-ok-700'
                             : delta < 0
@@ -767,13 +952,65 @@ function InventoryReportView({
                         }`}
                       >
                         <Num value={delta} prefix={delta > 0 ? '+' : ''} />
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
+                      </div>
+                      <div className="text-text-3">
+                        <Num value={adj.qty_before} /> &rarr; <Num value={adj.qty_after} />
+                      </div>
+                    </div>
+                  </li>
+                );
+              })}
+            </ul>
+
+            <div className="hidden overflow-x-auto md:block print:block">
+              <table className="w-full text-left text-xs">
+                <thead>
+                  <tr className="border-b border-border text-text-3">
+                    <th className="py-2 pr-3 font-medium">Waktu</th>
+                    {showVillageCol && <th className="py-2 pr-3 font-medium">KDKMP</th>}
+                    <th className="py-2 pr-3 font-medium">Produk</th>
+                    <th className="py-2 pr-3 font-medium">Catatan</th>
+                    <th className="py-2 pr-3 text-right font-medium">Awal &rarr; Akhir</th>
+                    <th className="py-2 text-right font-medium">Selisih</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-border/70">
+                  {manualAdjustments.map((adj) => {
+                    const delta = Number(adj.qty_delta || 0);
+                    return (
+                      <tr key={adj.id}>
+                        <td className="py-2.5 pr-3 text-text-2 whitespace-nowrap tabular-nums">
+                          <DateText value={adj.created_at} mode="datetime" />
+                        </td>
+                        {showVillageCol && (
+                          <td className="py-2.5 pr-3 text-text-2">{adj.kdkmp_name}</td>
+                        )}
+                        <td className="py-2.5 pr-3 font-medium text-text">
+                          {adj.product_name}{' '}
+                          <span className="text-text-3">({adj.unit})</span>
+                        </td>
+                        <td className="py-2.5 pr-3 text-text-2">{adj.note || '-'}</td>
+                        <td className="py-2.5 pr-3 text-right text-text-2 tabular-nums">
+                          <Num value={adj.qty_before} /> &rarr; <Num value={adj.qty_after} />
+                        </td>
+                        <td
+                          className={`py-2.5 text-right font-semibold tabular-nums ${
+                            delta > 0
+                              ? 'text-ok-700'
+                              : delta < 0
+                                ? 'text-primary-700'
+                                : 'text-text-2'
+                          }`}
+                        >
+                          <Num value={delta} prefix={delta > 0 ? '+' : ''} />
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          </>
         )}
       </SectionCard>
     </div>
@@ -1009,7 +1246,7 @@ export function AdminReportsPage({
           )}
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex w-full items-center gap-2 sm:w-auto">
           <CsvExportMenu
             options={csvOptions}
             disabled={!report || isLoading || isExportingCsv}
@@ -1024,6 +1261,7 @@ export function AdminReportsPage({
             variant="primary"
             disabled={!report || isLoading}
             onClick={handlePrint}
+            className="min-h-11 shrink-0"
           >
             <Printer className="h-4 w-4" aria-hidden="true" />
             <span>Cetak Laporan</span>
@@ -1083,11 +1321,11 @@ export function AdminReportsPage({
 
       {/* Filter Periode & Filter KDKMP */}
       <div className="no-print flex flex-col gap-3 rounded-xl border border-border bg-surface p-3.5 lg:flex-row lg:items-end lg:justify-between">
-        <div className="space-y-2.5">
+        <div className="space-y-2.5 min-w-0">
           <div
             role="radiogroup"
             aria-label="Rentang tanggal laporan"
-            className="flex flex-wrap gap-1.5"
+            className="no-scrollbar flex flex-nowrap gap-1.5 overflow-x-auto pb-1"
           >
             {DATE_PRESETS.map((opt) => {
               const isActive = preset === opt.id;
@@ -1098,7 +1336,7 @@ export function AdminReportsPage({
                   role="radio"
                   aria-checked={isActive}
                   onClick={() => handleSelectPreset(opt.id)}
-                  className={`min-h-11 rounded-lg px-3 text-xs font-semibold transition-colors cursor-pointer ${
+                  className={`min-h-11 shrink-0 rounded-lg px-3 text-xs font-semibold transition-colors cursor-pointer ${
                     isActive
                       ? 'bg-primary-700 text-white'
                       : 'border border-border bg-surface text-text-2 hover:bg-surface-3'
@@ -1111,7 +1349,7 @@ export function AdminReportsPage({
           </div>
 
           {preset === 'custom' && (
-            <div className="flex flex-wrap items-center gap-2">
+            <div className="grid grid-cols-2 gap-2.5 sm:flex sm:flex-wrap sm:items-center">
               <label className="flex flex-col gap-1 text-xs font-medium text-text-2">
                 <span>Dari</span>
                 <input
@@ -1121,7 +1359,7 @@ export function AdminReportsPage({
                     setFromDate(e.target.value);
                     setExportNotice(null);
                   }}
-                  className="min-h-11 rounded-lg border border-border bg-surface px-3 text-sm text-text tabular-nums"
+                  className="min-h-11 w-full sm:w-auto rounded-lg border border-border bg-surface px-3 text-base md:text-sm text-text tabular-nums"
                 />
               </label>
               <label className="flex flex-col gap-1 text-xs font-medium text-text-2">
@@ -1133,7 +1371,7 @@ export function AdminReportsPage({
                     setToDate(e.target.value);
                     setExportNotice(null);
                   }}
-                  className="min-h-11 rounded-lg border border-border bg-surface px-3 text-sm text-text tabular-nums"
+                  className="min-h-11 w-full sm:w-auto rounded-lg border border-border bg-surface px-3 text-base md:text-sm text-text tabular-nums"
                 />
               </label>
             </div>

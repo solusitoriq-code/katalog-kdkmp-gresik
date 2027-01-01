@@ -1,6 +1,6 @@
 import { useState, useId, useEffect, useMemo } from 'react';
-import { Camera, Trash2, Star, Package, ScanBarcode } from 'lucide-react';
-import { Badge, Button, Input, Money, Num, Select, Sheet } from '../components/ui';
+import { Camera, Trash2, Star, Package, ScanBarcode, ChevronDown } from 'lucide-react';
+import { Badge, Button, Input, Money, Num, Select, Sheet, Switch } from '../components/ui';
 import { ProductImage } from '../components/ProductImage';
 import {
   PRODUCT_UNITS,
@@ -174,6 +174,19 @@ export function ProductFormSheet({
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [errors, setErrors] = useState({});
   const [formError, setFormError] = useState('');
+  const [showAdvancedMobile, setShowAdvancedMobile] = useState(() =>
+    Boolean(
+      isEdit &&
+        !isLockedMaster &&
+        (initialProduct?.barcode ||
+          initialProduct?.original_price ||
+          Number(initialProduct?.cost_price) > 0 ||
+          initialProduct?.pack_unit ||
+          initialProduct?.purchase_limit_enabled ||
+          initialProduct?.description)
+    )
+  );
+  const [showLockedMasterDetail, setShowLockedMasterDetail] = useState(false);
 
   const categoryOptions = [
     { value: '', label: 'Tanpa Kategori' },
@@ -334,6 +347,15 @@ export function ProductFormSheet({
 
     if (Object.keys(nextErrors).length > 0) {
       setErrors(nextErrors);
+      if (
+        nextErrors.original_price ||
+        nextErrors.cost_price ||
+        nextErrors.pack_unit ||
+        nextErrors.pack_qty ||
+        nextErrors.purchase_limit_max_qty
+      ) {
+        setShowAdvancedMobile(true);
+      }
       return;
     }
 
@@ -468,14 +490,17 @@ export function ProductFormSheet({
         open={open}
         onClose={handleCancel}
         title={isEdit ? 'Ubah Produk' : 'Tambah Produk'}
+        mobileFull
         dialogOnLg
+        closeOnBackdrop={false}
         footer={
-          <div className="flex items-center justify-end gap-2">
+          <div className="flex w-full items-center gap-3 md:justify-end">
             <Button
               type="button"
               variant="secondary"
               onClick={handleCancel}
               disabled={isSubmitting || isUploading}
+              className="min-h-11 shrink-0"
             >
               Batal
             </Button>
@@ -484,6 +509,7 @@ export function ProductFormSheet({
               form="admin-product-form"
               variant="primary"
               disabled={isSubmitting || isUploading}
+              className="min-h-11 flex-1 md:flex-initial"
             >
               {isSubmitting ? 'Menyimpan...' : 'Simpan Produk'}
             </Button>
@@ -506,11 +532,60 @@ export function ProductFormSheet({
           )}
 
           {isLockedMaster && (
-            <div className="flex items-center justify-between gap-2 rounded-lg border border-border bg-surface-3 px-3 py-2 text-xs text-text-2">
-              <span>
-                Data produk master dikelola Super Admin. Anda dapat mengatur stok dan unggulan.
-              </span>
-              <Badge variant="mute">Master</Badge>
+            <div className="space-y-2.5 rounded-xl border border-border bg-surface-3 p-3.5">
+              <div className="flex items-start gap-3">
+                <ProductImage
+                  src={previewUrl}
+                  alt={name || 'Foto produk master'}
+                  width="56"
+                  height="56"
+                  loading="eager"
+                  className="h-14 w-14 shrink-0 rounded-lg border border-border bg-surface object-contain"
+                  fallbackClassName="flex h-14 w-14 shrink-0 items-center justify-center rounded-lg border border-border bg-surface text-text-3"
+                  iconClassName="h-5 w-5"
+                />
+                <div className="min-w-0 flex-1">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <Badge variant="mute">Master</Badge>
+                    {initialProduct?.category_name && (
+                      <span className="truncate text-xs text-text-2">
+                        {initialProduct.category_name}
+                      </span>
+                    )}
+                  </div>
+                  <p className="mt-1 line-clamp-2 break-words text-sm font-bold text-text">
+                    {name}
+                  </p>
+                  <div className="mt-1 flex flex-wrap items-baseline gap-1.5 text-xs">
+                    <Money
+                      value={parseFormattedInt(priceInput) ?? 0}
+                      className="text-sm font-bold text-primary-700"
+                    />
+                    <span className="text-text-2">/ {resolvedBaseUnitPreview}</span>
+                    {barcode && (
+                      <span className="font-mono text-text-3 tabular-nums">· {barcode}</span>
+                    )}
+                  </div>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border pt-2 text-xs text-text-2">
+                <span>
+                  Data produk master dikelola Super Admin. Anda dapat mengatur stok dan unggulan.
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setShowLockedMasterDetail((prev) => !prev)}
+                  aria-expanded={showLockedMasterDetail}
+                  className="inline-flex min-h-11 md:min-h-8 items-center gap-1 rounded-lg px-2 text-xs font-semibold text-primary-700 hover:bg-surface cursor-pointer"
+                >
+                  <span>{showLockedMasterDetail ? 'Sembunyikan Detail Master' : 'Lihat Detail Master'}</span>
+                  <ChevronDown
+                    className={`h-4 w-4 transition-transform ${showLockedMasterDetail ? 'rotate-180' : ''}`}
+                    aria-hidden="true"
+                  />
+                </button>
+              </div>
             </div>
           )}
 
@@ -530,222 +605,93 @@ export function ProductFormSheet({
             </div>
           )}
 
-          <Input
-            label="Nama Produk"
-            value={name}
-            onChange={(e) => {
-              setName(e.target.value);
-              if (errors.name) setErrors((prev) => ({ ...prev, name: '' }));
-            }}
-            error={errors.name}
-            placeholder="Contoh: Beras Pandan Wangi 5kg"
-            disabled={isLockedMaster}
-            required
-          />
-
-          <Select
-            label="Kategori"
-            value={categoryId}
-            onChange={(e) => setCategoryId(e.target.value)}
-            options={categoryOptions}
-            disabled={isLockedMaster}
-          />
-
-          <div className="space-y-1.5">
-            <label
-              htmlFor="product-form-barcode"
-              className="text-xs font-semibold text-text"
-            >
-              Barcode / Kode Produk (Opsional)
-            </label>
-            <div className="flex items-center gap-2">
-              <Input
-                id="product-form-barcode"
-                value={barcode}
-                onChange={(e) => setBarcode(e.target.value)}
-                placeholder="Contoh: 899100100001"
-                className="min-h-11 flex-1 font-mono tabular-nums text-xs md:text-sm"
-                aria-label="Barcode / Kode Produk (Opsional)"
-                containerClassName="flex-1"
-                disabled={isLockedMaster}
-              />
-              <Button
-                type="button"
-                variant="secondary"
-                size="sm"
-                onClick={() => setIsBarcodeScannerOpen(true)}
-                disabled={isLockedMaster}
-                className="min-h-11 shrink-0 px-3 font-semibold flex items-center gap-1.5"
-                title="Pindai Barcode via Kamera"
-                aria-label="Pindai barcode via kamera"
-              >
-                <ScanBarcode className="h-4 w-4 text-primary-700" aria-hidden="true" />
-                <span>Scan Barcode</span>
-              </Button>
-            </div>
-          </div>
-
-          <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+          {/* Bagian Utama (Saat isLockedMaster: disembunyikan default di dalam lipatan Detail Master agar tidak perlu scroll) */}
+          <div className={`space-y-4 ${isLockedMaster && !showLockedMasterDetail ? 'hidden' : 'block'}`}>
             <Input
-              label="Harga (Rp)"
-              type="text"
-              inputMode="numeric"
-              value={priceInput}
+              label="Nama Produk"
+              value={name}
               onChange={(e) => {
-                setPriceInput(formatDigitsInput(e.target.value));
-                if (errors.price) setErrors((prev) => ({ ...prev, price: '' }));
+                setName(e.target.value);
+                if (errors.name) setErrors((prev) => ({ ...prev, name: '' }));
               }}
-              error={errors.price}
-              placeholder="0"
-              className="tabular-nums text-right"
+              error={errors.name}
+              placeholder="Contoh: Beras Pandan Wangi 5kg"
               disabled={isLockedMaster}
               required
             />
 
-            <Input
-              label="Harga Coret (Rp)"
-              type="text"
-              inputMode="numeric"
-              value={originalPriceInput}
-              onChange={(e) => {
-                setOriginalPriceInput(formatDigitsInput(e.target.value));
-                if (errors.original_price) {
-                  setErrors((prev) => ({ ...prev, original_price: '' }));
-                }
-              }}
-              error={errors.original_price}
-              placeholder="Opsional"
-              className="tabular-nums text-right"
+            <Select
+              label="Kategori"
+              value={categoryId}
+              onChange={(e) => setCategoryId(e.target.value)}
+              options={categoryOptions}
               disabled={isLockedMaster}
             />
+
+            <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+              <Input
+                label="Harga (Rp)"
+                type="text"
+                inputMode="numeric"
+                value={priceInput}
+                onChange={(e) => {
+                  setPriceInput(formatDigitsInput(e.target.value));
+                  if (errors.price) setErrors((prev) => ({ ...prev, price: '' }));
+                }}
+                error={errors.price}
+                placeholder="0"
+                className="tabular-nums text-right"
+                disabled={isLockedMaster}
+                required
+              />
+
+              <Select
+                label="Satuan"
+                value={unitSelect}
+                onChange={(e) => setUnitSelect(e.target.value)}
+                options={unitOptions}
+                error={errors.unit}
+                disabled={isLockedMaster}
+              />
+            </div>
+
+            {unitSelect === 'lainnya' && (
+              <Input
+                label="Satuan Lainnya"
+                value={customUnit}
+                onChange={(e) => setCustomUnit(e.target.value)}
+                placeholder="Contoh: bungkus, pouch, kotak"
+                disabled={isLockedMaster}
+              />
+            )}
           </div>
 
-          {(() => {
-            const livePrice = parseFormattedInt(priceInput) ?? 0;
-            const liveCost = parseFormattedInt(costPriceInput) ?? 0;
-            const marginAmount = livePrice - liveCost;
-            const marginPercent = computeMarginPercent(livePrice, liveCost, {
-              decimals: 1,
-            });
-            const marginVariant =
-              marginAmount > 0 ? 'ok' : marginAmount < 0 ? 'primary' : 'mute';
-
-            return (
-              <div className="grid grid-cols-1 gap-3 md:grid-cols-2 md:items-end">
-                <Input
-                  label="Harga Beli / HPP (Rp)"
-                  type="text"
-                  inputMode="numeric"
-                  value={costPriceInput}
-                  onChange={(e) => {
-                    setCostPriceInput(formatDigitsInput(e.target.value));
-                    if (errors.cost_price) {
-                      setErrors((prev) => ({ ...prev, cost_price: '' }));
-                    }
-                  }}
-                  error={errors.cost_price}
-                  placeholder="0"
-                  className="tabular-nums text-right"
-                  disabled={isLockedMaster}
-                />
-
-                <div className="flex min-h-11 items-center justify-between gap-2 rounded-lg border border-border bg-surface-3 px-3.5 py-2 text-sm">
-                  <span className="font-medium text-text-2">Margin Laba</span>
-                  <div className="flex items-center gap-2">
-                    <Money value={marginAmount} className="font-bold text-text" />
-                    <Badge variant={marginVariant}>
-                      <Num value={marginPercent} suffix="%" />
-                    </Badge>
-                  </div>
-                </div>
-              </div>
-            );
-          })()}
-
-          <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
-            <Select
-              label="Satuan"
-              value={unitSelect}
-              onChange={(e) => setUnitSelect(e.target.value)}
-              options={unitOptions}
-              error={errors.unit}
-              disabled={isLockedMaster}
-            />
-
-            <Select
-              label="Stok"
-              value={stockStatus}
-              onChange={(e) => setStockStatus(e.target.value)}
-              options={PRODUCT_STOCK_OPTIONS}
-            />
-          </div>
-
-          {unitSelect === 'lainnya' && (
-            <Input
-              label="Satuan Lainnya"
-              value={customUnit}
-              onChange={(e) => setCustomUnit(e.target.value)}
-              placeholder="Contoh: bungkus, pouch, kotak"
-              disabled={isLockedMaster}
-            />
-          )}
-
-          {(!isLockedMaster || hasMasterPack) && (
-            <PackUnitFields
-              baseUnit={resolvedBaseUnitPreview}
-              basePrice={parseFormattedInt(priceInput) ?? 0}
-              packUnitSelect={packUnitSelect}
-              onPackUnitSelectChange={(val) => {
-                setPackUnitSelect(val);
-                if (!val) setPackQtyInput('');
-                setErrors((prev) => ({ ...prev, pack_unit: '', pack_qty: '' }));
-              }}
-              customPackUnit={customPackUnit}
-              onCustomPackUnitChange={(val) => {
-                setCustomPackUnit(val);
-                setErrors((prev) => ({ ...prev, pack_unit: '' }));
-              }}
-              packQty={packQtyInput}
-              onPackQtyChange={(val) => {
-                setPackQtyInput(val);
-                setErrors((prev) => ({ ...prev, pack_qty: '' }));
-              }}
-              packUnitOptions={packUnitOptions}
-              errors={errors}
-              disabled={isLockedMaster}
-              lockedByLimit={purchaseLimitEnabled}
-              showRetailOnlyToggle={hasMasterPack}
-              retailOnly={hasMasterPack ? (purchaseLimitEnabled || retailOnly) : true}
-              onRetailOnlyChange={(nextVal) => setRetailOnly(Boolean(nextVal))}
-            />
-          )}
+          <Select
+            label="Stok"
+            value={stockStatus}
+            onChange={(e) => setStockStatus(e.target.value)}
+            options={PRODUCT_STOCK_OPTIONS}
+          />
 
           <div className="space-y-3 rounded-lg border border-border bg-surface px-3.5 py-2.5">
-            <div className="flex items-center justify-between gap-3">
+            <label
+              htmlFor="product-track-stock-switch"
+              className="flex min-h-11 cursor-pointer items-center justify-between gap-3"
+            >
               <span className="text-sm font-semibold text-text">
                 Pantau Jumlah Stok
               </span>
-              <button
-                type="button"
-                role="switch"
-                aria-checked={trackStock}
+              <Switch
+                id="product-track-stock-switch"
+                checked={trackStock}
+                onChange={(nextVal) => setTrackStock(Boolean(nextVal))}
                 aria-label="Pantau Jumlah Stok"
-                onClick={() => setTrackStock((prev) => !prev)}
-                className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer items-center rounded-full border transition-colors ${trackStock
-                  ? 'border-ok-700 bg-ok-700'
-                  : 'border-border bg-surface-3'
-                  }`}
-              >
-                <span
-                  className={`inline-block h-4 w-4 rounded-full bg-surface shadow-sm transition-transform ${trackStock ? 'translate-x-6' : 'translate-x-1'
-                    }`}
-                />
-              </button>
-            </div>
+              />
+            </label>
 
             {trackStock && (
               <div className="space-y-3 border-t border-border pt-3">
-                <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+                <div className="grid grid-cols-2 gap-3">
                   <Input
                     label="Jumlah Stok"
                     type="text"
@@ -817,42 +763,35 @@ export function ProductFormSheet({
             )}
           </div>
 
-          <PurchaseLimitFields
-            enabled={purchaseLimitEnabled}
-            onToggleEnabled={() => {
-              setPurchaseLimitEnabled((prev) => {
-                const next = !prev;
-                if (next) {
-                  if (isLockedMaster) {
-                    setRetailOnly(true);
-                  } else {
-                    setPackUnitSelect('');
-                    setCustomPackUnit('');
-                    setPackQtyInput('');
-                    setErrors((e) => ({ ...e, pack_unit: '', pack_qty: '' }));
-                  }
-                }
-                return next;
-              });
-            }}
-            identity={purchaseLimitIdentity}
-            onIdentityChange={setPurchaseLimitIdentity}
-            maxQtyInput={purchaseLimitMaxQtyInput}
-            onMaxQtyChange={(val) => {
-              setPurchaseLimitMaxQtyInput(val);
-              if (errors.purchase_limit_max_qty) {
-                setErrors((prev) => ({
-                  ...prev,
-                  purchase_limit_max_qty: '',
-                }));
-              }
-            }}
-            maxQtyError={errors.purchase_limit_max_qty}
-            period={purchaseLimitPeriod}
-            onPeriodChange={setPurchaseLimitPeriod}
-            requireKk={purchaseLimitRequireKk}
-            onRequireKkChange={setPurchaseLimitRequireKk}
-          />
+          {hasMasterPack && (
+            <PackUnitFields
+              baseUnit={resolvedBaseUnitPreview}
+              basePrice={parseFormattedInt(priceInput) ?? 0}
+              packUnitSelect={packUnitSelect}
+              onPackUnitSelectChange={(val) => {
+                setPackUnitSelect(val);
+                if (!val) setPackQtyInput('');
+                setErrors((prev) => ({ ...prev, pack_unit: '', pack_qty: '' }));
+              }}
+              customPackUnit={customPackUnit}
+              onCustomPackUnitChange={(val) => {
+                setCustomPackUnit(val);
+                setErrors((prev) => ({ ...prev, pack_unit: '' }));
+              }}
+              packQty={packQtyInput}
+              onPackQtyChange={(val) => {
+                setPackQtyInput(val);
+                setErrors((prev) => ({ ...prev, pack_qty: '' }));
+              }}
+              packUnitOptions={packUnitOptions}
+              errors={errors}
+              disabled={isLockedMaster}
+              lockedByLimit={purchaseLimitEnabled}
+              showRetailOnlyToggle={hasMasterPack}
+              retailOnly={hasMasterPack ? (purchaseLimitEnabled || retailOnly) : true}
+              onRetailOnlyChange={(nextVal) => setRetailOnly(Boolean(nextVal))}
+            />
+          )}
 
           <div className="flex items-center justify-between rounded-lg border border-border bg-surface px-3.5 py-2.5">
             <span className="inline-flex items-center gap-2 text-sm font-medium text-text">
@@ -874,28 +813,10 @@ export function ProductFormSheet({
             </button>
           </div>
 
-          <div>
-            <label
-              htmlFor={descId}
-              className="mb-1.5 block text-sm font-medium text-text"
-            >
-              Deskripsi
-            </label>
-            <textarea
-              id={descId}
-              rows={3}
-              value={description}
-              onChange={(e) => setDescription(e.target.value)}
-              placeholder="Deskripsi singkat produk"
-              disabled={isLockedMaster}
-              className="w-full rounded-lg border border-border bg-surface px-3.5 py-2.5 text-sm text-text placeholder:text-text-3 outline-none transition focus:border-primary-700 focus:ring-1 focus:ring-primary-700 disabled:cursor-not-allowed disabled:bg-surface-3 disabled:text-text-3"
-            />
-          </div>
-
-          <div className="space-y-3 rounded-xl border border-border bg-surface p-3.5">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <span className="text-sm font-medium text-text">Foto Produk</span>
-              {!isLockedMaster && (
+          {!isLockedMaster && (
+            <div className="space-y-3 rounded-xl border border-border bg-surface p-3.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-sm font-medium text-text">Foto Produk</span>
                 <div className="flex items-center gap-2">
                   <label
                     htmlFor={fileInputId}
@@ -926,51 +847,288 @@ export function ProductFormSheet({
                     </Button>
                   )}
                 </div>
+              </div>
+
+              {previewUrl ? (
+                <div className="flex items-center gap-3">
+                  <ProductImage
+                    src={previewUrl}
+                    alt={name || 'Pratinjau foto produk'}
+                    width="120"
+                    height="90"
+                    loading="eager"
+                    className="aspect-[4/3] h-20 w-28 shrink-0 rounded-lg border border-border bg-surface object-contain"
+                    fallbackClassName="flex aspect-[4/3] h-20 w-28 shrink-0 items-center justify-center rounded-lg border border-border bg-surface-3 text-text-3"
+                    iconClassName="h-5 w-5"
+                  />
+                  {compressionMeta && (
+                    <div className="text-xs text-text-2">
+                      <div>
+                        WebP · <Num value={compressionMeta.width} />×
+                        <Num value={compressionMeta.height} /> px
+                      </div>
+                      <div>
+                        Ukuran: <Num value={compressionMeta.compressedSizeKb} /> KB
+                      </div>
+                    </div>
+                  )}
+                </div>
+              ) : (
+                <div className="flex h-20 items-center justify-center gap-2 rounded-lg border border-dashed border-border bg-surface-3 text-xs text-text-3">
+                  <Package className="h-4 w-4" aria-hidden="true" />
+                  <span>Belum ada foto</span>
+                </div>
+              )}
+
+              {isGoogleDriveImageUrl(previewUrl) && (
+                <p className="text-xs font-medium text-warn-700">
+                  Foto masih memakai link Google Drive. Unggah ulang foto agar selalu tampil.
+                </p>
+              )}
+
+              {errors.image_url && (
+                <p role="alert" className="text-xs font-medium text-primary-700">
+                  {errors.image_url}
+                </p>
               )}
             </div>
+          )}
 
-            {previewUrl ? (
-              <div className="flex items-center gap-3">
-                <ProductImage
-                  src={previewUrl}
-                  alt={name || 'Pratinjau foto produk'}
-                  width="120"
-                  height="90"
-                  loading="eager"
-                  className="aspect-[4/3] h-20 w-28 shrink-0 rounded-lg border border-border bg-surface object-contain"
-                  fallbackClassName="flex aspect-[4/3] h-20 w-28 shrink-0 items-center justify-center rounded-lg border border-border bg-surface-3 text-text-3"
-                  iconClassName="h-5 w-5"
+          {isLockedMaster && (
+            <PurchaseLimitFields
+              enabled={purchaseLimitEnabled}
+              onToggleEnabled={() => {
+                setPurchaseLimitEnabled((prev) => {
+                  const next = !prev;
+                  if (next) setRetailOnly(true);
+                  return next;
+                });
+              }}
+              identity={purchaseLimitIdentity}
+              onIdentityChange={setPurchaseLimitIdentity}
+              maxQtyInput={purchaseLimitMaxQtyInput}
+              onMaxQtyChange={(val) => {
+                setPurchaseLimitMaxQtyInput(val);
+                if (errors.purchase_limit_max_qty) {
+                  setErrors((prev) => ({
+                    ...prev,
+                    purchase_limit_max_qty: '',
+                  }));
+                }
+              }}
+              maxQtyError={errors.purchase_limit_max_qty}
+              period={purchaseLimitPeriod}
+              onPeriodChange={setPurchaseLimitPeriod}
+              requireKk={purchaseLimitRequireKk}
+              onRequireKkChange={setPurchaseLimitRequireKk}
+            />
+          )}
+
+          {/* Tombol Accordion Opsi Lanjutan khusus Mobile (< md) pada produk non-master */}
+          {!isLockedMaster && (
+            <button
+              type="button"
+              onClick={() => setShowAdvancedMobile((prev) => !prev)}
+              aria-expanded={showAdvancedMobile}
+              className="flex min-h-11 w-full items-center justify-between gap-2 rounded-xl border border-border bg-surface-3 px-3.5 py-2.5 text-left text-xs font-bold text-text md:hidden cursor-pointer"
+            >
+              <span>Opsi Lanjutan (Barcode, HPP, Kemasan, Batas, Deskripsi)</span>
+              <ChevronDown
+                className={`h-4 w-4 shrink-0 text-text-2 transition-transform ${
+                  showAdvancedMobile ? 'rotate-180' : ''
+                }`}
+                aria-hidden="true"
+              />
+            </button>
+          )}
+
+          {/* Bagian Opsi Lanjutan: terlipat default di mobile saat Create, selalu terbuka di md+ */}
+          <div
+            className={`space-y-4 ${
+              isLockedMaster
+                ? showLockedMasterDetail
+                  ? 'block'
+                  : 'hidden'
+                : showAdvancedMobile
+                  ? 'block'
+                  : 'hidden md:block'
+            }`}
+          >
+            <div className="space-y-1.5">
+              <label
+                htmlFor="product-form-barcode"
+                className="text-xs font-semibold text-text"
+              >
+                Barcode / Kode Produk (Opsional)
+              </label>
+              <div className="flex items-center gap-2">
+                <Input
+                  id="product-form-barcode"
+                  value={barcode}
+                  onChange={(e) => setBarcode(e.target.value)}
+                  placeholder="Contoh: 899100100001"
+                  className="min-h-11 flex-1 font-mono tabular-nums text-base md:text-sm"
+                  aria-label="Barcode / Kode Produk (Opsional)"
+                  containerClassName="flex-1"
+                  disabled={isLockedMaster}
                 />
-                {compressionMeta && (
-                  <div className="text-xs text-text-2">
-                    <div>
-                      WebP · <Num value={compressionMeta.width} />×
-                      <Num value={compressionMeta.height} /> px
-                    </div>
-                    <div>
-                      Ukuran: <Num value={compressionMeta.compressedSizeKb} /> KB
-                    </div>
+                <Button
+                  type="button"
+                  variant="secondary"
+                  size="sm"
+                  onClick={() => setIsBarcodeScannerOpen(true)}
+                  disabled={isLockedMaster}
+                  className="min-h-11 shrink-0 px-3 font-semibold flex items-center gap-1.5"
+                  title="Pindai Barcode via Kamera"
+                  aria-label="Pindai barcode via kamera"
+                >
+                  <ScanBarcode className="h-4 w-4 text-primary-700" aria-hidden="true" />
+                  <span>Scan Barcode</span>
+                </Button>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+              <Input
+                label="Harga Coret (Rp)"
+                type="text"
+                inputMode="numeric"
+                value={originalPriceInput}
+                onChange={(e) => {
+                  setOriginalPriceInput(formatDigitsInput(e.target.value));
+                  if (errors.original_price) {
+                    setErrors((prev) => ({ ...prev, original_price: '' }));
+                  }
+                }}
+                error={errors.original_price}
+                placeholder="Opsional"
+                className="tabular-nums text-right"
+                disabled={isLockedMaster}
+              />
+
+              <Input
+                label="Harga Beli / HPP (Rp)"
+                type="text"
+                inputMode="numeric"
+                value={costPriceInput}
+                onChange={(e) => {
+                  setCostPriceInput(formatDigitsInput(e.target.value));
+                  if (errors.cost_price) {
+                    setErrors((prev) => ({ ...prev, cost_price: '' }));
+                  }
+                }}
+                error={errors.cost_price}
+                placeholder="0"
+                className="tabular-nums text-right"
+                disabled={isLockedMaster}
+              />
+            </div>
+
+            {(() => {
+              const livePrice = parseFormattedInt(priceInput) ?? 0;
+              const liveCost = parseFormattedInt(costPriceInput) ?? 0;
+              const marginAmount = livePrice - liveCost;
+              const marginPercent = computeMarginPercent(livePrice, liveCost, {
+                decimals: 1,
+              });
+              const marginVariant =
+                marginAmount > 0 ? 'ok' : marginAmount < 0 ? 'primary' : 'mute';
+
+              return (
+                <div className="flex min-h-11 items-center justify-between gap-2 rounded-lg border border-border bg-surface-3 px-3.5 py-2 text-sm">
+                  <span className="font-medium text-text-2">Margin Laba</span>
+                  <div className="flex items-center gap-2">
+                    <Money value={marginAmount} className="font-bold text-text" />
+                    <Badge variant={marginVariant}>
+                      <Num value={marginPercent} suffix="%" />
+                    </Badge>
                   </div>
-                )}
-              </div>
-            ) : (
-              <div className="flex h-20 items-center justify-center gap-2 rounded-lg border border-dashed border-border bg-surface-3 text-xs text-text-3">
-                <Package className="h-4 w-4" aria-hidden="true" />
-                <span>Belum ada foto</span>
-              </div>
+                </div>
+              );
+            })()}
+
+            {!isLockedMaster && (
+              <PackUnitFields
+                baseUnit={resolvedBaseUnitPreview}
+                basePrice={parseFormattedInt(priceInput) ?? 0}
+                packUnitSelect={packUnitSelect}
+                onPackUnitSelectChange={(val) => {
+                  setPackUnitSelect(val);
+                  if (!val) setPackQtyInput('');
+                  setErrors((prev) => ({ ...prev, pack_unit: '', pack_qty: '' }));
+                }}
+                customPackUnit={customPackUnit}
+                onCustomPackUnitChange={(val) => {
+                  setCustomPackUnit(val);
+                  setErrors((prev) => ({ ...prev, pack_unit: '' }));
+                }}
+                packQty={packQtyInput}
+                onPackQtyChange={(val) => {
+                  setPackQtyInput(val);
+                  setErrors((prev) => ({ ...prev, pack_qty: '' }));
+                }}
+                packUnitOptions={packUnitOptions}
+                errors={errors}
+                disabled={false}
+                lockedByLimit={purchaseLimitEnabled}
+                showRetailOnlyToggle={false}
+                retailOnly={true}
+                onRetailOnlyChange={(nextVal) => setRetailOnly(Boolean(nextVal))}
+              />
             )}
 
-            {isGoogleDriveImageUrl(previewUrl) && !isLockedMaster && (
-              <p className="text-xs font-medium text-warn-700">
-                Foto masih memakai link Google Drive. Unggah ulang foto agar selalu tampil.
-              </p>
+            {!isLockedMaster && (
+              <PurchaseLimitFields
+                enabled={purchaseLimitEnabled}
+                onToggleEnabled={() => {
+                  setPurchaseLimitEnabled((prev) => {
+                    const next = !prev;
+                    if (next) {
+                      setPackUnitSelect('');
+                      setCustomPackUnit('');
+                      setPackQtyInput('');
+                      setErrors((e) => ({ ...e, pack_unit: '', pack_qty: '' }));
+                    }
+                    return next;
+                  });
+                }}
+                identity={purchaseLimitIdentity}
+                onIdentityChange={setPurchaseLimitIdentity}
+                maxQtyInput={purchaseLimitMaxQtyInput}
+                onMaxQtyChange={(val) => {
+                  setPurchaseLimitMaxQtyInput(val);
+                  if (errors.purchase_limit_max_qty) {
+                    setErrors((prev) => ({
+                      ...prev,
+                      purchase_limit_max_qty: '',
+                    }));
+                  }
+                }}
+                maxQtyError={errors.purchase_limit_max_qty}
+                period={purchaseLimitPeriod}
+                onPeriodChange={setPurchaseLimitPeriod}
+                requireKk={purchaseLimitRequireKk}
+                onRequireKkChange={setPurchaseLimitRequireKk}
+              />
             )}
 
-            {errors.image_url && (
-              <p role="alert" className="text-xs font-medium text-primary-700">
-                {errors.image_url}
-              </p>
-            )}
+            <div>
+              <label
+                htmlFor={descId}
+                className="mb-1.5 block text-sm font-medium text-text"
+              >
+                Deskripsi
+              </label>
+              <textarea
+                id={descId}
+                rows={3}
+                value={description}
+                onChange={(e) => setDescription(e.target.value)}
+                placeholder="Deskripsi singkat produk"
+                disabled={isLockedMaster}
+                className="w-full rounded-lg border border-border bg-surface px-3.5 py-2.5 text-base md:text-sm text-text placeholder:text-text-3 outline-none transition focus:border-primary-700 focus:ring-1 focus:ring-primary-700 disabled:cursor-not-allowed disabled:bg-surface-3 disabled:text-text-3"
+              />
+            </div>
           </div>
         </form>
       </Sheet>

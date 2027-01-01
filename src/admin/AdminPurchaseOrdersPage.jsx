@@ -300,13 +300,11 @@ export function AdminPurchaseOrdersPage({
       )}
 
       {/* Header */}
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-        <div>
-          <h1 className="text-lg font-extrabold text-text md:text-xl">
-            Catatan PO
-          </h1>
-        </div>
-        <div className="flex flex-wrap items-center gap-2">
+      <div className="flex flex-wrap items-center justify-between gap-2.5">
+        <h1 className="text-lg font-extrabold text-text md:text-xl">
+          Catatan PO
+        </h1>
+        <div className="flex items-center gap-2">
           <Button
             type="button"
             variant="secondary"
@@ -329,33 +327,33 @@ export function AdminPurchaseOrdersPage({
       </div>
 
       {/* Ringkasan */}
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-        <div className="rounded-xl border border-border bg-surface p-3.5">
-          <div className="flex items-center justify-between text-xs font-medium text-text-3">
-            <span>Total Catatan PO</span>
-            <ClipboardList className="h-4 w-4 text-text-3" aria-hidden="true" />
+      <div className="grid grid-cols-3 gap-2 sm:gap-3">
+        <div className="rounded-xl border border-border bg-surface p-2.5 sm:p-3.5">
+          <div className="flex items-center justify-between gap-1 text-[11px] sm:text-xs font-medium text-text-3">
+            <span className="line-clamp-2 leading-tight">Total Catatan PO</span>
+            <ClipboardList className="hidden sm:block h-4 w-4 shrink-0 text-text-3" aria-hidden="true" />
           </div>
-          <div className="mt-1 text-xl font-extrabold text-text tabular-nums">
+          <div className="mt-1 text-lg sm:text-xl font-extrabold text-text tabular-nums">
             <Num value={total} />
           </div>
         </div>
 
-        <div className="rounded-xl border border-border bg-surface p-3.5">
-          <div className="flex items-center justify-between text-xs font-medium text-text-3">
-            <span>Menunggu POS Asli</span>
-            <Clock className="h-4 w-4 text-warn-700" aria-hidden="true" />
+        <div className="rounded-xl border border-border bg-surface p-2.5 sm:p-3.5">
+          <div className="flex items-center justify-between gap-1 text-[11px] sm:text-xs font-medium text-text-3">
+            <span className="line-clamp-2 leading-tight">Menunggu POS Asli</span>
+            <Clock className="hidden sm:block h-4 w-4 shrink-0 text-warn-700" aria-hidden="true" />
           </div>
-          <div className="mt-1 text-xl font-extrabold text-warn-700 tabular-nums">
+          <div className="mt-1 text-lg sm:text-xl font-extrabold text-warn-700 tabular-nums">
             <Num value={summaryStats.pendingCount} />
           </div>
         </div>
 
-        <div className="rounded-xl border border-border bg-surface p-3.5">
-          <div className="flex items-center justify-between text-xs font-medium text-text-3">
-            <span>Disetujui POS Asli</span>
-            <CheckCircle2 className="h-4 w-4 text-ok-700" aria-hidden="true" />
+        <div className="rounded-xl border border-border bg-surface p-2.5 sm:p-3.5">
+          <div className="flex items-center justify-between gap-1 text-[11px] sm:text-xs font-medium text-text-3">
+            <span className="line-clamp-2 leading-tight">Disetujui POS Asli</span>
+            <CheckCircle2 className="hidden sm:block h-4 w-4 shrink-0 text-ok-700" aria-hidden="true" />
           </div>
-          <div className="mt-1 text-xl font-extrabold text-ok-700 tabular-nums">
+          <div className="mt-1 text-lg sm:text-xl font-extrabold text-ok-700 tabular-nums">
             <Num value={summaryStats.approvedCount} />
           </div>
         </div>
@@ -363,7 +361,7 @@ export function AdminPurchaseOrdersPage({
 
       {/* Tab Status */}
       <div
-        className="flex flex-wrap items-center gap-1.5"
+        className="no-scrollbar flex flex-nowrap items-center gap-1.5 overflow-x-auto pb-1"
         role="tablist"
         aria-label="Filter status Catatan PO"
       >
@@ -376,7 +374,7 @@ export function AdminPurchaseOrdersPage({
               role="tab"
               aria-selected={active}
               onClick={() => handleStatusChange(tab.value)}
-              className={`min-h-11 rounded-lg border px-3 text-xs font-semibold transition-colors cursor-pointer ${
+              className={`min-h-11 shrink-0 rounded-lg border px-3 text-xs font-semibold transition-colors cursor-pointer ${
                 active
                   ? 'border-primary-700 bg-primary-700 text-white'
                   : 'border-border bg-surface text-text-2 hover:bg-surface-3 hover:text-text'
@@ -389,7 +387,7 @@ export function AdminPurchaseOrdersPage({
       </div>
 
       {/* Filter Bar */}
-      <div className="flex flex-col gap-2.5 md:flex-row md:items-center">
+      <div className="flex flex-col gap-2 md:flex-row md:items-center">
         <div className="relative flex-1">
           <Search
             className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-text-3"
@@ -397,6 +395,7 @@ export function AdminPurchaseOrdersPage({
           />
           <Input
             type="search"
+            enterKeyHint="search"
             value={searchInput}
             onChange={(e) => setSearchInput(e.target.value)}
             placeholder="Cari nomor PO atau catatan..."
@@ -405,7 +404,7 @@ export function AdminPurchaseOrdersPage({
           />
         </div>
 
-        <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+        <div className={`grid gap-2 sm:flex sm:items-center ${isSuperAdmin ? 'grid-cols-2' : 'grid-cols-1'}`}>
           <Select
             aria-label="Filter Supplier"
             value={supplierFilter}
@@ -414,7 +413,7 @@ export function AdminPurchaseOrdersPage({
               setPage(1);
             }}
             options={supplierOptions}
-            className="min-w-[190px]"
+            containerClassName="min-w-0 sm:min-w-[190px]"
           />
 
           {isSuperAdmin && (
@@ -423,7 +422,7 @@ export function AdminPurchaseOrdersPage({
               value={selectedVillageId}
               onChange={handleVillageChange}
               options={villageOptions}
-              className="min-w-[200px]"
+              containerClassName="min-w-0 sm:min-w-[200px]"
             />
           )}
         </div>
@@ -519,12 +518,12 @@ export function AdminPurchaseOrdersPage({
                       <p className="text-xs font-semibold text-text">
                         Stok di POS asli sudah masuk? Tambah <Num value={totalQty} /> unit ke katalog.
                       </p>
-                      <div className="flex items-center justify-end gap-2">
+                      <div className="grid grid-cols-2 gap-2">
                         <Button
                           type="button"
                           variant="secondary"
                           size="sm"
-                          className="min-h-11"
+                          className="min-h-11 w-full"
                           disabled={isApproving}
                           onClick={() => setConfirmApproveId('')}
                         >
@@ -534,7 +533,7 @@ export function AdminPurchaseOrdersPage({
                           type="button"
                           variant="primary"
                           size="sm"
-                          className="min-h-11"
+                          className="min-h-11 w-full"
                           disabled={isApproving}
                           onClick={() => handleConfirmApprove(po)}
                         >
@@ -543,24 +542,24 @@ export function AdminPurchaseOrdersPage({
                       </div>
                     </div>
                   ) : (
-                    <div className="flex flex-wrap items-center justify-end gap-2 pt-1 border-t border-border">
+                    <div className={`grid gap-2 pt-2 border-t border-border ${canApprove ? 'grid-cols-2' : 'grid-cols-1'}`}>
+                      <Link to={`/admin/pembelian/${po.id}`} className="min-h-11">
+                        <Button type="button" variant="secondary" size="sm" className="min-h-11 w-full">
+                          Detail
+                        </Button>
+                      </Link>
                       {canApprove && (
                         <Button
                           type="button"
                           variant="primary"
                           size="sm"
-                          className="min-h-11"
+                          className="min-h-11 w-full"
                           onClick={() => setConfirmApproveId(po.id)}
                         >
-                          <CheckCircle2 className="h-4 w-4" aria-hidden="true" />
-                          Disetujui POS Asli
+                          <CheckCircle2 className="h-4 w-4 shrink-0" aria-hidden="true" />
+                          <span>Disetujui POS Asli</span>
                         </Button>
                       )}
-                      <Link to={`/admin/pembelian/${po.id}`}>
-                        <Button type="button" variant="secondary" size="sm" className="min-h-11">
-                          Detail
-                        </Button>
-                      </Link>
                     </div>
                   )}
                 </div>

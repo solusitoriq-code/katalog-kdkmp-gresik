@@ -10,18 +10,22 @@ import {
 import {
   ArrowLeft,
   Plus,
+  Minus,
   Search,
   ScanBarcode,
   Trash2,
   CheckCircle2,
   Ban,
+  X,
 } from 'lucide-react';
 import {
   Button,
   Badge,
   Input,
   Select,
+  Sheet,
   Skeleton,
+  Switch,
   EmptyState,
   Num,
   DateText,
@@ -178,6 +182,7 @@ function PurchaseOrderFormBody({
   });
 
   const [productQuery, setProductQuery] = useState('');
+  const [mobilePickerOpen, setMobilePickerOpen] = useState(false);
   const [scannerOpen, setScannerOpen] = useState(false);
   const [supplierModalOpen, setSupplierModalOpen] = useState(false);
   const [submitting, setSubmitting] = useState(false);
@@ -307,6 +312,19 @@ function PurchaseOrderFormBody({
       .slice(0, 12);
   }, [products, productQuery]);
 
+  const pickerProducts = useMemo(() => {
+    const q = productQuery.trim().toLowerCase();
+    const list = products || [];
+    if (!q) return list.slice(0, 30);
+    return list
+      .filter(
+        (p) =>
+          p.name?.toLowerCase().includes(q) ||
+          (p.barcode && String(p.barcode).toLowerCase().includes(q))
+      )
+      .slice(0, 30);
+  }, [products, productQuery]);
+
   const totalQty = useMemo(() => {
     return draftItems.reduce(
       (sum, it) => sum + Math.max(0, parseFormattedInt(it.qtyDigits) ?? 0),
@@ -355,6 +373,17 @@ function PurchaseOrderFormBody({
     const clean = rawValue.replace(/\D/g, '');
     setDraftItems((prev) =>
       prev.map((it) => (it.product_id === productId ? { ...it, qtyDigits: clean } : it))
+    );
+  };
+
+  const handleStepQty = (productId, delta) => {
+    setDraftItems((prev) =>
+      prev.map((it) => {
+        if (it.product_id !== productId) return it;
+        const current = parseFormattedInt(it.qtyDigits) ?? 0;
+        const next = Math.max(1, current + delta);
+        return { ...it, qtyDigits: String(next) };
+      })
     );
   };
 
@@ -547,7 +576,7 @@ function PurchaseOrderFormBody({
   }
 
   return (
-    <div className="space-y-4">
+    <div className={`space-y-4 ${canEditFields ? 'pb-24 md:pb-0' : ''}`}>
       {/* Header */}
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div className="flex items-center gap-2.5">
@@ -772,35 +801,26 @@ function PurchaseOrderFormBody({
         />
 
         {!isDetailRoute && !isSuperAdmin && (
-          <div className="flex items-center justify-between gap-3 rounded-lg border border-border bg-surface-3/40 px-3.5 py-2.5">
+          <label
+            htmlFor="po-already-approved-switch"
+            className="flex min-h-11 cursor-pointer items-center justify-between gap-3 rounded-lg border border-border bg-surface-3/40 px-3.5 py-2"
+          >
             <span className="text-sm font-semibold text-text">
               Sudah disetujui / stok masuk di POS asli
             </span>
-            <button
-              type="button"
-              role="switch"
-              aria-checked={alreadyApproved}
+            <Switch
+              id="po-already-approved-switch"
+              checked={alreadyApproved}
+              onChange={(nextVal) => setAlreadyApproved(Boolean(nextVal))}
               aria-label="Sudah disetujui / stok masuk di POS asli"
-              onClick={() => setAlreadyApproved((prev) => !prev)}
-              className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer items-center rounded-full border transition-colors ${
-                alreadyApproved
-                  ? 'border-ok-700 bg-ok-700'
-                  : 'border-border bg-surface-3'
-              }`}
-            >
-              <span
-                className={`inline-block h-4 w-4 rounded-full bg-surface shadow-sm transition-transform ${
-                  alreadyApproved ? 'translate-x-6' : 'translate-x-1'
-                }`}
-              />
-            </button>
-          </div>
+            />
+          </label>
         )}
       </div>
 
-      {/* Picker Produk */}
+      {/* Picker Produk (Desktop / Tablet inline) */}
       {canEditFields && (
-        <div className="rounded-xl border border-border bg-surface p-4 space-y-3">
+        <div className="hidden md:block rounded-xl border border-border bg-surface p-4 space-y-3">
           <div className="flex items-center justify-between gap-2">
             <h2 className="text-sm font-bold text-text">Pilih Produk dari Katalog</h2>
             <Button
@@ -822,6 +842,7 @@ function PurchaseOrderFormBody({
             />
             <Input
               type="search"
+              enterKeyHint="search"
               value={productQuery}
               onChange={(e) => setProductQuery(e.target.value)}
               placeholder="Cari nama produk atau barcode..."
@@ -865,6 +886,33 @@ function PurchaseOrderFormBody({
           </div>
         </div>
 
+        {/* Mobile trigger untuk membuka Sheet Picker Produk (< md) */}
+        {canEditFields && (
+          <div className="flex items-center gap-2 md:hidden">
+            <Button
+              type="button"
+              variant="primary"
+              size="md"
+              className="min-h-11 flex-1 font-semibold"
+              onClick={() => setMobilePickerOpen(true)}
+            >
+              <Plus className="h-4 w-4" aria-hidden="true" />
+              <span>Pilih Produk</span>
+            </Button>
+            <Button
+              type="button"
+              variant="secondary"
+              size="md"
+              className="min-h-11 shrink-0 px-3.5 font-semibold"
+              onClick={() => setScannerOpen(true)}
+              aria-label="Scan barcode produk PO"
+            >
+              <ScanBarcode className="h-4 w-4 text-primary-700" aria-hidden="true" />
+              <span>Scan</span>
+            </Button>
+          </div>
+        )}
+
         {draftItems.length === 0 ? (
           <EmptyState message="Belum ada item produk." />
         ) : (
@@ -885,41 +933,77 @@ function PurchaseOrderFormBody({
               return (
                 <div
                   key={it.product_id}
-                  className="flex flex-col gap-2 p-3 sm:flex-row sm:items-center sm:justify-between"
+                  className="p-3 space-y-2.5"
                 >
-                  <div className="min-w-0 flex-1">
-                    <div className="font-semibold text-sm text-text">{it.product_name}</div>
-                    <div className="mt-0.5 text-xs text-text-3 tabular-nums">
-                      Satuan: {activeUnit}
-                      {factor > 1 ? (
-                        <>
-                          {' '}· Masuk stok: +<Num value={baseAddQty} /> {it.product_unit}
-                        </>
-                      ) : null}{' '}
-                      · Stok saat ini: <Num value={it.current_stock_qty} />
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0 flex-1">
+                      <div className="font-semibold text-sm text-text break-words">
+                        {it.product_name}
+                      </div>
+                      <div className="mt-0.5 text-xs text-text-3 tabular-nums">
+                        Satuan: {activeUnit}
+                        {factor > 1 ? (
+                          <>
+                            {' '}· Masuk stok: +<Num value={baseAddQty} /> {it.product_unit}
+                          </>
+                        ) : null}{' '}
+                        · Stok saat ini: <Num value={it.current_stock_qty} />
+                      </div>
                     </div>
-                    {canEditFields && packOption && (
-                      <ProductUnitToggle
-                        baseUnit={prod.unit || it.product_unit}
-                        packOption={packOption}
-                        selectedUnit={activeUnit}
-                        onChange={(nextUnit) => handleUpdateUnit(it.product_id, nextUnit)}
-                        size="sm"
-                        className="mt-2 max-w-[220px]"
-                      />
+
+                    {canEditFields && (
+                      <button
+                        type="button"
+                        onClick={() => handleRemoveItem(it.product_id)}
+                        aria-label={`Hapus ${it.product_name}`}
+                        className="inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center rounded-lg border border-transparent text-text-3 hover:border-primary-600/30 hover:bg-primary-50 hover:text-primary-700 cursor-pointer"
+                      >
+                        <Trash2 className="h-4 w-4" aria-hidden="true" />
+                      </button>
                     )}
                   </div>
 
-                  <div className="flex items-center gap-2 sm:shrink-0">
+                  <div className="flex flex-wrap items-center justify-between gap-2.5">
+                    <div className="min-w-0">
+                      {canEditFields && packOption && (
+                        <ProductUnitToggle
+                          baseUnit={prod.unit || it.product_unit}
+                          packOption={packOption}
+                          selectedUnit={activeUnit}
+                          onChange={(nextUnit) => handleUpdateUnit(it.product_id, nextUnit)}
+                          size="sm"
+                          className="max-w-[230px]"
+                        />
+                      )}
+                    </div>
+
                     {canEditFields ? (
-                      <div className="w-28">
-                        <Input
-                          label="Jumlah"
+                      <div className="flex items-center gap-1 rounded-lg border border-border bg-surface-3/30 p-0.5">
+                        <button
+                          type="button"
+                          onClick={() => handleStepQty(it.product_id, -1)}
+                          disabled={qty <= 1}
+                          aria-label={`Kurangi jumlah ${it.product_name}`}
+                          className="inline-flex min-h-11 min-w-11 md:min-h-9 md:min-w-9 items-center justify-center rounded-md text-text-2 hover:bg-surface disabled:opacity-30 disabled:pointer-events-none cursor-pointer"
+                        >
+                          <Minus className="h-4 w-4" aria-hidden="true" />
+                        </button>
+                        <input
+                          type="text"
                           inputMode="numeric"
-                          className="text-right tabular-nums"
+                          aria-label={`Jumlah ${it.product_name}`}
+                          className="min-h-11 md:min-h-9 w-16 rounded-md bg-surface px-2 text-center text-base md:text-sm font-bold text-text tabular-nums outline-none focus:ring-1 focus:ring-primary-700"
                           value={formatDigitsInput(it.qtyDigits)}
                           onChange={(e) => handleUpdateQty(it.product_id, e.target.value)}
                         />
+                        <button
+                          type="button"
+                          onClick={() => handleStepQty(it.product_id, 1)}
+                          aria-label={`Tambah jumlah ${it.product_name}`}
+                          className="inline-flex min-h-11 min-w-11 md:min-h-9 md:min-w-9 items-center justify-center rounded-md text-text-2 hover:bg-surface cursor-pointer"
+                        >
+                          <Plus className="h-4 w-4" aria-hidden="true" />
+                        </button>
                       </div>
                     ) : (
                       <div className="text-right text-sm font-bold text-text tabular-nums">
@@ -931,17 +1015,6 @@ function PurchaseOrderFormBody({
                         ) : null}
                       </div>
                     )}
-
-                    {canEditFields && (
-                      <button
-                        type="button"
-                        onClick={() => handleRemoveItem(it.product_id)}
-                        aria-label={`Hapus ${it.product_name}`}
-                        className="mt-4 inline-flex min-h-11 min-w-11 items-center justify-center rounded-lg border border-border text-text-3 hover:border-primary-600 hover:bg-primary-50 hover:text-primary-700 cursor-pointer"
-                      >
-                        <Trash2 className="h-4 w-4" aria-hidden="true" />
-                      </button>
-                    )}
                   </div>
                 </div>
               );
@@ -949,15 +1022,15 @@ function PurchaseOrderFormBody({
           </div>
         )}
 
-        {/* Footer Submit */}
+        {/* Footer Submit (Desktop / Tablet) */}
         {canEditFields && (
-          <div className="flex flex-col-reverse gap-2 pt-3 border-t border-border sm:flex-row sm:items-center sm:justify-between">
+          <div className="hidden md:flex flex-row items-center justify-between gap-2 pt-3 border-t border-border">
             <Link to="/admin/pembelian">
-              <Button type="button" variant="secondary" className="w-full sm:w-auto min-h-11">
+              <Button type="button" variant="secondary" className="min-h-11">
                 Kembali
               </Button>
             </Link>
-            <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+            <div className="flex items-center gap-2">
               {!isDetailRoute ? (
                 <Button
                   type="button"
@@ -987,6 +1060,159 @@ function PurchaseOrderFormBody({
           </div>
         )}
       </div>
+
+      {/* Mobile Sticky Bottom Action Bar (< md) */}
+      {canEditFields && (
+        <aside
+          aria-label="Ringkasan simpan catatan PO"
+          className="fixed inset-x-0 bottom-0 z-40 border-t border-border bg-surface px-4 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] shadow-lg md:hidden"
+        >
+          <div className="mx-auto flex max-w-lg items-center justify-between gap-3">
+            <div className="min-w-0">
+              <div className="text-xs font-medium text-text-3 tabular-nums">
+                <Num value={draftItems.length} /> produk
+              </div>
+              <div className="text-sm font-bold text-text tabular-nums">
+                Total <Num value={totalQty} /> unit
+              </div>
+            </div>
+            {!isDetailRoute ? (
+              <Button
+                type="button"
+                variant="primary"
+                className="min-h-11 shrink-0 px-4 font-semibold"
+                disabled={submitting}
+                onClick={handleCreatePoNote}
+              >
+                {submitting
+                  ? 'Menyimpan...'
+                  : alreadyApproved
+                    ? 'Simpan & Tambah Stok'
+                    : 'Simpan Catatan PO'}
+              </Button>
+            ) : (
+              <Button
+                type="button"
+                variant="primary"
+                className="min-h-11 shrink-0 px-4 font-semibold"
+                disabled={submitting}
+                onClick={handleUpdateDraft}
+              >
+                {submitting ? 'Menyimpan...' : 'Simpan Perubahan'}
+              </Button>
+            )}
+          </div>
+        </aside>
+      )}
+
+      {/* Mobile Full-Screen Product Picker Sheet (< md) */}
+      <Sheet
+        open={mobilePickerOpen}
+        onClose={() => setMobilePickerOpen(false)}
+        title="Pilih Produk PO"
+        mobileFull
+        closeOnBackdrop={false}
+        footer={
+          <div className="flex items-center justify-between gap-3">
+            <div className="text-xs font-semibold text-text-2 tabular-nums">
+              <Num value={draftItems.length} /> produk · <Num value={totalQty} /> unit
+            </div>
+            <Button
+              type="button"
+              variant="primary"
+              className="min-h-11 px-5 font-semibold"
+              onClick={() => setMobilePickerOpen(false)}
+            >
+              Selesai
+            </Button>
+          </div>
+        }
+      >
+        <div className="space-y-3">
+          <div className="flex items-center gap-2">
+            <div className="relative flex-1">
+              <Search
+                className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-text-3"
+                aria-hidden="true"
+              />
+              <Input
+                type="search"
+                enterKeyHint="search"
+                value={productQuery}
+                onChange={(e) => setProductQuery(e.target.value)}
+                placeholder="Cari nama produk atau barcode..."
+                aria-label="Cari produk PO di picker"
+                className="pl-9 pr-10"
+              />
+              {productQuery && (
+                <button
+                  type="button"
+                  onClick={() => setProductQuery('')}
+                  aria-label="Bersihkan pencarian produk PO"
+                  className="absolute right-1.5 top-1/2 inline-flex min-h-9 min-w-9 -translate-y-1/2 items-center justify-center rounded text-text-3 hover:text-text cursor-pointer"
+                >
+                  <X className="h-4 w-4" aria-hidden="true" />
+                </button>
+              )}
+            </div>
+            <Button
+              type="button"
+              variant="secondary"
+              size="sm"
+              className="min-h-11 shrink-0 px-3"
+              onClick={() => setScannerOpen(true)}
+              aria-label="Scan barcode dari picker PO"
+            >
+              <ScanBarcode className="h-4 w-4 text-primary-700" aria-hidden="true" />
+            </Button>
+          </div>
+
+          {pickerProducts.length === 0 ? (
+            <EmptyState message="Produk tidak ditemukan." />
+          ) : (
+            <div className="divide-y divide-border rounded-xl border border-border bg-surface">
+              {pickerProducts.map((prod) => {
+                const existing = draftItems.find((it) => it.product_id === prod.id);
+                const existingQty = existing ? parseFormattedInt(existing.qtyDigits) ?? 0 : 0;
+
+                return (
+                  <div
+                    key={prod.id}
+                    className="flex items-center justify-between gap-3 p-3"
+                  >
+                    <div className="min-w-0 flex-1">
+                      <div className="line-clamp-2 break-words text-sm font-semibold text-text">
+                        {prod.name}
+                      </div>
+                      <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-xs text-text-3 tabular-nums">
+                        <span>
+                          Stok: <Num value={prod.stock_qty ?? 0} /> {prod.unit || 'pcs'}
+                        </span>
+                        {existingQty > 0 && (
+                          <Badge variant="primary">
+                            Di daftar: <Num value={existingQty} />
+                          </Badge>
+                        )}
+                      </div>
+                    </div>
+
+                    <Button
+                      type="button"
+                      variant={existingQty > 0 ? 'secondary' : 'primary'}
+                      size="sm"
+                      className="min-h-11 shrink-0 px-3.5"
+                      onClick={() => handleAddProduct(prod)}
+                    >
+                      <Plus className="h-4 w-4" aria-hidden="true" />
+                      <span>Tambah</span>
+                    </Button>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      </Sheet>
 
       <BarcodeScannerModal
         open={scannerOpen}

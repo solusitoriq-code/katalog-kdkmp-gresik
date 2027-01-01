@@ -224,5 +224,39 @@ describe('UI primitives', () => {
     expect(onHtml).toContain('bg-primary-700');
     expect(onHtml).toContain('disabled=""');
   });
+
+  it('uses mobile-first anti-zoom sizing (text-base md:text-sm), mobile compact Pagination, and Sheet closeOnBackdrop', () => {
+    const inputHtml = renderToStaticMarkup(<Input label="Harga" />);
+    const selectHtml = renderToStaticMarkup(
+      <Select label="Kategori" options={[{ value: 'a', label: 'Sembako' }]} />
+    );
+    const searchableHtml = renderToStaticMarkup(
+      <SearchableSelect label="Koperasi" value="" options={[]} />
+    );
+    expect(inputHtml).toContain('text-base md:text-sm');
+    expect(selectHtml).toContain('text-base md:text-sm');
+    expect(searchableHtml).toContain('text-base md:text-sm');
+
+    const paginationHtml = renderToStaticMarkup(
+      <Pagination
+        currentPage={2}
+        totalPages={12}
+        totalItems={120}
+        pageSize={10}
+        onPageChange={() => {}}
+      />
+    );
+    expect(paginationHtml).toContain('Hal');
+    expect(paginationHtml).toContain('sm:hidden');
+    expect(paginationHtml).toContain('hidden items-center gap-1.5 sm:flex');
+
+    const lockedSheetHtml = renderToStaticMarkup(
+      <Sheet open={true} title="Form Produk" mobileFull closeOnBackdrop={false}>
+        Isi Form
+      </Sheet>
+    );
+    expect(lockedSheetHtml).toContain('Form Produk');
+    expect(lockedSheetHtml).toContain('top-0 h-dvh max-h-dvh');
+  });
 });
 

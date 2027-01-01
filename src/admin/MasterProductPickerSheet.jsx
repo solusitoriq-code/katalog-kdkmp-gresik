@@ -15,6 +15,7 @@ import {
   Select,
   Sheet,
   Skeleton,
+  Switch,
 } from '../components/ui';
 import { ProductImage } from '../components/ProductImage';
 import {
@@ -256,9 +257,10 @@ export function MasterProductPickerSheet({
         title={selectedMaster ? 'Atur Stok Awal Produk' : 'Pilih Produk Master'}
         dialogOnLg
         mobileFull
+        closeOnBackdrop={!selectedMaster}
         footer={
           selectedMaster ? (
-            <div className="flex items-center justify-between gap-2">
+            <div className="flex w-full items-center gap-3">
               <Button
                 type="button"
                 variant="secondary"
@@ -267,6 +269,7 @@ export function MasterProductPickerSheet({
                   setFormError('');
                 }}
                 disabled={isSubmitting}
+                className="min-h-11 shrink-0"
               >
                 <ArrowLeft className="h-4 w-4" aria-hidden="true" />
                 Ganti Produk
@@ -276,6 +279,7 @@ export function MasterProductPickerSheet({
                 form="adopt-master-product-form"
                 variant="primary"
                 disabled={isSubmitting}
+                className="min-h-11 flex-1"
               >
                 <Check className="h-4 w-4" aria-hidden="true" />
                 {isSubmitting ? 'Menyimpan...' : 'Tambahkan ke Koperasi'}
@@ -283,7 +287,7 @@ export function MasterProductPickerSheet({
             </div>
           ) : (
             <div className="flex items-center justify-end">
-              <Button type="button" variant="secondary" onClick={onClose}>
+              <Button type="button" variant="secondary" onClick={onClose} className="min-h-11">
                 Tutup
               </Button>
             </div>
@@ -383,44 +387,33 @@ export function MasterProductPickerSheet({
                 </div>
               </div>
 
-              <div className="space-y-3 rounded-lg border border-border bg-surface px-3.5 py-3">
-                <div className="flex items-center justify-between gap-3">
+              <div className="space-y-3 rounded-lg border border-border bg-surface px-3.5 py-2.5">
+                <label
+                  htmlFor="adopt-master-track-stock-switch"
+                  className="flex min-h-11 cursor-pointer items-center justify-between gap-3"
+                >
                   <span className="text-sm font-semibold text-text">
                     Pantau Jumlah Stok
                   </span>
-                  <button
-                    type="button"
-                    role="switch"
-                    aria-checked={trackStock}
+                  <Switch
+                    id="adopt-master-track-stock-switch"
+                    checked={trackStock}
                     aria-label="Pantau Jumlah Stok"
-                    onClick={() => {
-                      setTrackStock((prev) => {
-                        const next = !prev;
-                        if (!next && stockStatus === 'habis') {
-                          setStockStatus('ready');
-                        } else if (next && stockStatus !== 'pre-order') {
-                          const parsed = parseFormattedInt(stockQtyInput) ?? 0;
-                          setStockStatus(parsed > 0 ? 'ready' : 'habis');
-                        }
-                        return next;
-                      });
+                    onChange={(next) => {
+                      const nextBool = Boolean(next);
+                      setTrackStock(nextBool);
+                      if (!nextBool && stockStatus === 'habis') {
+                        setStockStatus('ready');
+                      } else if (nextBool && stockStatus !== 'pre-order') {
+                        const parsed = parseFormattedInt(stockQtyInput) ?? 0;
+                        setStockStatus(parsed > 0 ? 'ready' : 'habis');
+                      }
                     }}
-                    className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer items-center rounded-full border transition-colors ${
-                      trackStock
-                        ? 'border-ok-700 bg-ok-700'
-                        : 'border-border bg-surface-3'
-                    }`}
-                  >
-                    <span
-                      className={`inline-block h-4 w-4 rounded-full bg-surface shadow-sm transition-transform ${
-                        trackStock ? 'translate-x-6' : 'translate-x-1'
-                      }`}
-                    />
-                  </button>
-                </div>
+                  />
+                </label>
 
                 {trackStock && (
-                  <div className="grid grid-cols-1 gap-3 border-t border-border pt-3 md:grid-cols-2">
+                  <div className="grid grid-cols-2 gap-3 border-t border-border pt-3">
                     <Input
                       label="Stok Awal"
                       type="text"

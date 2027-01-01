@@ -28,7 +28,7 @@ export function Select({
         id={selectId}
         aria-invalid={Boolean(error) || undefined}
         aria-describedby={errorId}
-        className={`min-h-11 w-full rounded-lg border bg-surface px-3.5 py-2.5 text-sm text-text outline-none transition focus:ring-1 disabled:cursor-not-allowed disabled:bg-surface-3 disabled:text-text-3 ${
+        className={`min-h-11 w-full rounded-lg border bg-surface px-3.5 py-2.5 text-base md:text-sm text-text outline-none transition focus:ring-1 disabled:cursor-not-allowed disabled:bg-surface-3 disabled:text-text-3 ${
           error
             ? 'border-primary-700 focus:border-primary-700 focus:ring-primary-700'
             : 'border-border focus:border-primary-700 focus:ring-primary-700'

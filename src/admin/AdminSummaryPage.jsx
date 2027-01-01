@@ -111,36 +111,65 @@ export function TopProductsTable({ topProducts = [] }) {
           Belum ada data produk pada periode ini.
         </div>
       ) : (
-        <div className="overflow-x-auto">
-          <table className="w-full text-left text-xs">
-            <thead>
-              <tr className="border-b border-border text-text-3">
-                <th className="py-2 pr-2 text-center w-8">No</th>
-                <th className="py-2 pr-3">Produk</th>
-                <th className="py-2 px-2 text-right">Checkout WA</th>
-                <th className="py-2 pl-3 text-right">Nilai</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-border">
-              {products.map((p, idx) => (
-                <tr key={p.product_id || idx} className="hover:bg-surface-3/50">
-                  <td className="py-2.5 pr-2 text-center font-medium text-text-3 tabular-nums">
+        <>
+          <ul className="divide-y divide-border md:hidden" aria-label="Daftar top 5 produk mobile">
+            {products.map((p, idx) => (
+              <li
+                key={p.product_id || idx}
+                className="flex items-start justify-between gap-3 py-2.5 first:pt-0 last:pb-0"
+              >
+                <div className="flex min-w-0 flex-1 items-start gap-2.5">
+                  <span className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md bg-surface-3 text-xs font-bold text-text-2 tabular-nums">
                     <Num value={idx + 1} />
-                  </td>
-                  <td className="py-2.5 pr-3 font-semibold text-text truncate max-w-[140px] md:max-w-[200px]">
-                    {p.name}
-                  </td>
-                  <td className="py-2.5 px-2 text-right font-medium text-text-2 tabular-nums">
-                    <Num value={p.qty} />
-                  </td>
-                  <td className="py-2.5 pl-3 text-right font-bold text-primary-700 tabular-nums">
-                    <Money value={p.total_value} />
-                  </td>
+                  </span>
+                  <div className="min-w-0 flex-1">
+                    <p className="line-clamp-2 break-words text-sm font-semibold text-text">
+                      {p.name}
+                    </p>
+                    <p className="mt-0.5 text-xs text-text-3 tabular-nums">
+                      <Num value={p.qty} /> checkout WA
+                    </p>
+                  </div>
+                </div>
+                <Money
+                  value={p.total_value}
+                  className="shrink-0 text-sm font-bold text-primary-700 tabular-nums"
+                />
+              </li>
+            ))}
+          </ul>
+
+          <div className="hidden overflow-x-auto md:block">
+            <table className="w-full text-left text-xs">
+              <thead>
+                <tr className="border-b border-border text-text-3">
+                  <th className="py-2 pr-2 text-center w-8">No</th>
+                  <th className="py-2 pr-3">Produk</th>
+                  <th className="py-2 px-2 text-right">Checkout WA</th>
+                  <th className="py-2 pl-3 text-right">Nilai</th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+              </thead>
+              <tbody className="divide-y divide-border">
+                {products.map((p, idx) => (
+                  <tr key={p.product_id || idx} className="hover:bg-surface-3/50">
+                    <td className="py-2.5 pr-2 text-center font-medium text-text-3 tabular-nums">
+                      <Num value={idx + 1} />
+                    </td>
+                    <td className="py-2.5 pr-3 font-semibold text-text truncate max-w-[200px]">
+                      {p.name}
+                    </td>
+                    <td className="py-2.5 px-2 text-right font-medium text-text-2 tabular-nums">
+                      <Num value={p.qty} />
+                    </td>
+                    <td className="py-2.5 pl-3 text-right font-bold text-primary-700 tabular-nums">
+                      <Money value={p.total_value} />
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </>
       )}
     </div>
   );
@@ -159,11 +188,11 @@ export function SuperAdminBreakdown({ byVillage = [], bySubdistrict = [] }) {
       <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
         <h2 className="text-sm font-bold text-text">Peringkat Wilayah</h2>
 
-        <div className="flex items-center gap-1 rounded-lg border border-border bg-surface-3/60 p-0.5">
+        <div className="flex w-full items-center gap-1 rounded-lg border border-border bg-surface-3/60 p-1 sm:w-auto">
           <button
             type="button"
             onClick={() => setTab('village')}
-            className={`min-h-[36px] rounded-md px-3 text-xs font-semibold transition-colors ${
+            className={`min-h-11 md:min-h-9 flex-1 sm:flex-initial rounded-md px-3 text-xs font-semibold transition-colors cursor-pointer ${
               tab === 'village'
                 ? 'bg-surface text-primary-700 shadow-xs'
                 : 'text-text-2 hover:text-text'
@@ -174,7 +203,7 @@ export function SuperAdminBreakdown({ byVillage = [], bySubdistrict = [] }) {
           <button
             type="button"
             onClick={() => setTab('subdistrict')}
-            className={`min-h-[36px] rounded-md px-3 text-xs font-semibold transition-colors ${
+            className={`min-h-11 md:min-h-9 flex-1 sm:flex-initial rounded-md px-3 text-xs font-semibold transition-colors cursor-pointer ${
               tab === 'subdistrict'
                 ? 'bg-surface text-primary-700 shadow-xs'
                 : 'text-text-2 hover:text-text'
@@ -191,76 +220,134 @@ export function SuperAdminBreakdown({ byVillage = [], bySubdistrict = [] }) {
             Belum ada data koperasi pada periode ini.
           </div>
         ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-xs">
-              <thead>
-                <tr className="border-b border-border text-text-3">
-                  <th className="py-2 pr-2 text-center w-8">No</th>
-                  <th className="py-2 pr-3">Koperasi</th>
-                  <th className="py-2 pr-3">Kecamatan</th>
-                  <th className="py-2 px-2 text-right">Checkout WA</th>
-                  <th className="py-2 pl-3 text-right">Nilai</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-border">
-                {villages.map((v, idx) => (
-                  <tr key={v.village_id || idx} className="hover:bg-surface-3/50">
-                    <td className="py-2.5 pr-2 text-center font-medium text-text-3 tabular-nums">
+          <>
+            <ul className="divide-y divide-border md:hidden" aria-label="Peringkat koperasi mobile">
+              {villages.map((v, idx) => (
+                <li
+                  key={v.village_id || idx}
+                  className="flex items-start justify-between gap-3 py-2.5 first:pt-0 last:pb-0"
+                >
+                  <div className="flex min-w-0 flex-1 items-start gap-2.5">
+                    <span className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md bg-surface-3 text-xs font-bold text-text-2 tabular-nums">
                       <Num value={idx + 1} />
-                    </td>
-                    <td className="py-2.5 pr-3 font-semibold text-text">
-                      {v.village_name}
-                    </td>
-                    <td className="py-2.5 pr-3 text-text-2">
-                      {v.subdistrict_name}
-                    </td>
-                    <td className="py-2.5 px-2 text-right font-medium text-text-2 tabular-nums">
-                      <Num value={v.checkout_count} />
-                    </td>
-                    <td className="py-2.5 pl-3 text-right font-bold text-primary-700 tabular-nums">
-                      <Money value={v.total_value} />
-                    </td>
+                    </span>
+                    <div className="min-w-0 flex-1">
+                      <p className="truncate text-sm font-semibold text-text">
+                        {v.village_name}
+                      </p>
+                      <p className="mt-0.5 text-xs text-text-3 tabular-nums">
+                        Kec. {v.subdistrict_name} · <Num value={v.checkout_count} /> checkout WA
+                      </p>
+                    </div>
+                  </div>
+                  <Money
+                    value={v.total_value}
+                    className="shrink-0 text-sm font-bold text-primary-700 tabular-nums"
+                  />
+                </li>
+              ))}
+            </ul>
+
+            <div className="hidden overflow-x-auto md:block">
+              <table className="w-full text-left text-xs">
+                <thead>
+                  <tr className="border-b border-border text-text-3">
+                    <th className="py-2 pr-2 text-center w-8">No</th>
+                    <th className="py-2 pr-3">Koperasi</th>
+                    <th className="py-2 pr-3">Kecamatan</th>
+                    <th className="py-2 px-2 text-right">Checkout WA</th>
+                    <th className="py-2 pl-3 text-right">Nilai</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+                </thead>
+                <tbody className="divide-y divide-border">
+                  {villages.map((v, idx) => (
+                    <tr key={v.village_id || idx} className="hover:bg-surface-3/50">
+                      <td className="py-2.5 pr-2 text-center font-medium text-text-3 tabular-nums">
+                        <Num value={idx + 1} />
+                      </td>
+                      <td className="py-2.5 pr-3 font-semibold text-text">
+                        {v.village_name}
+                      </td>
+                      <td className="py-2.5 pr-3 text-text-2">
+                        {v.subdistrict_name}
+                      </td>
+                      <td className="py-2.5 px-2 text-right font-medium text-text-2 tabular-nums">
+                        <Num value={v.checkout_count} />
+                      </td>
+                      <td className="py-2.5 pl-3 text-right font-bold text-primary-700 tabular-nums">
+                        <Money value={v.total_value} />
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </>
         )
       ) : subdistricts.length === 0 ? (
         <div className="py-6 text-center text-xs text-text-3">
           Belum ada data kecamatan pada periode ini.
         </div>
       ) : (
-        <div className="overflow-x-auto">
-          <table className="w-full text-left text-xs">
-            <thead>
-              <tr className="border-b border-border text-text-3">
-                <th className="py-2 pr-2 text-center w-8">No</th>
-                <th className="py-2 pr-3">Kecamatan</th>
-                <th className="py-2 px-2 text-right">Checkout WA</th>
-                <th className="py-2 pl-3 text-right">Nilai</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-border">
-              {subdistricts.map((s, idx) => (
-                <tr key={s.subdistrict_id || idx} className="hover:bg-surface-3/50">
-                  <td className="py-2.5 pr-2 text-center font-medium text-text-3 tabular-nums">
+        <>
+          <ul className="divide-y divide-border md:hidden" aria-label="Peringkat kecamatan mobile">
+            {subdistricts.map((s, idx) => (
+              <li
+                key={s.subdistrict_id || idx}
+                className="flex items-start justify-between gap-3 py-2.5 first:pt-0 last:pb-0"
+              >
+                <div className="flex min-w-0 flex-1 items-start gap-2.5">
+                  <span className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md bg-surface-3 text-xs font-bold text-text-2 tabular-nums">
                     <Num value={idx + 1} />
-                  </td>
-                  <td className="py-2.5 pr-3 font-semibold text-text">
-                    Kec. {s.subdistrict_name}
-                  </td>
-                  <td className="py-2.5 px-2 text-right font-medium text-text-2 tabular-nums">
-                    <Num value={s.checkout_count} />
-                  </td>
-                  <td className="py-2.5 pl-3 text-right font-bold text-primary-700 tabular-nums">
-                    <Money value={s.total_value} />
-                  </td>
+                  </span>
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate text-sm font-semibold text-text">
+                      Kec. {s.subdistrict_name}
+                    </p>
+                    <p className="mt-0.5 text-xs text-text-3 tabular-nums">
+                      <Num value={s.checkout_count} /> checkout WA
+                    </p>
+                  </div>
+                </div>
+                <Money
+                  value={s.total_value}
+                  className="shrink-0 text-sm font-bold text-primary-700 tabular-nums"
+                />
+              </li>
+            ))}
+          </ul>
+
+          <div className="hidden overflow-x-auto md:block">
+            <table className="w-full text-left text-xs">
+              <thead>
+                <tr className="border-b border-border text-text-3">
+                  <th className="py-2 pr-2 text-center w-8">No</th>
+                  <th className="py-2 pr-3">Kecamatan</th>
+                  <th className="py-2 px-2 text-right">Checkout WA</th>
+                  <th className="py-2 pl-3 text-right">Nilai</th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+              </thead>
+              <tbody className="divide-y divide-border">
+                {subdistricts.map((s, idx) => (
+                  <tr key={s.subdistrict_id || idx} className="hover:bg-surface-3/50">
+                    <td className="py-2.5 pr-2 text-center font-medium text-text-3 tabular-nums">
+                      <Num value={idx + 1} />
+                    </td>
+                    <td className="py-2.5 pr-3 font-semibold text-text">
+                      Kec. {s.subdistrict_name}
+                    </td>
+                    <td className="py-2.5 px-2 text-right font-medium text-text-2 tabular-nums">
+                      <Num value={s.checkout_count} />
+                    </td>
+                    <td className="py-2.5 pl-3 text-right font-bold text-primary-700 tabular-nums">
+                      <Money value={s.total_value} />
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </>
       )}
     </div>
   );
@@ -438,7 +525,7 @@ export function AdminSummaryPage({
         <div
           role="radiogroup"
           aria-label="Periode statistik"
-          className="flex items-center gap-1.5 self-start sm:self-auto"
+          className="grid w-full grid-cols-3 gap-1.5 sm:flex sm:w-auto sm:items-center"
         >
           {PERIOD_OPTIONS.map((opt) => {
             const isActive = periodDays === opt.days;
@@ -449,7 +536,7 @@ export function AdminSummaryPage({
                 role="radio"
                 aria-checked={isActive}
                 onClick={() => setPeriodDays(opt.days)}
-                className={`min-h-11 rounded-lg px-3.5 text-xs font-semibold transition-colors ${
+                className={`min-h-11 rounded-lg px-3.5 text-xs font-semibold transition-colors cursor-pointer ${
                   isActive
                     ? 'bg-primary-700 text-white shadow-xs'
                     : 'border border-border bg-surface text-text-2 hover:bg-surface-3'
@@ -484,25 +571,25 @@ export function AdminSummaryPage({
         </div>
 
         {isSalesLoading && !salesReport ? (
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-3 md:gap-4" aria-busy="true">
-            <Skeleton className="h-24 w-full rounded-xl" />
+          <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 md:gap-4" aria-busy="true">
+            <Skeleton className="col-span-2 h-24 w-full rounded-xl sm:col-span-1" />
             <Skeleton className="h-24 w-full rounded-xl" />
             <Skeleton className="h-24 w-full rounded-xl" />
           </div>
         ) : (
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-3 md:gap-4">
-            <div className="flex flex-col justify-between gap-2 rounded-xl border border-border bg-surface p-4">
-              <div className="flex items-center justify-between gap-2">
+          <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 md:gap-4">
+            <div className="flex flex-col justify-between gap-1.5 rounded-xl border border-border bg-surface p-3.5 md:gap-2 md:p-4">
+              <div className="flex items-center justify-between gap-1.5">
                 <span className="text-xs font-medium text-text-2">Nota Selesai</span>
                 <Badge variant="ok">Selesai</Badge>
               </div>
               <Num
                 value={salesSummary.order_count}
-                className="text-2xl font-bold text-text md:text-3xl"
+                className="text-xl font-bold text-text sm:text-2xl md:text-3xl"
               />
             </div>
 
-            <div className="flex flex-col justify-between gap-2 rounded-xl border border-border bg-surface p-4">
+            <div className="col-span-2 order-first flex flex-col justify-between gap-1.5 rounded-xl border border-border bg-surface p-3.5 sm:col-span-1 sm:order-none md:gap-2 md:p-4">
               <span className="text-xs font-medium text-text-2">Omzet Bersih</span>
               <Money
                 value={salesSummary.net_sales}
@@ -510,11 +597,11 @@ export function AdminSummaryPage({
               />
             </div>
 
-            <div className="flex flex-col justify-between gap-2 rounded-xl border border-border bg-surface p-4">
+            <div className="flex flex-col justify-between gap-1.5 rounded-xl border border-border bg-surface p-3.5 md:gap-2 md:p-4">
               <span className="text-xs font-medium text-text-2">Rata-rata Nota</span>
               <Money
                 value={salesSummary.average_order_value}
-                className="text-2xl font-bold text-text md:text-3xl"
+                className="text-xl font-bold text-text sm:text-2xl md:text-3xl"
               />
             </div>
           </div>
@@ -527,24 +614,24 @@ export function AdminSummaryPage({
 
         {isStatsLoading && !stats ? (
           <div
-            className="grid grid-cols-1 gap-3 sm:grid-cols-3 md:gap-4"
+            className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 md:gap-4"
             aria-busy="true"
           >
-            <Skeleton className="h-24 w-full rounded-xl" />
+            <Skeleton className="col-span-2 h-24 w-full rounded-xl sm:col-span-1" />
             <Skeleton className="h-24 w-full rounded-xl" />
             <Skeleton className="h-24 w-full rounded-xl" />
           </div>
         ) : (
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-3 md:gap-4">
-            <div className="flex flex-col justify-between gap-2 rounded-xl border border-border bg-surface p-4">
+          <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 md:gap-4">
+            <div className="flex flex-col justify-between gap-1.5 rounded-xl border border-border bg-surface p-3.5 md:gap-2 md:p-4">
               <span className="text-xs font-medium text-text-2">Checkout WA</span>
               <Num
                 value={checkoutSummary.checkout_count}
-                className="text-2xl font-bold text-text md:text-3xl"
+                className="text-xl font-bold text-text sm:text-2xl md:text-3xl"
               />
             </div>
 
-            <div className="flex flex-col justify-between gap-2 rounded-xl border border-border bg-surface p-4">
+            <div className="col-span-2 order-first flex flex-col justify-between gap-1.5 rounded-xl border border-border bg-surface p-3.5 sm:col-span-1 sm:order-none md:gap-2 md:p-4">
               <span className="text-xs font-medium text-text-2">Nilai</span>
               <Money
                 value={checkoutSummary.total_value}
@@ -552,11 +639,11 @@ export function AdminSummaryPage({
               />
             </div>
 
-            <div className="flex flex-col justify-between gap-2 rounded-xl border border-border bg-surface p-4">
+            <div className="flex flex-col justify-between gap-1.5 rounded-xl border border-border bg-surface p-3.5 md:gap-2 md:p-4">
               <span className="text-xs font-medium text-text-2">Rata-rata</span>
               <Money
                 value={checkoutSummary.average_value}
-                className="text-2xl font-bold text-text md:text-3xl"
+                className="text-xl font-bold text-text sm:text-2xl md:text-3xl"
               />
             </div>
           </div>
@@ -605,7 +692,7 @@ export function AdminSummaryPage({
         </div>
         {isProductLoading && !summary ? (
           <div
-            className="grid grid-cols-2 gap-3 md:grid-cols-4 lg:grid-cols-5 md:gap-4"
+            className="grid grid-cols-2 gap-2.5 md:grid-cols-4 lg:grid-cols-5 md:gap-4"
             aria-busy="true"
           >
             <Skeleton className="h-24 w-full rounded-xl" />
@@ -615,8 +702,8 @@ export function AdminSummaryPage({
             <Skeleton className="col-span-2 h-24 w-full rounded-xl md:col-span-4 lg:col-span-1" />
           </div>
         ) : summary ? (
-          <div className="grid grid-cols-2 gap-3 md:grid-cols-4 lg:grid-cols-5 md:gap-4">
-            <div className="flex flex-col justify-between gap-2 rounded-xl border border-border bg-surface p-4">
+          <div className="grid grid-cols-2 gap-2.5 md:grid-cols-4 lg:grid-cols-5 md:gap-4">
+            <div className="flex flex-col justify-between gap-1.5 rounded-xl border border-border bg-surface p-3.5 md:gap-2 md:p-4">
               <span className="text-xs font-medium text-text-2">
                 Total Produk
               </span>
@@ -626,7 +713,7 @@ export function AdminSummaryPage({
               />
             </div>
 
-            <div className="flex flex-col justify-between gap-2 rounded-xl border border-border bg-surface p-4">
+            <div className="flex flex-col justify-between gap-1.5 rounded-xl border border-border bg-surface p-3.5 md:gap-2 md:p-4">
               <div className="flex items-center justify-between gap-2">
                 <span className="text-xs font-medium text-text-2">Tersedia</span>
                 <Badge variant="ok">Tersedia</Badge>
@@ -637,7 +724,7 @@ export function AdminSummaryPage({
               />
             </div>
 
-            <div className="flex flex-col justify-between gap-2 rounded-xl border border-border bg-surface p-4">
+            <div className="flex flex-col justify-between gap-1.5 rounded-xl border border-border bg-surface p-3.5 md:gap-2 md:p-4">
               <div className="flex items-center justify-between gap-2">
                 <span className="text-xs font-medium text-text-2">Habis</span>
                 <Badge variant="mute">Habis</Badge>
@@ -648,7 +735,7 @@ export function AdminSummaryPage({
               />
             </div>
 
-            <div className="flex flex-col justify-between gap-2 rounded-xl border border-border bg-surface p-4">
+            <div className="flex flex-col justify-between gap-1.5 rounded-xl border border-border bg-surface p-3.5 md:gap-2 md:p-4">
               <div className="flex items-center justify-between gap-2">
                 <span className="text-xs font-medium text-text-2">Pre-Order</span>
                 <Badge variant="warn">Pre-Order</Badge>
@@ -661,7 +748,7 @@ export function AdminSummaryPage({
 
             <SafeReportLink
               to="/admin/laporan?tab=inventory"
-              className="col-span-2 flex min-h-11 flex-col justify-between gap-2 rounded-xl border border-border bg-surface p-4 transition-colors hover:bg-surface-3 md:col-span-4 lg:col-span-1"
+              className="col-span-2 flex min-h-11 flex-col justify-between gap-1.5 rounded-xl border border-border bg-surface p-3.5 transition-colors hover:bg-surface-3 md:col-span-4 md:gap-2 md:p-4 lg:col-span-1"
             >
               <div className="flex items-center justify-between gap-2">
                 <span className="text-xs font-medium text-text-2">Stok Menipis</span>

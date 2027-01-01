@@ -12,6 +12,7 @@ export function Sheet({
   footer,
   mobileFull = false,
   dialogOnLg = false,
+  closeOnBackdrop = true,
   className = '',
   bodyClassName = '',
   footerClassName = '',
@@ -59,7 +60,9 @@ export function Sheet({
     <div className="fixed inset-0 z-50">
       <div
         className="fixed inset-0 bg-text/40"
-        onClick={() => onClose?.()}
+        onClick={() => {
+          if (closeOnBackdrop) onClose?.();
+        }}
         aria-hidden="true"
       />
       <div

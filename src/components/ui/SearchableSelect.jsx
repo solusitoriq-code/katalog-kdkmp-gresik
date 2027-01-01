@@ -41,10 +41,10 @@ export function SearchableSelect({
       }
     };
 
-    document.addEventListener('mousedown', handleClickOutside);
+    document.addEventListener('pointerdown', handleClickOutside);
     document.addEventListener('keydown', handleKeyDown);
     return () => {
-      document.removeEventListener('mousedown', handleClickOutside);
+      document.removeEventListener('pointerdown', handleClickOutside);
       document.removeEventListener('keydown', handleKeyDown);
     };
   }, [isOpen]);
@@ -107,7 +107,7 @@ export function SearchableSelect({
         aria-expanded={isOpen}
         aria-invalid={Boolean(error) || undefined}
         aria-describedby={errorId}
-        className={`flex min-h-11 w-full items-center justify-between rounded-lg border bg-surface px-3.5 py-2.5 text-left text-sm transition outline-none focus:ring-1 ${
+        className={`flex min-h-11 w-full items-center justify-between rounded-lg border bg-surface px-3.5 py-2.5 text-left text-base md:text-sm transition outline-none focus:ring-1 ${
           error
             ? 'border-primary-700 focus:border-primary-700 focus:ring-primary-700'
             : 'border-border focus:border-primary-700 focus:ring-primary-700'
@@ -127,7 +127,7 @@ export function SearchableSelect({
 
       {/* Dropdown Popover */}
       {isOpen && (
-        <div className="absolute z-50 mt-1 max-h-72 w-full overflow-hidden rounded-lg border border-border bg-surface shadow-lg">
+        <div className="absolute z-50 mt-1 max-h-80 w-full overflow-hidden rounded-lg border border-border bg-surface shadow-lg">
           <div className="relative border-b border-border p-2">
             <Search className="pointer-events-none absolute top-1/2 left-4 h-4 w-4 -translate-y-1/2 text-text-3" />
             <input
@@ -136,16 +136,16 @@ export function SearchableSelect({
               placeholder={searchPlaceholder}
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              className="w-full rounded-md border border-border bg-surface py-1.5 pr-8 pl-8 text-xs text-text outline-none focus:border-primary-700 focus:ring-1 focus:ring-primary-700"
+              className="min-h-11 md:min-h-9 w-full rounded-md border border-border bg-surface py-2 md:py-1.5 pr-11 md:pr-9 pl-8 text-base md:text-xs text-text outline-none focus:border-primary-700 focus:ring-1 focus:ring-primary-700"
             />
             {search && (
               <button
                 type="button"
                 onClick={() => setSearch('')}
-                className="absolute top-1/2 right-4 -translate-y-1/2 text-text-3 hover:text-text"
+                className="absolute top-1/2 right-2 inline-flex min-h-11 min-w-11 md:min-h-8 md:min-w-8 -translate-y-1/2 items-center justify-center rounded-md text-text-3 hover:text-text cursor-pointer"
                 aria-label="Hapus pencarian"
               >
-                <X className="h-3.5 w-3.5" />
+                <X className="h-4 w-4 md:h-3.5 md:w-3.5" />
               </button>
             )}
           </div>
@@ -153,10 +153,10 @@ export function SearchableSelect({
           <div
             role="listbox"
             tabIndex={-1}
-            className="max-h-52 overflow-y-auto divide-y divide-border/40 p-1"
+            className="max-h-60 overflow-y-auto divide-y divide-border/40 p-1"
           >
             {filteredOptions.length === 0 ? (
-              <div className="px-3 py-3 text-center text-xs text-text-3">
+              <div className="px-3 py-3 text-center text-sm md:text-xs text-text-3">
                 Tidak ada hasil pencarian.
               </div>
             ) : (
@@ -169,7 +169,7 @@ export function SearchableSelect({
                     role="option"
                     aria-selected={isSelected}
                     onClick={() => handleSelect(opt.value)}
-                    className={`flex min-h-[40px] w-full items-center justify-between rounded-md px-3 py-2 text-left text-xs transition-colors ${
+                    className={`flex min-h-11 md:min-h-10 w-full items-center justify-between rounded-md px-3 py-2 text-left text-sm md:text-xs transition-colors cursor-pointer ${
                       isSelected
                         ? 'bg-primary-50 font-semibold text-primary-700'
                         : 'text-text hover:bg-surface-3'

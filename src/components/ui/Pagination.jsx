@@ -96,19 +96,24 @@ export function Pagination({
       )}
 
       {totalPages > 1 && (
-        <div className="flex items-center gap-1 sm:gap-1.5">
+        <div className="flex w-full items-center justify-between gap-2 sm:w-auto sm:justify-end sm:gap-1.5">
           <button
             type="button"
             onClick={() => onPageChange?.(currentPage - 1)}
             disabled={currentPage <= 1}
             aria-label="Halaman sebelumnya"
-            className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-lg border border-border bg-surface px-2.5 text-xs font-medium text-text transition-colors hover:bg-surface-3 disabled:cursor-not-allowed disabled:opacity-40 cursor-pointer"
+            className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-lg border border-border bg-surface px-3 sm:px-2.5 text-xs font-medium text-text transition-colors hover:bg-surface-3 disabled:cursor-not-allowed disabled:opacity-40 cursor-pointer"
           >
             <ChevronLeft className="h-4 w-4 shrink-0" aria-hidden="true" />
-            <span className="hidden sm:inline sm:ml-1">Sebelumnya</span>
+            <span className="ml-1">Sebelumnya</span>
           </button>
 
-          <div className="flex items-center gap-1 sm:gap-1.5">
+          <span className="text-xs font-semibold text-text-2 tabular-nums sm:hidden">
+            Hal <Num value={currentPage} className="text-text" /> /{' '}
+            <Num value={totalPages} />
+          </span>
+
+          <div className="hidden items-center gap-1.5 sm:flex">
             {paginationRange.map((item, idx) => {
               if (item === '...') {
                 return (
@@ -130,7 +135,7 @@ export function Pagination({
                   onClick={() => onPageChange?.(item)}
                   aria-current={isCurrent ? 'page' : undefined}
                   aria-label={`Halaman ${item}`}
-                  className={`inline-flex min-h-11 min-w-9 sm:min-w-10 items-center justify-center rounded-lg px-2 text-xs font-semibold tabular-nums transition-colors cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-primary-600 ${
+                  className={`inline-flex min-h-11 min-w-10 items-center justify-center rounded-lg px-2 text-xs font-semibold tabular-nums transition-colors cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-primary-600 ${
                     isCurrent
                       ? 'bg-primary-700 text-white'
                       : 'border border-border bg-surface text-text hover:bg-surface-3'
@@ -147,9 +152,9 @@ export function Pagination({
             onClick={() => onPageChange?.(currentPage + 1)}
             disabled={currentPage >= totalPages}
             aria-label="Halaman berikutnya"
-            className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-lg border border-border bg-surface px-2.5 text-xs font-medium text-text transition-colors hover:bg-surface-3 disabled:cursor-not-allowed disabled:opacity-40 cursor-pointer"
+            className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-lg border border-border bg-surface px-3 sm:px-2.5 text-xs font-medium text-text transition-colors hover:bg-surface-3 disabled:cursor-not-allowed disabled:opacity-40 cursor-pointer"
           >
-            <span className="hidden sm:inline sm:mr-1">Berikutnya</span>
+            <span className="mr-1">Berikutnya</span>
             <ChevronRight className="h-4 w-4 shrink-0" aria-hidden="true" />
           </button>
         </div>

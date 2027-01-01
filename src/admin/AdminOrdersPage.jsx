@@ -52,11 +52,13 @@ export function OrderDetailsSheet({
   isSuperAdmin = false,
 }) {
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
+  const [showCancelConfirm, setShowCancelConfirm] = useState(false);
   const [prevOrderId, setPrevOrderId] = useState(() => order?.id);
 
   if (order?.id !== prevOrderId) {
     setPrevOrderId(order?.id);
     setShowDeleteConfirm(false);
+    setShowCancelConfirm(false);
   }
 
   if (!order) return null;
@@ -123,39 +125,40 @@ export function OrderDetailsSheet({
                 </div>
               </div>
             ) : (
-              <div className="flex w-full items-center justify-between gap-2">
+              <div className="flex w-full items-center justify-between gap-3">
                 <div className="flex items-center gap-2">
+                  {canDelete && (
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => setShowDeleteConfirm(true)}
+                      className="min-h-11 px-2.5 text-primary-700 hover:bg-primary-50"
+                      title="Hapus transaksi"
+                    >
+                      <Trash2 className="h-4 w-4" aria-hidden="true" />
+                      <span>Hapus</span>
+                    </Button>
+                  )}
+                </div>
+                <div className="flex flex-1 items-center justify-end gap-2.5 sm:flex-initial">
                   <Button
                     type="button"
                     variant="secondary"
                     size="sm"
                     onClick={() => onEdit?.(order)}
-                    className="text-text-2 hover:text-text font-medium"
+                    className="min-h-11 flex-1 sm:flex-initial font-medium"
                     title="Edit transaksi"
                   >
-                    <Pencil className="h-4 w-4 mr-1" aria-hidden="true" />
+                    <Pencil className="h-4 w-4" aria-hidden="true" />
                     <span>Edit</span>
                   </Button>
-                  {canDelete && (
-                    <Button
-                      type="button"
-                      variant="secondary"
-                      size="sm"
-                      onClick={() => setShowDeleteConfirm(true)}
-                      className="text-text-2 hover:text-primary-700"
-                      title="Hapus transaksi"
-                    >
-                      <Trash2 className="h-4 w-4 mr-1" aria-hidden="true" />
-                      <span>Hapus</span>
-                    </Button>
-                  )}
-                </div>
-                <div className="flex items-center gap-2">
                   <Button
                     type="button"
                     variant="primary"
                     size="sm"
                     onClick={onClose}
+                    className="min-h-11 flex-1 sm:flex-initial"
                   >
                     Tutup
                   </Button>
@@ -372,15 +375,18 @@ export function OrderDetailsSheet({
             <h3 className="text-xs font-bold uppercase tracking-wider text-text-2">
               Ubah Status Pesanan
             </h3>
-            <div className="flex flex-wrap items-center gap-2">
+            <div className="grid grid-cols-1 gap-2 sm:flex sm:flex-wrap sm:items-center">
               {order.status === 'pending' && (
                 <Button
                   type="button"
                   variant="primary"
                   size="md"
                   disabled={isUpdating}
-                  onClick={() => onStatusChange?.(order.id, 'processing')}
-                  className="min-h-11 flex-1 sm:flex-initial font-semibold"
+                  onClick={() => {
+                    setShowCancelConfirm(false);
+                    onStatusChange?.(order.id, 'processing');
+                  }}
+                  className="min-h-11 w-full sm:w-auto font-semibold"
                 >
                   Tandai Diproses
                 </Button>
@@ -390,23 +396,62 @@ export function OrderDetailsSheet({
                 variant="secondary"
                 size="md"
                 disabled={isUpdating}
-                onClick={() => onStatusChange?.(order.id, 'completed')}
-                className="min-h-11 flex-1 sm:flex-initial font-semibold border-ok-700/40 text-ok-700 hover:bg-ok-50"
+                onClick={() => {
+                  setShowCancelConfirm(false);
+                  onStatusChange?.(order.id, 'completed');
+                }}
+                className="min-h-11 w-full sm:w-auto font-semibold border-ok-700/40 text-ok-700 hover:bg-ok-50"
               >
-                <Check className="h-4 w-4 mr-1.5" aria-hidden="true" />
+                <Check className="h-4 w-4" aria-hidden="true" />
                 <span>Tandai Selesai</span>
               </Button>
-              <Button
-                type="button"
-                variant="secondary"
-                size="md"
-                disabled={isUpdating}
-                onClick={() => onStatusChange?.(order.id, 'cancelled')}
-                className="min-h-11 flex-1 sm:flex-initial font-semibold border-primary-700/40 text-primary-700 hover:bg-primary-50"
-              >
-                <X className="h-4 w-4 mr-1.5" aria-hidden="true" />
-                <span>Batalkan Pesanan</span>
-              </Button>
+            </div>
+
+            <div className="border-t border-border pt-3">
+              {showCancelConfirm ? (
+                <div className="space-y-2.5 rounded-lg border border-primary-700/30 bg-primary-50 p-3">
+                  <p className="text-xs font-semibold text-primary-800">
+                    Batalkan pesanan ini? Status dibatalkan bersifat permanen.
+                  </p>
+                  <div className="flex items-center gap-2">
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      size="sm"
+                      disabled={isUpdating}
+                      onClick={() => setShowCancelConfirm(false)}
+                      className="min-h-11 flex-1"
+                    >
+                      Tidak
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="primary"
+                      size="sm"
+                      disabled={isUpdating}
+                      onClick={() => {
+                        setShowCancelConfirm(false);
+                        onStatusChange?.(order.id, 'cancelled');
+                      }}
+                      className="min-h-11 flex-1"
+                    >
+                      {isUpdating ? 'Memproses...' : 'Ya, Batalkan'}
+                    </Button>
+                  </div>
+                </div>
+              ) : (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="md"
+                  disabled={isUpdating}
+                  onClick={() => setShowCancelConfirm(true)}
+                  className="min-h-11 w-full sm:w-auto font-semibold text-primary-700 hover:bg-primary-50"
+                >
+                  <X className="h-4 w-4" aria-hidden="true" />
+                  <span>Batalkan Pesanan</span>
+                </Button>
+              )}
             </div>
           </section>
         )}
@@ -589,15 +634,15 @@ export function AdminOrdersPage({
       )}
 
       {/* Header */}
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-        <div className="flex items-center gap-3">
+      <div className="flex flex-wrap items-center justify-between gap-2.5">
+        <div className="flex items-center gap-2.5 min-w-0">
           <h1 className="text-xl font-bold text-text md:text-2xl">Transaksi</h1>
           <span className="text-xs text-text-3 tabular-nums">
             Total: <Num value={totalOrders} /> transaksi
           </span>
         </div>
         {!isSuperAdmin && (
-          <Link to="/admin/transaksi/tambah">
+          <Link to="/admin/transaksi/tambah" className="shrink-0">
             <Button
               type="button"
               variant="primary"
@@ -612,7 +657,7 @@ export function AdminOrdersPage({
       </div>
 
       {/* Filter Status Tabs */}
-      <div className="flex overflow-x-auto pb-1 gap-1 border-b border-border" aria-label="Filter status transaksi">
+      <div className="no-scrollbar flex overflow-x-auto pb-1 gap-1 border-b border-border" aria-label="Filter status transaksi">
         {STATUS_TABS.map((tab) => {
           const isActive = statusFilter === tab.value;
           return (
@@ -623,7 +668,7 @@ export function AdminOrdersPage({
                 setStatusFilter(tab.value);
                 setPage(1);
               }}
-              className={`min-h-11 shrink-0 rounded-t-lg px-3.5 py-2 text-xs md:text-sm font-semibold transition-colors outline-none focus-visible:ring-2 focus-visible:ring-primary-600 ${
+              className={`min-h-11 shrink-0 rounded-t-lg px-3.5 py-2 text-xs md:text-sm font-semibold transition-colors outline-none focus-visible:ring-2 focus-visible:ring-primary-600 cursor-pointer ${
                 isActive
                   ? 'border-b-2 border-primary-700 bg-primary-50/50 text-primary-700 font-bold'
                   : 'text-text-2 hover:bg-surface-3 hover:text-text'
@@ -636,58 +681,61 @@ export function AdminOrdersPage({
       </div>
 
       {/* Search & Secondary Filter Toolbar */}
-      <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center">
+      <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
         <div className="relative min-w-0 flex-1">
           <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-text-3" aria-hidden="true" />
           <Input
             type="search"
+            enterKeyHint="search"
             value={searchQuery}
             onChange={(e) => {
               setSearchQuery(e.target.value);
               setPage(1);
             }}
             placeholder="Cari pemesan, NIK, No. KK, atau no. order..."
-            className="pl-9 min-h-11 text-xs md:text-sm"
+            className="pl-9 min-h-11 text-base md:text-sm"
             aria-label="Cari transaksi"
           />
         </div>
-        <div className="w-full sm:w-44 shrink-0">
-          <Select
-            value={channelFilter}
-            onChange={(e) => {
-              setChannelFilter(e.target.value);
-              setPage(1);
-            }}
-            className="min-h-11 text-xs md:text-sm"
-            aria-label="Filter sumber transaksi"
-          >
-            {CHANNEL_FILTER_OPTIONS.map((opt) => (
-              <option key={opt.value} value={opt.value}>
-                {opt.label}
-              </option>
-            ))}
-          </Select>
-        </div>
-        {isSuperAdmin && (
-          <div className="w-full sm:w-56 shrink-0">
+        <div className={`grid gap-2 shrink-0 sm:flex sm:items-center ${isSuperAdmin ? 'grid-cols-2' : 'grid-cols-1'}`}>
+          <div className="w-full sm:w-44 shrink-0">
             <Select
-              value={selectedVillageId}
+              value={channelFilter}
               onChange={(e) => {
-                setSelectedVillageId(e.target.value);
+                setChannelFilter(e.target.value);
                 setPage(1);
               }}
-              className="min-h-11 text-xs md:text-sm"
-              aria-label="Filter koperasi"
+              className="min-h-11 text-base md:text-sm"
+              aria-label="Filter sumber transaksi"
             >
-              <option value="">Semua Koperasi</option>
-              {(auth?.villages || []).map((v) => (
-                <option key={v.id} value={v.id}>
-                  {v.business_name || v.name}
+              {CHANNEL_FILTER_OPTIONS.map((opt) => (
+                <option key={opt.value} value={opt.value}>
+                  {opt.label}
                 </option>
               ))}
             </Select>
           </div>
-        )}
+          {isSuperAdmin && (
+            <div className="w-full sm:w-56 shrink-0">
+              <Select
+                value={selectedVillageId}
+                onChange={(e) => {
+                  setSelectedVillageId(e.target.value);
+                  setPage(1);
+                }}
+                className="min-h-11 text-base md:text-sm"
+                aria-label="Filter koperasi"
+              >
+                <option value="">Semua Koperasi</option>
+                {(auth?.villages || []).map((v) => (
+                  <option key={v.id} value={v.id}>
+                    {v.business_name || v.name}
+                  </option>
+                ))}
+              </Select>
+            </div>
+          )}
+        </div>
       </div>
 
       {/* Content List / Table */}
@@ -823,19 +871,19 @@ export function AdminOrdersPage({
                       </Link>
                     </div>
                   ) : (
-                    <div className="flex flex-col sm:flex-row gap-2 pt-1">
-                      <div className="flex flex-1 gap-2">
+                    <div className="space-y-2 pt-1">
+                      <div className="grid grid-cols-2 gap-2">
                         <Button
                           type="button"
                           variant="secondary"
                           size="sm"
                           onClick={() => handleOpenDetail(o)}
-                          className="min-h-11 flex-1 flex items-center justify-center gap-1.5"
+                          className="min-h-11 w-full flex items-center justify-center gap-1.5"
                         >
                           <Eye className="h-4 w-4" aria-hidden="true" />
                           <span>Detail</span>
                         </Button>
-                        <Link to={`/admin/transaksi/${o.id}/edit`} className="min-h-11 flex-1">
+                        <Link to={`/admin/transaksi/${o.id}/edit`} className="min-h-11">
                           <Button
                             type="button"
                             variant="secondary"
@@ -847,43 +895,32 @@ export function AdminOrdersPage({
                             <span>Edit</span>
                           </Button>
                         </Link>
-                        {o.status === 'pending' && (
-                          <Button
-                            type="button"
-                            variant="primary"
-                            size="sm"
-                            onClick={() => handleStatusChange(o.id, 'processing')}
-                            className="min-h-11 flex-1 font-semibold flex items-center justify-center gap-1.5"
-                            disabled={isUpdatingStatus}
-                          >
-                            <span>Proses</span>
-                          </Button>
-                        )}
-                        {o.status === 'processing' && (
-                          <Button
-                            type="button"
-                            variant="secondary"
-                            size="sm"
-                            onClick={() => handleStatusChange(o.id, 'completed')}
-                            className="min-h-11 flex-1 font-semibold border-ok-700/40 text-ok-700 hover:bg-ok-50 flex items-center justify-center gap-1.5"
-                            disabled={isUpdatingStatus}
-                          >
-                            <Check className="h-4 w-4" aria-hidden="true" />
-                            <span>Selesai</span>
-                          </Button>
-                        )}
                       </div>
-                      <Button
-                        type="button"
-                        variant="secondary"
-                        size="sm"
-                        onClick={() => handleStatusChange(o.id, 'cancelled')}
-                        className="min-h-11 text-text-3 hover:text-primary-700 font-medium flex items-center justify-center gap-1"
-                        disabled={isUpdatingStatus}
-                      >
-                        <X className="h-4 w-4" aria-hidden="true" />
-                        <span>Batalkan</span>
-                      </Button>
+                      {o.status === 'pending' && (
+                        <Button
+                          type="button"
+                          variant="primary"
+                          size="sm"
+                          onClick={() => handleStatusChange(o.id, 'processing')}
+                          className="min-h-11 w-full font-semibold flex items-center justify-center gap-1.5"
+                          disabled={isUpdatingStatus}
+                        >
+                          <span>Proses</span>
+                        </Button>
+                      )}
+                      {o.status === 'processing' && (
+                        <Button
+                          type="button"
+                          variant="secondary"
+                          size="sm"
+                          onClick={() => handleStatusChange(o.id, 'completed')}
+                          className="min-h-11 w-full font-semibold border-ok-700/40 text-ok-700 hover:bg-ok-50 flex items-center justify-center gap-1.5"
+                          disabled={isUpdatingStatus}
+                        >
+                          <Check className="h-4 w-4" aria-hidden="true" />
+                          <span>Selesai</span>
+                        </Button>
+                      )}
                     </div>
                   )}
                 </div>
